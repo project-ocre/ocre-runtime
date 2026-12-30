@@ -245,24 +245,26 @@ static int cmd_ls(const struct ocre_shell_session *session, int argc, char **arg
 	bool porcelain = ocre_shell_take_porcelain(&argc, &argv);
 	struct listing listing = {.session = session};
 
-	while ((opt = getopt_long(argc, argv, "+:q", long_options, NULL)) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:q", long_options)) != -1) {
 		if (opt == 'q') {
 			listing.only_names = true;
 		} else if (opt == 'd') {
 			listing.full_digests = true;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv, long_options);
+			ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 			return usage_ls(session);
 		}
 	}
 
-	if (argc - optind > 1 || (porcelain && (listing.only_names || listing.full_digests))) {
+	if (argc - given.index > 1 || (porcelain && (listing.only_names || listing.full_digests))) {
 		ocre_shell_message(session, porcelain ? "'--porcelain' cannot be used with other options\n\n"
 						      : "'image ls' requires at most one argument\n\n");
 		return usage_ls(session);
 	}
 
-	return list(session, optind < argc ? argv[optind] : NULL, porcelain, &listing);
+	return list(session, given.index < argc ? argv[given.index] : NULL, porcelain, &listing);
 }
 
 struct inspection {
@@ -292,23 +294,25 @@ static int cmd_inspect(const struct ocre_shell_session *session, int argc, char 
 	struct ocre_error error;
 	struct inspection inspection = {.session = session};
 
-	while (valid && (opt = getopt(argc, argv, "+:f:")) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while (valid && (opt = ocre_shell_next_option(&given, argc, argv, "+:f:", NULL)) != -1) {
 		valid = opt == 'f';
 
 		if (valid) {
-			inspection.field = optarg;
+			inspection.field = given.value;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv, NULL);
+			ocre_shell_invalid_option(session, &given, opt, argv, NULL);
 		}
 	}
 
-	if (!valid || argc - optind != 1) {
+	if (!valid || argc - given.index != 1) {
 		ocre_shell_message(session, "Usage: %s image inspect [-f FIELD] IMAGE\n", session->name);
 		ocre_shell_message(session, "\nShows what an image says about itself. With '-f', only this field.\n");
 		return -1;
 	}
 
-	return ocre_context_inspect_image(session->context, argv[optind], print_field, &inspection, &error)
+	return ocre_context_inspect_image(session->context, argv[given.index], print_field, &inspection, &error)
 		       ? ocre_shell_fail(session, "inspect image", &error)
 		       : 0;
 }
@@ -381,17 +385,19 @@ static int cmd_prune(const struct ocre_shell_session *session, int argc, char **
 	struct ocre_error error;
 	struct pruned pruned = {.session = session};
 
-	while (valid && (opt = getopt(argc, argv, "+:an")) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while (valid && (opt = ocre_shell_next_option(&given, argc, argv, "+:an", NULL)) != -1) {
 		all = all || opt == 'a';
 		dry_run = dry_run || opt == 'n';
 		valid = opt == 'a' || opt == 'n';
 
 		if (!valid) {
-			ocre_shell_invalid_option(session, opt, argv, NULL);
+			ocre_shell_invalid_option(session, &given, opt, argv, NULL);
 		}
 	}
 
-	if (!valid || optind < argc) {
+	if (!valid || given.index < argc) {
 		ocre_shell_message(session, "Usage: %s image prune [-a] [-n]\n", session->name);
 		ocre_shell_message(session, "\nRemoves the images without a name that no container uses.\n");
 		ocre_shell_message(session, "\nOptions:\n");

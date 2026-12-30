@@ -62,6 +62,8 @@ class Registry:
         #: The next answers with a file with more than this number of bytes end after them
         self.lost_after = None
         self.lost_count = 0
+        #: Called once, before the next file is sent. Until it returns, the client waits.
+        self.before_content = None
         #: Files with another content than the one of their digest
         self.damaged = set()
         self.token = "token-of-the-test"
@@ -169,6 +171,9 @@ class Registry:
             self.send_content(request, data, digest)
 
     def send_content(self, request, data, digest):
+        function, self.before_content = self.before_content, None
+        if function:
+            function()
         start = 0
         part = self.has_ranges and re.match(
             r"bytes=(\d+)-$", request.headers["Range"] or "")

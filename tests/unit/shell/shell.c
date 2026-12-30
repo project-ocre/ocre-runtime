@@ -9,7 +9,9 @@
 
 #define _GNU_SOURCE
 
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -53,6 +55,35 @@ void tearDown(void)
 }
 
 static int cancel_fd = -1;
+
+/* The other end of the output, for a program that reads it slowly: only when the shell has to wait for it */
+static int slow_reader = -1;
+static int polls;
+static char slow_text[3 * 65536]; /* A pipe has at least one page, which can have 64 KB */
+static size_t slow_len;
+
+int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+
+int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
+{
+	if (slow_reader < 0) {
+		return __real_poll(fds, count, timeout);
+	}
+
+	/* The first time, there is only a signal */
+
+	if (!polls++) {
+		errno = EINTR;
+		return -1;
+	}
+
+	const ssize_t len = read(slow_reader, slow_text + slow_len, sizeof(slow_text) - 1 - slow_len);
+
+	TEST_ASSERT_GREATER_THAN_INT(0, len);
+	slow_len += len;
+
+	return __real_poll(fds, count, 0);
+}
 
 /* Run with separate arguments. The strings are never modified, so it is fine to remove the const. */
 static int run_args(const char *const *args)
@@ -155,6 +186,49 @@ static void test_help(void)
 		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Usage: ocre"), commands[i]);
 		TEST_ASSERT_EQUAL_STRING("", fake.calls);
 	}
+}
+
+/* Another program can have made the output not wait. Nothing is lost then. */
+static void test_slow_reader(void)
+{
+	int ends[2];
+	char *argv[] = {"ocre", "version", NULL};
+	static char filler[8192];
+
+	TEST_ASSERT_EQUAL_INT(0, run("version"));
+	TEST_ASSERT_EQUAL_INT(0, pipe2(ends, O_CLOEXEC | O_NONBLOCK));
+
+	size_t filled = 0;
+	ssize_t len;
+
+	TEST_ASSERT_GREATER_THAN_INT(0, fcntl(ends[1], F_SETPIPE_SZ, 4096));
+
+	while ((len = write(ends[1], filler, sizeof(filler))) > 0) {
+		filled += len;
+	}
+
+	slow_reader = ends[0];
+	optind = 0;
+
+	const int rc = ocre_shell(
+		fake_context,
+		&(struct ocre_shell_io){.in = STDIN_FILENO, .cancel = -1, .out = ends[1], .err = STDERR_FILENO}, 2,
+		argv);
+
+	slow_reader = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_GREATER_THAN_INT(1, polls);
+
+	while ((len = read(ends[0], slow_text + slow_len, sizeof(slow_text) - 1 - slow_len)) > 0) {
+		slow_len += len;
+	}
+
+	TEST_ASSERT_LESS_THAN_size_t(sizeof(slow_text) - 1, slow_len);
+	TEST_ASSERT_EQUAL_STRING(captured_stdout, slow_text + filled);
+
+	close(ends[0]);
+	close(ends[1]);
 }
 
 static void test_invalid_commands(void)
@@ -526,6 +600,10 @@ static void test_missing_value(void)
 		{"load --platform=a -xy=", "Invalid option '-x'\n"},
 		{"attach --unknown c", "Invalid option '--unknown'\n"},
 		{"logs -x c", "Invalid option '-x'\n"},
+		{"logs --all c", "Invalid option '--all'\n"},
+		{"image inspect --all a", "Invalid option '--all'\n"},
+		{"image prune --all", "Invalid option '--all'\n"},
+		{"image save --all a", "Invalid option '--all'\n"},
 	};
 
 	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
@@ -1811,6 +1889,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_version);
 	RUN_TEST(test_help);
+	RUN_TEST(test_slow_reader);
 	RUN_TEST(test_invalid_commands);
 	RUN_TEST(test_invalid_container_command);
 	RUN_TEST(test_verbose);
