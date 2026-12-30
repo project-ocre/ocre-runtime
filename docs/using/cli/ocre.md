@@ -36,7 +36,7 @@ Daemonless: <!-- only: website -->
 <!-- only: daemonless -->
 
 ```
-ocre [-w WORKDIR] [-v] COMMAND [ARG...]
+ocre [-w WORKDIR] [--only-signed-images] [-v] COMMAND [ARG...]
 ```
 
 <!-- end -->
@@ -117,12 +117,13 @@ On NuttX and Zephyr, there are no users. Everybody who can use a shell of the de
 
 ## Options
 
-These come before the command.<!-- only: daemon --> `-v` must be the last one.<!-- end --><!-- only: daemonless --> `-w` must be the first one.<!-- end -->
+These come before the command.<!-- only: daemon --> `-v` must be the last one.<!-- end --><!-- only: daemonless --> `-w` must be the first one, and `-v` the last one.<!-- end -->
 
 - `ocre -H ADDRESS`:<!-- only: website --> Only the daemon.<!-- end --> Where the daemon listens: `unix://PATH`, only the path, or `tcp://HOST:PORT`. The default is `/run/ocre/ocre.sock`. [Remote control](../RemoteControl.md) explains the last one. <!-- only: daemon -->
 - `ocre -K KEY_FILE`:<!-- only: website --> Only the daemon.<!-- end --> The file with your [key](../RemoteControl.md#with-a-key) for a `tcp://` address. <!-- only: daemon -->
 - `ocre --allow-tcp-without-key`:<!-- only: website --> Only the daemon.<!-- end --> Everybody in the network between you and the daemon can read and change what you send and get. Without this option, `ocre` only uses `tcp://` for `localhost`, `[::1]` and every address `127.x.x.x`. <!-- only: daemon -->
 - `ocre -w WORKDIR`:<!-- only: website --> Only daemonless.<!-- end --> The working directory, with the images, the containers and the volumes. Without it, the environment variable `OCRE_WORKDIR` is used, and then the [default](#files). <!-- only: daemonless -->
+- `ocre --only-signed-images`:<!-- only: website --> Only daemonless.<!-- end --> Only accepts images that a [trusted key](../SignedImages.md#trust-a-key) has signed. Without a valid key, it refuses all of them. For a daemon, this is an option of `ocred`. <!-- only: daemonless -->
 - `ocre -v`: Writes more to the standard error.<!-- only: daemon --> With the daemon, these are the requests to it, and its responses. The messages of the runtime engine are in the log of the daemon.<!-- end --><!-- only: daemonless --> Without a daemon, these are the messages of Ocre and of the runtime engine, until the container starts.<!-- end --><!-- only: nuttx, zephyr --> On NuttX and Zephyr, it shows nothing more: the messages are where `ocred` was started, or in the log of Zephyr.<!-- end -->
 
 ## General commands
@@ -467,7 +468,7 @@ With https, the certificate of the server and its name are always verified, and 
 - The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds. It is not tried again after this.
 - If the connection is lost, the command connects again and continues where it was, up to 5 times for each part of the image. After this, the download fails. Nothing is left of it, and the next one starts at the beginning.
 - What is special about a registry, such as a mirror or a certificate, is in the file [`registries`](../Images.md#certificates-mirrors-and-http).
-- If there are trusted keys, the image must have a [signature](../Images.md#only-run-signed-images).
+- If Ocre [only runs signed images](../SignedImages.md#only-run-signed-images), the image must have a valid signature.
 
 #### Differences between the systems
 
@@ -661,8 +662,8 @@ It prints one line for each value, as `FIELD: VALUE`. A field that is a list is 
 | `port` | The ports of `EXPOSE`, such as `80/tcp` |
 | `need` | What it [needs](../Images.md#what-an-image-needs), as `NAME=TEXT`. The text is the one of the [label](../../containers/ImageFormat.md#the-labels-of-a-need) |
 | `label` | All the other labels, as `NAME=VALUE` |
-| `signature` | The file of the [trusted key](../Images.md#only-run-signed-images) that has signed the image, or `firmware` for a key in the firmware. It is missing if there is no valid signature, or no trusted key |
-| `warning` | What `ocre create` would say, and what is still experimental |
+| `signature` | The file of the [trusted key](../SignedImages.md#trust-a-key) that has signed the image, or `firmware` for a key in the firmware. It is missing if there is no valid signature, or no trusted key |
+| `warning` | What `ocre create` would say, what is wrong with the trusted keys, and what is still experimental |
 
 A line feed in a value is written as `\n`, `\` as `\\`, and every other control character with its number, such as `\x1b`. A script can use this output: a new version can add fields, but the existing ones stay. The texts of `warning` can change.
 
@@ -926,7 +927,7 @@ Daemon: <!-- only: website -->
 |------|------------|
 | `/run/ocre/ocre.sock` | The default control socket |
 | `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
-| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../SignedImages.md#trust-a-key) for signed images. It does not have to exist |
 
 In a [build from the source](../modes/daemon.md#build-it-from-the-source), the default control socket is `/tmp/ocre.sock`.
 
@@ -940,7 +941,7 @@ Daemonless: <!-- only: website -->
 |------|------------|
 | `~/.local/share/ocre` | The default working directory. It is created if it does not exist. Only this user can read it |
 | `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
-| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../SignedImages.md#trust-a-key) for signed images. It does not have to exist |
 | `$XDG_RUNTIME_DIR/containers/auth.json`, `~/.docker/config.json` | The [passwords](../Images.md#a-private-registry) that Podman and Docker have saved |
 
 In a [build from the source](../modes/daemonless.md#working-directory), the default working directory is `./src/ocre/var/lib/ocre`.

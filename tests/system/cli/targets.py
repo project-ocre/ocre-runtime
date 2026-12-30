@@ -263,6 +263,25 @@ class Target:
         """Remove a file that write_configuration() has written"""
         raise NotImplementedError
 
+    @property
+    def can_require_signatures(self):
+        """The test can choose that only signed images are accepted"""
+        return self.has_test_options
+
+    @contextlib.contextmanager
+    def only_signed_images(self):
+        """Only accept signed images. Gives the command to use, instead of "ocre"."""
+        # This is a command that only the firmware of the test has
+        def choose(argument):
+            output, success = self.console.run(f"only_signed {argument}")
+            assert success, output
+
+        choose("on")
+        try:
+            yield "ocre"
+        finally:
+            choose("off")
+
     def use_proxy(self):
         """Called before a test needs the proxy, if this was not possible at the start"""
 
@@ -440,21 +459,25 @@ class Linux(Target):
             with self.run_as(prefix, directory) as command:
                 yield user.pw_name, " ".join([*prefix, command])
 
-    def run_as(self, prefix, directory):
-        """What limited_user() needs for this program. Returns the command, without the prefix."""
+    def run_as(self, prefix, directory, *options):
+        """What limited_user() needs for this program. Returns the command, without the prefix. The options are for the
+        program that has the containers."""
         raise NotImplementedError
 
     def file_size(self, terminal, name):
         return os.path.getsize(os.path.join(self.directory, name))
 
     @contextlib.contextmanager
-    def other_context(self):
+    def other_context(self, *options):
         """Another working directory with the same images. Gives the command to use it, instead of "ocre"."""
         with tempfile.TemporaryDirectory(prefix="ocre-cli-other-") as directory:
             shutil.copytree(os.path.join(self.workdir, "images"),
                             os.path.join(directory, "work/images"))
-            with self.run_as([], directory) as command:
+            with self.run_as([], directory, *options) as command:
                 yield command
+
+    def only_signed_images(self):
+        return self.other_context("--only-signed-images")
 
     def processes(self):
         """All the ones of Ocre, with their parents"""
@@ -542,8 +565,8 @@ class Daemonless(Linux):
         self.options = f"-w {self.workdir}"
 
     @contextlib.contextmanager
-    def run_as(self, prefix, directory):
-        yield f"{self.ocre} -w {directory}/work"
+    def run_as(self, prefix, directory, *options):
+        yield " ".join([self.ocre, "-w", f"{directory}/work", *options])
 
     def boot(self, terminal):
         terminal.synchronize()
@@ -606,10 +629,10 @@ class Daemon(Linux):
         return processes
 
     @contextlib.contextmanager
-    def run_as(self, prefix, directory):
+    def run_as(self, prefix, directory, *options):
         path = f"{directory}/ocre.sock"
-        with subprocess.Popen([*prefix, self.ocred, "-w", f"{directory}/work", "-H", path],
-                              stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log) as process:
+        with subprocess.Popen([*prefix, self.ocred, "-w", f"{directory}/work", "-H", path, *options],
+                              cwd=self.directory, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log) as process:
             try:
                 self.wait_for_daemon(process, path)
                 yield f"{self.ocre} -H {path}"
@@ -741,6 +764,7 @@ class OciImage(Daemon):
     has_engine_messages_in_log = False
     has_users = False
     has_other_context = False
+    can_require_signatures = False
     has_linux_devices = False
     examples = ()
     interface = None

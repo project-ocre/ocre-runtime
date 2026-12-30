@@ -60,6 +60,13 @@ ocre_add_unit_test(oci_firmware_keys
 target_include_directories(test_oci_firmware_keys PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(test_oci_firmware_keys PRIVATE OCRE_HAS_FIRMWARE_KEYS)
 
+ocre_add_unit_test(oci_only_signed_images
+    SOURCES only_signed_images.c
+    LIBRARIES OcreTestOci
+)
+
+target_compile_definitions(test_oci_only_signed_images PRIVATE CONFIG_OCRE_ONLY_SIGNED_IMAGES)
+
 ocre_add_unit_test(oci_settings
     SOURCES settings.c
     LIBRARIES OcreTestOci

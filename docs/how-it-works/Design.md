@@ -69,7 +69,7 @@ This is the order when an image is loaded:
 4. The layers. Ocre reads the list of their files, and checks the program.
 5. The files with the settings, and at the end the name. Only then the image exists.
 
-From a registry, it is the same, but Ocre asks for each part when it needs it. So everything that can fail comes before the layers, which are large: the platform, the runtime engine, the signature if there are trusted keys, and the space. What is already here is not downloaded again.
+From a registry, it is the same, but Ocre asks for each part when it needs it. So everything that can fail comes before the layers, which are large: the platform, the runtime engine, the signature if only signed images are accepted, and the space. What is already here is not downloaded again.
 
 ## Life of a container
 

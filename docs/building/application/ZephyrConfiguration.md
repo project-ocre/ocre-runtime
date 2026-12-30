@@ -143,14 +143,15 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
+| `CONFIG_OCRE_ONLY_SIGNED_IMAGES` | No | Only accept [images that a trusted key has signed](../../using/SignedImages.md#only-run-signed-images). Without a valid key, no image is accepted |
 | `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs 4 to 5 KB of flash, and 41 KB of the [C library heap](#memory) while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
 While an image is pulled or loaded, Ocre also needs about 14 KB of memory, measured on Linux with an image whose JSON files, the manifest and the config, have less than 1 KB each. Larger ones need more: about twice the size of the manifest, and four times the size of the config. Each one can have up to 64 KB. This does not include the network, https and gzip. All of it is in the [C library heap](#memory), also if there is [external RAM](#external-ram). So this heap needs enough free space, or the image cannot be stored.
 
-To only accept [signed images](../../using/Images.md#only-run-signed-images), give the public keys to the build, as absolute paths. They are then a part of the firmware. This needs no other library:
+To only accept [signed images](../../using/SignedImages.md#only-run-signed-images), enable the option for it, and give the public keys to the build, as absolute paths. They are then a part of the firmware. This needs no other library:
 
 ```sh
-west build -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_TRUST_FILES=/absolute/path/release.pem"
+west build -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_ONLY_SIGNED_IMAGES=y "-DOCRE_TRUST_FILES=/absolute/path/release.pem"
 ```
 
 ### Downloads with https

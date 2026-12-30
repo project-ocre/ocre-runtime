@@ -34,6 +34,8 @@ SKIPS = (
      "The daemon is the one of the target 'daemon'"),
     ("can_change_pins", ("oci", *FIRMWARE),
      "Only the kernel of Linux has pins that this computer can change. test_gpio_button is for the firmware."),
+    ("can_require_signatures", ("oci",),
+     "The daemon is the one of the target 'daemon'"),
     ("can_signal_processes", FIRMWARE,
      "The containers are threads, and not processes"),
     ("can_signal_processes", ("oci",),
@@ -150,6 +152,8 @@ SOMETIMES = (
 
 # Only for a firmware that is built as for the users, with --published
 PUBLISHED = (
+    ("can_require_signatures", FIRMWARE,
+     "It does not have the command for this. The users choose it when they build their own firmware."),
     ("has_https", FIRMWARE,
      "It only trusts public authorities, and not the ones of the test. test_public_server checks it."),
     ("has_mmio", FIRMWARE,

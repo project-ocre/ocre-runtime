@@ -604,8 +604,12 @@ struct ocre_oci_load *ocre_oci_load_create(const struct ocre_oci_load_options *o
 		return NULL;
 	}
 
+	const bool needs_keys = ocre_oci_keys_are_required();
+
+	/* If they are not required, they only choose which signatures are kept */
+
 	if ((options->name && !(load->name = ocre_oci_reference_get_name(options->name, error))) ||
-	    ocre_oci_keys_read(options->config_dir, &load->keys, error)) {
+	    (ocre_oci_keys_read(options->config_dir, &load->keys, needs_keys ? error : NULL) && needs_keys)) {
 		ocre_oci_load_destroy(load);
 		return NULL;
 	}
@@ -1437,7 +1441,7 @@ static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_i
 		ocre_oci_signatures_free(&one);
 	}
 
-	if (load->keys.count && !load->signatures.count) {
+	if (ocre_oci_keys_are_required() && !load->signatures.count) {
 		if (problem.text) {
 			ocre_error_set(error, problem.code, "%s", problem.text);
 			ret = -1;
@@ -1471,7 +1475,7 @@ static int read_stored_signatures(struct ocre_oci_load *load, const uint8_t *dig
 }
 
 /* Ask the registry. Each question takes a while on a small device, and "ocre save" is not for it, so there this is only
- * done if a key needs it.
+ * done if there is a key.
  */
 static int find_signatures(const struct ocre_oci_load *load, const uint8_t *digest, struct ocre_oci_index *index,
 			   struct ocre_error *error)
@@ -1479,18 +1483,20 @@ static int find_signatures(const struct ocre_oci_load *load, const uint8_t *dige
 	char *text = NULL;
 	size_t size = 0;
 	int ret = 0;
+	const bool needed = ocre_oci_keys_are_required();
 
-	if (load->keys.count) {
+	if (needed) {
 		ret = load->options.find_signatures(load->options.fetch_context, digest, true, &text, &size, error);
-	} else if (load->options.keep_compressed) {
-		(void)load->options.find_signatures(load->options.fetch_context, digest, false, &text, &size, NULL);
+	} else if (load->keys.count || load->options.keep_compressed) {
+		(void)load->options.find_signatures(load->options.fetch_context, digest, load->keys.count > 0, &text,
+						    &size, NULL);
 	}
 
 	/* If somebody needs it, tell what is wrong with it, or that there is not enough memory */
 
-	if (text && ocre_oci_index_parse(text, size, index, load->keys.count ? error : NULL)) {
+	if (text && ocre_oci_index_parse(text, size, index, needed ? error : NULL)) {
 		*index = (struct ocre_oci_index){0};
-		ret = load->keys.count ? -1 : 0;
+		ret = needed ? -1 : 0;
 	}
 
 	free(text);
@@ -1498,7 +1504,7 @@ static int find_signatures(const struct ocre_oci_load *load, const uint8_t *dige
 	return ret;
 }
 
-/* Get the signatures of an image, and check them if there are trusted keys. The index is the one of the file, or NULL
+/* Get the signatures of an image, and check them if this is required. The index is the one of the file, or NULL
  * for a registry.
  */
 static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,

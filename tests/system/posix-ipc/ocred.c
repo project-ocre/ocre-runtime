@@ -1339,6 +1339,27 @@ void test_daemon_working_directory_option(void)
 			  ocre_container_get_status(ocre_context_get_container_by_id(context, "id", NULL)));
 }
 
+/* Nobody should have to use an image to find out that all of them are refused */
+void test_daemon_only_signed_images(void)
+{
+	static const char *const options[] = {"", "--only-signed-images"};
+	char command[1024];
+	char output[4096];
+
+	for (int i = 0; i < 2; i++) {
+		snprintf(command, sizeof(command),
+			 "rm -rf ./signed && mkdir ./signed && { timeout 60 " OCRED_PATH
+			 " -w ./signed/work -H ./signed/a.sock %s > ./signed/log 2>&1 & pid=$!; "
+			 "for i in $(seq 100); do " OCRE_CLI_PATH
+			 " -H ./signed/a.sock ps > /dev/null 2>&1 && break; sleep 0.1; done; "
+			 "kill $pid; wait $pid; grep -c 'All images are refused. Only signed images are accepted, but "
+			 "there is no key in ' ./signed/log; }",
+			 options[i]);
+		run(command, output, sizeof(output));
+		TEST_ASSERT_EQUAL_STRING(i ? "1\n" : "0\n", output);
+	}
+}
+
 /* The same containers from each address. If one of them is not possible, there is no daemon. */
 void test_daemon_addresses(void)
 {
@@ -3034,6 +3055,7 @@ int main(void)
 	RUN_TEST(test_cli_socket_option);
 	RUN_TEST(test_daemon_invalid_options);
 	RUN_TEST(test_daemon_working_directory_option);
+	RUN_TEST(test_daemon_only_signed_images);
 	RUN_TEST(test_daemon_addresses);
 	RUN_TEST(test_tcp_without_key_needs_an_option);
 	RUN_TEST(test_two_daemons_without_pid_file);

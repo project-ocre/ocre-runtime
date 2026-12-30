@@ -429,8 +429,9 @@ An image that Ocre cannot run is refused when it is pulled or loaded. These are 
 | `The image runs a shell, '/bin/sh -c'. Write the entrypoint as a list: ENTRYPOINT ["/hello.wasm"]` | The same. Without the brackets, Docker adds a shell, and there is none |
 | `The image has no file '/hello.wasm'. It has: '/app/hello.wasm'` | Correct the path in `ENTRYPOINT` or in `COPY` |
 | `The image has too many files. This Ocre can use 256` | Put fewer files in it, or build the firmware with a larger [limit](../building/application/NuttxConfiguration.md#images) |
-| `The image is not signed, and this Ocre only accepts signed images` | Ask the author for a signed image, or [sign it](../containers/BuildingImages.md#sign-an-image) with your own key |
-| `The image is signed with a key that this Ocre does not trust` | Check where the image comes from. If you trust the author, [add the key](#only-run-signed-images) |
+| `The image is not signed, and this Ocre only accepts signed images` | Ask the author for a signed image, or [sign it](SignedImages.md#sign-an-image) with your own key |
+| `Only signed images are accepted, but there is no key in '/etc/ocre/trust'` | [Add a key](SignedImages.md#trust-a-key), or start Ocre without the option for signed images only |
+| `The image is signed with a key that this Ocre does not trust` | Check where the image comes from. If you trust the author, [add the key](SignedImages.md#trust-a-key) |
 | `Layer 1 is compressed with zstd. Build the image with 'compression=gzip' or 'compression=uncompressed'` | Do this. It is an option of the [output](../containers/BuildingImages.md#with-a-containerfile). A firmware can also be [built without gzip](../building/application/NuttxConfiguration.md#images). The message is then nearly the same |
 | `Layer 1 has the type '...', which Ocre does not read` | The image is in another format. For example, a component (WASI preview 2) can have its own type. Look for another image, or [build it](../containers/BuildingImages.md) |
 | `This is not an image of a container, but '...'` | A registry can also store other things, such as signatures. Check the name |
@@ -450,36 +451,7 @@ If the program needs instructions that the runtime engine does not have, or func
 
 ## Only run signed images
 
-A signature shows that an image comes from the owner of a key, and that nobody has changed it. Without any setting, Ocre accepts all images, also the ones without a signature. To change this, give Ocre the public keys that you trust:
-
-| System | Where the keys are |
-|---|---|
-| Linux | The files in `/etc/ocre/trust` |
-| NuttX and Zephyr | The same in `trust` of the working directory, such as `/data/ocre/trust`. Or in the firmware, with an option of the build for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images) |
-
-For example, to only run what your company and a supplier have signed:
-
-```sh
-sudo install -d /etc/ocre/trust
-sudo cp my-company.pem supplier.pem /etc/ocre/trust/
-```
-
-The samples of the Ocre project are not signed yet.
-
-- **As soon as there is one key, an image without a valid signature is refused,** by `ocre pull`, `ocre load`, `ocre create` and `ocre run`. This is also so for images that were already here: pull or load them again to get their signature. There is no option to skip this.
-- It does not matter which key it was. All of them can sign every image.
-- To stop trusting a key, remove its file. Then no new container is created from its images. A container that exists still starts, because it was accepted when it was created.
-- To replace a key, sign the images with both keys before the devices pull them. Ocre keeps up to 8 signatures of an image, so the image is still accepted when you remove the old key. A signature that is added later is only downloaded if none of the ones that are here is valid.
-- A file can have several keys, and any name, such as `cosign.pub`.
-- Every file in this directory has to be a valid key, except if its name begins with `.`. If one is not, such as a `README`, everything is refused until it is corrected or removed: `'/etc/ocre/trust/a.pem' is not a public key of the type ECDSA P-256`. For the daemon, the user `ocre` must be able to read all of them.
-- `ocre image inspect` shows the file of the key that has signed the image, or `firmware` for a key in the firmware.
-- `ocre save` and `ocre load` keep the signature. `docker save` and `podman save` lose it. NuttX and Zephyr only ask a registry for the signature if they have a key, so without one it is also missing in the file of `ocre save`.
-
-**It does not protect against everything:**
-
-- The signature says nothing about the name and the version. Somebody who controls the registry can give you an older image with a valid signature. If this matters, use a [digest](#names).
-- Whoever can write in the directory of the keys can add one. On Linux, this is root. On a board, it is everybody who can use the shell. So for a product, put the keys in the firmware: these ones cannot be removed, but others can still be added.
-- With daemonless, a user can run WebAssembly programs without Ocre too. So the keys protect this user from wrong images, and not the computer from this user.
+By default, Ocre runs all images. With an option, it refuses every image that a key of yours has not signed. [Signed images](SignedImages.md) explains how to sign, how to trust a key, and how to turn this on.
 
 ## Security
 
@@ -487,4 +459,4 @@ The samples of the Ocre project are not signed yet.
 - https protects the download. Ocre compares each file with its digest before it is stored, so an error in the network does not go unnoticed. It does not read the image again for each start. If the storage gets damaged later, remove the image and load it again.
 - The files of an image cannot damage your system: Ocre reads them from the layer. It only copies files into a [volume](#volumes-of-an-image) or the directory of a container, and nothing of them can be outside of it.
 - To be sure that you always get the same image, use its [digest](#names).
-- To be sure who made it, use [signatures](#only-run-signed-images).
+- To be sure who made it, use [signatures](SignedImages.md).

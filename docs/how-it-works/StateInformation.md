@@ -24,7 +24,7 @@ The structure of this directory is described below. Currently it holds these dir
 - `images`
 - `containers`
 - `volumes`, once there is a volume
-- `trust`, on NuttX and Zephyr, if you create it: the [public keys](../using/Images.md#only-run-signed-images) that sign images. On Linux, this is `/etc/ocre/trust`
+- `trust`, on NuttX and Zephyr, if you create it: the [public keys](../using/SignedImages.md#trust-a-key) that sign images. On Linux, this is `/etc/ocre/trust`
 - `buses`, on Linux, once a container used the driver [`messages`](../using/vfs/drivers/messages.md), was a server with [`stream`](../using/vfs/drivers/stream.md), or used [`pipe`](../using/vfs/drivers/pipe.md)
 
 There can also be these files:

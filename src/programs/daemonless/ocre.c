@@ -16,6 +16,7 @@
 #include <ocre/platform/log.h>
 #include <ocre/shell/shell.h>
 
+#include "../../ocre/oci/keys.h"
 #include "../common/local.h"
 #include "../common/supervisor.h"
 #include "../daemon/client/connection.h"
@@ -95,6 +96,8 @@ static void print_help(void)
 	fprintf(stderr, "\nWithout a daemon:\n");
 	fprintf(stderr, "  -w WORKDIR  Use this working directory (default: %s).\n", DEFAULT_DIRECTORY);
 	fprintf(stderr, "              It must be the first option. " WORKDIR_ENV " does the same\n");
+	fprintf(stderr, "  --only-signed-images\n");
+	fprintf(stderr, "              Refuse the images that no trusted key has signed. It must be before -v\n");
 	fprintf(stderr, "  boot        Start the containers with a restart policy, after the system has started\n");
 	fprintf(stderr, "  shutdown    Stop all the containers. 'boot' can start them again\n");
 }
@@ -103,11 +106,11 @@ int main(int argc, char *argv[])
 {
 	const char *workdir = NULL;
 
-	/* The shell does not know about this option, because it uses an existing context */
+	/* The shell does not know about these options, because it uses an existing context */
 
 	if (argc > 1 && !strcmp(argv[1], "-w")) {
 		if (argc < 3 || argv[2][0] == '\0') {
-			fprintf(stderr, "Usage: %s [-w WORKDIR] [-v] <COMMAND>\n", argv[0]);
+			fprintf(stderr, "Usage: %s [-w WORKDIR] [--only-signed-images] [-v] <COMMAND>\n", argv[0]);
 			return 1;
 		}
 
@@ -116,6 +119,14 @@ int main(int argc, char *argv[])
 		argv[2] = argv[0];
 		argv += 2;
 		argc -= 2;
+	}
+
+	if (argc > 1 && !strcmp(argv[1], "--only-signed-images")) {
+		ocre_oci_keys_require(true);
+
+		argv[1] = argv[0];
+		argv++;
+		argc--;
 	}
 
 	if (!workdir) {

@@ -24,8 +24,10 @@
 
 #include "context.h"
 #include "oci/document.h"
+#include "oci/keys.h"
 #include "oci/store.h"
 #include "ocre.h"
+#include "util/config_directory.h"
 #include "util/directory.h"
 #include "util/rm_rf.h"
 #include "util/string_array.h"
@@ -312,6 +314,7 @@ struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error 
 #endif
 
 	clean_images(workdir);
+	ocre_oci_keys_warn(ocre_util_get_config_directory(workdir));
 
 	context = ocre_context_create(workdir, NULL, 0, true, error);
 	if (!context) {

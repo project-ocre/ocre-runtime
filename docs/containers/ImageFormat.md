@@ -319,7 +319,7 @@ Some files give a container nothing from outside. So nobody has to allow them. I
 
 ## Signatures
 
-A signature says that the owner of a key has accepted exactly this image. [Images](../using/Images.md#only-run-signed-images) explains how a user chooses the keys, and [Building images](BuildingImages.md#sign-an-image) how to sign. This is the format, which is the one of [cosign](https://github.com/sigstore/cosign) 3 with a key pair:
+A signature says that the owner of a key has accepted exactly this image. [Images](../using/SignedImages.md#only-run-signed-images) explains how a user chooses the keys, and [Building images](BuildingImages.md#sign-an-image) how to sign. This is the format, which is the one of [cosign](https://github.com/sigstore/cosign) 3 with a key pair:
 
 - The signature is a small image of its own. Its manifest has the field `subject`, with the digest of the signed image. If there is an index, this is the digest of the index.
 - It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA P-256 signature of the text.

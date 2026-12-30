@@ -8,6 +8,7 @@
 #ifndef OCRE_OCI_KEYS_H
 #define OCRE_OCI_KEYS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -19,6 +20,10 @@
  *
  * They are in the directory "trust" of the configuration. Each file there has to be a key in the PEM format, except if
  * its name begins with a '.'. A firmware can have more of them in itself.
+ *
+ * By default, they only tell who has signed an image, and an image without a signature is accepted too. After
+ * ocre_oci_keys_require(true), or with CONFIG_OCRE_ONLY_SIGNED_IMAGES, only images with a signature of one of them are
+ * accepted. Then no image is accepted if there is no key, or if one is not valid.
  */
 
 struct ocre_error;
@@ -32,7 +37,7 @@ struct ocre_oci_key {
 	uint8_t point[OCRE_OCI_ECDSA_SIZE];
 };
 
-/** All of them. Without any, Ocre also accepts images that are not signed. */
+/** All of them */
 struct ocre_oci_keys {
 	size_t count;
 	struct ocre_oci_key *keys;
@@ -41,7 +46,7 @@ struct ocre_oci_keys {
 /**
  * @brief Read the keys
  *
- * If something cannot be read, or is not a key, this fails. Otherwise, a mistake could make Ocre accept everything.
+ * If something cannot be read, or is not a key, this fails. If the keys are required, it also fails without any.
  *
  * @param config_dir The directory of the configuration. It does not have to exist.
  * @param[out] keys To be freed with ocre_oci_keys_free(), but not after a failure
@@ -50,6 +55,23 @@ struct ocre_oci_keys {
  * @return 0 on success, -1 on failure
  */
 int ocre_oci_keys_read(const char *config_dir, struct ocre_oci_keys *keys, struct ocre_error *error);
+
+/**
+ * @brief Choose if only images with a signature of one of the keys are accepted
+ *
+ * This is for the whole process, and for the ones that it creates with fork(). Call it before other threads start.
+ */
+void ocre_oci_keys_require(bool required);
+
+/** @brief Tell if only images with a signature of one of the keys are accepted */
+bool ocre_oci_keys_are_required(void);
+
+/**
+ * @brief Write a warning into the log if the keys are required, but ocre_oci_keys_read() fails
+ *
+ * Then all the images are refused. This is for the start, so that nobody only notices it when an image is needed.
+ */
+void ocre_oci_keys_warn(const char *config_dir);
 
 /** @brief Free the memory of the keys */
 void ocre_oci_keys_free(struct ocre_oci_keys *keys);

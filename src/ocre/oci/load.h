@@ -26,7 +26,7 @@ struct ocre_error;
  *
  * The parts can also come from a registry, one after the other, when they are needed.
  *
- * If there is a trusted key, an image without a valid signature is refused before its layers are stored.
+ * If the trusted keys are required, an image without a valid signature is refused before its layers are stored.
  */
 
 /** What to do with the file */

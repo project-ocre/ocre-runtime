@@ -36,7 +36,7 @@ mkdir -p "$ROOT/build/packages" "$ROOT/build/man"
 docker run --rm -v "$ROOT:/ocre:ro" -v "$ROOT/build/man:/man" -e "OWNER=$(id -u):$(id -g)" python:3.12-slim sh -c '
     set -e
     pip install --quiet --root-user-action ignore --disable-pip-version-check -r /ocre/docs/requirements.txt
-    rm -rf /man/client /man/server /man/daemonless
+    rm -rf /man/client /man/server /man/daemonless /man/sdk
     /ocre/docs/build_man.sh /man
     chown -R "$OWNER" /man'
 

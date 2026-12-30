@@ -52,6 +52,9 @@ def build(name, file, more="", arguments=None):
 class CompatibilityTest(unittest.TestCase):
     maxDiff = None
 
+    #: The command, with its options
+    ocre = "ocre"
+
     def setUp(self):
         # Each test has other names, so no program can have the image already
         self.name = f"{REGISTRY}/test/{self._testMethodName}:1"
@@ -64,7 +67,7 @@ class CompatibilityTest(unittest.TestCase):
 
     def check_ocre(self, name, arguments=""):
         self.assertIn(oci_tools.OUTPUT, box.run(
-            f"ocre run --rm {name} {arguments}"))
+            f"{self.ocre} run --rm {name} {arguments}"))
 
     def check_podman(self, name):
         self.assertIn(oci_tools.OUTPUT, box.run(
@@ -139,6 +142,8 @@ class Images(CompatibilityTest):
 
 
 class Signatures(CompatibilityTest):
+    ocre = "ocre --only-signed-images"
+
     def setUp(self):
         super().setUp()
         box.run("mkdir -p /etc/ocre/trust && cp key.pub /etc/ocre/trust/key.pem")
@@ -149,7 +154,8 @@ class Signatures(CompatibilityTest):
             with self.subTest(registry):
                 name = f"{registry}/test/cosign:1"
                 build(name, self.file)
-                self.assertIn("is not signed", box.fails(f"ocre pull {name}"))
+                self.assertIn("is not signed", box.fails(
+                    f"{self.ocre} pull {name}"))
                 box.run(f"{oci_tools.COSIGN_SIGN} {name}")
                 self.check_ocre(name)
                 # The next one has the same digest, and this signature is stored too
@@ -160,14 +166,14 @@ class Signatures(CompatibilityTest):
         box.run(
             f"oras copy -r --from-plain-http --to-plain-http {REGISTRY}/test/ours:1 {self.name}")
         self.assertEqual(ours, box.run(
-            f"ocre pull {self.name}").splitlines()[-1])
+            f"{self.ocre} pull {self.name}").splitlines()[-1])
         box.run(f"rm -rf layout; oras copy -r --from-plain-http --to-oci-layout {REGISTRY}/test/ours:1 layout:1 && "
-                f"tar cf {self.file} -C layout . && ocre image prune -a && ocre load -t oras:1 {self.file}")
+                f"tar cf {self.file} -C layout . && ocre image prune -a && {self.ocre} load -t oras:1 {self.file}")
         self.assertEqual(ours, self.get_digest("oras:1"))
 
     def test_saved(self):
         """cosign accepts the image after 'ocre save'"""
-        box.run(f"ocre pull {REGISTRY}/test/ours:1 && ocre save -o {self.file} {REGISTRY}/test/ours:1 && "
+        box.run(f"{self.ocre} pull {REGISTRY}/test/ours:1 && ocre save -o {self.file} {REGISTRY}/test/ours:1 && "
                 f"ocre-image push {self.file} {self.name} && {oci_tools.COSIGN_VERIFY} {self.name}")
 
 

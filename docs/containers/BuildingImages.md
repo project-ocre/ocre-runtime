@@ -318,40 +318,13 @@ steps:
 
 ## Sign an image
 
-With a signature, a user can be sure that the image comes from you. [Only run signed images](../using/Images.md#only-run-signed-images) explains how Ocre checks it.
-
-First create a key pair, once. This asks for a new password:
-
-```sh
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes256 -out release.key
-openssl pkey -in release.key -pubout -out release.pem
-```
-
-`release.key` is the private key. Keep it secret, and keep a copy: without it, you cannot sign new versions for the devices that trust it. `release.pem` is the public key, for everybody who should trust your images.
-
-Then sign the image when you build it, and push both:
+With a signature, a user can be sure that the image comes from you:
 
 ```sh
 ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key release.key hello.wasm
-ocre-image push hello.tar
 ```
 
-- `ocre-image` never reads the private key. It gives the name of the file to `openssl`, which asks for the password.
-- With `--sign-with cosign`, it uses the program `cosign` instead. Then `--sign-key` can also be the address of a key in a cloud or on a USB device, as `cosign` accepts it.
-- The signature is for the digest. After each change of the image, sign it again.
-
-An image that is already in a registry, for example one that you built with Docker, can be signed with [cosign](https://github.com/sigstore/cosign) 3. Use the digest, and not the tag:
-
-```sh
-openssl pkey -in release.key -out plain.key
-cosign import-key-pair --key plain.key --output-key-prefix release-cosign
-rm plain.key
-cosign sign --key release-cosign.key --use-signing-config=false --tlog-upload=false ghcr.io/user/hello@sha256:DIGEST
-```
-
-The first three commands are only needed once: `cosign` has its own format for a key with a password, so it needs the key without one for a moment. The two options of the last one mean that there is no entry in a public log, which a key of your own does not need.
-
-The images in `ghcr.io/project-ocre/samples` are not signed yet.
+[Signed images](../using/SignedImages.md) explains how to [create the key](../using/SignedImages.md#create-a-key-pair), how to sign [in GitHub Actions](../using/SignedImages.md#in-github-actions) or [an image that is already in a registry](../using/SignedImages.md#when-it-is-already-in-a-registry), and how the users turn on the check.
 
 ## A registry for tests
 
