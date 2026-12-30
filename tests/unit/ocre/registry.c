@@ -32,6 +32,7 @@
 #include "fail_alloc.h"
 #include "fake_registry.h"
 #include "files.h"
+#include "oci/keys.h"
 #include "oci/store.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
@@ -148,6 +149,7 @@ void setUp(void)
 	unsetenv("XDG_RUNTIME_DIR");
 	unsetenv("http_proxy");
 
+	ocre_oci_keys_require(false);
 	stored[0] = '\0';
 	pauses = 0;
 	slow_url = NULL;
@@ -787,6 +789,8 @@ static void use_signed_image(const char *key)
 	registry.size = tar.size;
 
 	if (key) {
+		ocre_oci_keys_require(true);
+
 		struct bytes text = read_data(key);
 
 		mkdir(CONFIG_OCRE_CONFIG_DIRECTORY "/trust", 0755);
@@ -957,6 +961,33 @@ static void test_signature_not_in_mirror(void)
 	use_signed_image("trusted.pem");
 	ASSERT_PULLED(name);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/referrers"), registry.log);
+}
+
+/* Then every image is accepted. The signature is also downloaded, to tell who has made it. */
+static void test_signature_not_required(void)
+{
+	use_signed_image("trusted.pem");
+	ocre_oci_keys_require(false);
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, BUNDLE), registry.log);
+	ocre_oci_keys_require(true);
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(), error.text);
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+
+	/* It is not an error if it cannot be downloaded, or if it is from somebody else */
+
+	for (int i = 0; i < 3; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+		use_signed_image(i == 2 ? "other.pem" : "trusted.pem");
+		ocre_oci_keys_require(false);
+		registry.missing = i == 0 ? "a6b6" : NULL;
+		registry.damaged = i == 1 ? BUNDLE : NULL;
+		ASSERT_PULLED(name);
+		TEST_ASSERT_NOT_NULL_MESSAGE(create(), error.text);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(
+						 context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+	}
 }
 
 static void test_signature_without_memory(void)
@@ -1320,6 +1351,7 @@ int main(void)
 	RUN_TEST(test_wrong_signature);
 	RUN_TEST(test_later_signature);
 	RUN_TEST(test_signature_not_in_mirror);
+	RUN_TEST(test_signature_not_required);
 	RUN_TEST(test_signature_without_memory);
 	RUN_TEST(test_settings);
 	RUN_TEST(test_login_files);

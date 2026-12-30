@@ -278,6 +278,13 @@ config OCRE_IMAGE_MAX_FILES
         An image with more files is refused. For each container that exists, each file of its image needs about 40 bytes
         and the length of its path.
 
+config OCRE_ONLY_SIGNED_IMAGES
+    bool "Only accept signed images"
+    default n
+    help
+        Refuse all the images without a signature of a trusted key. The keys are in the directory "trust" of the working
+        directory, or in the firmware, with OCRE_TRUST_FILES. Without any, or if one is not valid, no image is accepted.
+
 config OCRE_IMAGE_GZIP
     bool "Images that are compressed with gzip"
     default y

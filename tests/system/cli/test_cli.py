@@ -1570,11 +1570,15 @@ class Registries(TestCase):
             f"ocre run --rm {self.name} out hello"))
 
 
-class Signatures(TestCase):
-    """Only images that somebody with a known key has signed"""
+class SignatureCase(TestCase):
+    """What the tests of the signatures have in common"""
 
     UNSIGNED = "The image is not signed, and this Ocre only accepts signed images"
     OTHER_KEY = "The image is signed with a key that this Ocre does not trust"
+    NO_KEY = "Only signed images are accepted, but there is no key in '"
+
+    #: The command, which can be the one for another Ocre
+    ocre = "ocre"
 
     def setUp(self):
         super().setUp()
@@ -1584,7 +1588,6 @@ class Signatures(TestCase):
         self.registry = Registry(target.server)
         self.addCleanup(self.registry.stop)
         self.name = f"{self.registry.host}/user/cli:1.0"
-        self.addCleanup(first.run, f"ocre image rm {self.name}")
 
     def create_key(self, name):
         """Returns the path of the private key. The public one has the ending .pem instead."""
@@ -1602,19 +1605,150 @@ class Signatures(TestCase):
         target.write_configuration(name, *text.splitlines())
         self.addCleanup(self.stop_trusting, name)
 
-    def stop_trusting(self, name="trust/key.pem"):
-        with contextlib.suppress(FileNotFoundError, AssertionError):
+    @staticmethod
+    def stop_trusting(name="trust/key.pem"):
+        with contextlib.suppress(FileNotFoundError, AssertionError, subprocess.CalledProcessError):
             target.remove_configuration(name)
 
-    def assertRefused(self, reason):
-        self.refuses(
-            f"ocre pull --plain-http {self.name}", f"Failed to pull '{self.name}': {reason}")
-        self.assertNotIn(self.name, self.images())
+    def serve(self, **files):
+        """Returns the URL of each one"""
+        for name, data in files.items():
+            images[f"{name}.tar"] = data
+            self.addCleanup(images.pop, f"{name}.tar")
+        return [server.url(f"{name}.tar") for name in files]
 
     def assertSigned(self, name="trust/key.pem"):
         # The directory of the settings can be a relative path
         self.assertRegex(self.ok(
-            f"ocre image inspect -f signature {self.name}"), f"^(.*/)?{re.escape(name)}\n$")
+            f"{self.ocre} image inspect -f signature {self.name}"), f"^(.*/)?{re.escape(name)}\n$")
+
+    def assertNotSigned(self):
+        self.assertEqual("", self.ok(
+            f"{self.ocre} image inspect -f signature {self.name}"))
+
+    def assertRuns(self):
+        self.assertEqual("hello\n", self.ok(
+            f"{self.ocre} run --rm {self.name} out hello"))
+
+
+@needs("has_network")
+class Signatures(SignatureCase):
+    """By default, all the images are accepted. The keys only tell who has signed them."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(first.run, f"ocre image rm {self.name}")
+
+    def test_pull(self):
+        for data, key, is_signed in ((images["registry.tar"], self.ours, False),
+                                     (sign_image(
+                                         images["registry.tar"], self.other), self.ours, False),
+                                     (sign_image(
+                                         images["registry.tar"], self.ours), self.ours, True),
+                                     (sign_image(images["registry.tar"], self.ours), None, False)):
+            with self.subTest(key=key, is_signed=is_signed):
+                self.registry.referrers.clear()
+                self.registry.add("user/cli:1.0", data)
+                if key:
+                    self.trust(key)
+                self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+                if is_signed:
+                    self.assertSigned()
+                else:
+                    self.assertNotSigned()
+                self.assertRuns()
+                self.stop_trusting()
+                self.assertNotSigned()
+                self.assertRuns()
+                self.ok(f"ocre image rm {self.name}")
+
+    def test_load(self):
+        url, = self.serve(signed=sign_image(images["registry.tar"], self.ours))
+        self.ok(f"ocre load -t {self.name} {url}", timeout=60)
+        self.assertNotSigned()
+        self.assertRuns()
+        # The signature is a part of the image, so the key can come later
+        self.trust(self.ours)
+        self.assertSigned()
+        self.assertRuns()
+
+    def test_wrong_key(self):
+        url, = self.serve(signed=sign_image(images["registry.tar"], self.ours))
+        target.write_configuration("trust/key.pem", "This is not a key")
+        self.addCleanup(self.stop_trusting)
+        self.ok(f"ocre load -t {self.name} {url}", timeout=60)
+        self.assertRuns()
+        self.assertNotSigned()
+        self.assertIn("trust/key.pem' is not a public key of the type ECDSA P-256",
+                      self.ok(f"ocre image inspect -f warning {self.name}"))
+
+    def test_save(self):
+        url, = self.serve(signed=sign_image(images["registry.tar"], self.ours))
+        self.ok(f"ocre load -t {self.name} {url}", timeout=60)
+        file = self.path_to_save()
+        self.ok(f"ocre save -o {file} {self.name}", timeout=60)
+        self.ok(f"ocre image rm {self.name}")
+        self.ok(f"ocre load {file}", timeout=60)
+        self.trust(self.ours)
+        self.assertSigned()
+
+
+@needs("has_network")
+@needs("can_require_signatures")
+class OnlySignedImages(SignatureCase):
+    """With the option for this, Ocre refuses all the others"""
+
+    def setUp(self):
+        super().setUp()
+        self.ok("ocre create -n old cli out old")
+        self.ocre = self.enterContext(target.only_signed_images())
+        self.addCleanup(first.run, f"{self.ocre} image rm {self.name}")
+
+    def pull(self):
+        return self.ok(f"{self.ocre} pull --plain-http {self.name}", timeout=60)
+
+    def assertRefused(self, reason):
+        self.refuses(f"{self.ocre} pull --plain-http {self.name}",
+                     f"Failed to pull '{self.name}': {reason}")
+        self.assertNotIn(self.name, self.ok(f"{self.ocre} image ls"))
+
+    def assertNotCreated(self, reason, name="cli"):
+        for command in (f"create -n c {name} out new", f"run --rm {name} out new"):
+            self.refuses(f"{self.ocre} {command}",
+                         f"Failed to create container: {reason}")
+
+    def test_no_key(self):
+        url, = self.serve(signed=sign_image(images["registry.tar"], self.ours))
+        self.registry.add("user/cli:1.0",
+                          sign_image(images["registry.tar"], self.ours))
+        commands = ("create -n c cli", "run --rm cli out new",
+                    f"load -t {self.name} {url}", f"pull --plain-http {self.name}")
+        # There is no directory, it has no key, or one that is not valid
+        for file, text, reason in ((None, None, self.NO_KEY), ("trust/.key.pem", "x", self.NO_KEY),
+                                   ("trust/README", "This is not a key", "trust/README' is not a public key")):
+            with self.subTest(file):
+                if file:
+                    target.write_configuration(file, text)
+                    self.addCleanup(self.stop_trusting, file)
+                for command in commands:
+                    self.fails(f"{self.ocre} {command}", reason)
+                # It is still possible to look at them
+                self.assertIn(reason, self.ok(
+                    f"{self.ocre} image inspect -f warning cli"))
+                if file:
+                    self.stop_trusting(file)
+        self.trust(self.ours)
+        self.pull()
+        self.assertRuns()
+
+    # A daemon has it as an option of its own
+    @needs("has_workdir_option")
+    def test_option_of_one_command(self):
+        self.assertIn("cli:latest", self.ok(
+            "ocre --only-signed-images image ls"))
+        self.fails(
+            "ocre --only-signed-images run --rm cli out new", self.NO_KEY)
+        self.assertEqual("new\n", self.ok("ocre run --rm cli out new"))
 
     def test_pull(self):
         self.trust(self.ours)
@@ -1631,12 +1765,10 @@ class Signatures(TestCase):
                 # Both are there now
                 self.registry.add(
                     "user/cli:1.0", sign_image(images["registry.tar"], self.ours))
-                self.assertIn(f"{digest}\n", self.ok(
-                    f"ocre pull --plain-http {self.name}", timeout=60))
+                self.assertIn(f"{digest}\n", self.pull())
                 self.assertSigned()
-                self.assertEqual("hello\n", self.ok(
-                    f"ocre run --rm {self.name} out hello"))
-                self.ok(f"ocre image rm {self.name}")
+                self.assertRuns()
+                self.ok(f"{self.ocre} image rm {self.name}")
 
     def test_old_signature(self):
         # The registry answers the question for the signatures now, but it could not when the image was signed
@@ -1645,7 +1777,7 @@ class Signatures(TestCase):
         self.registry.answers_referrers = True
         self.registry.add("user/cli:1.0",
                           sign_image(images["registry.tar"], self.ours))
-        self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+        self.pull()
         self.assertSigned()
 
     def test_many_referrers(self):
@@ -1661,34 +1793,31 @@ class Signatures(TestCase):
             with self.subTest(page_size=page_size):
                 self.registry.page_size = page_size
                 self.registry.requests.clear()
-                self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+                self.pull()
                 self.assertEqual(
                     3 if page_size else 1, self.registry.requests.count("referrers"))
                 self.assertSigned()
-                self.ok(f"ocre image rm {self.name}")
+                self.ok(f"{self.ocre} image rm {self.name}")
 
     def test_two_keys(self):
         # The image was signed with both, so the second key can take the place of the first one
         self.registry.add("user/cli:1.0", sign_image(
             images["registry.tar"], self.other, self.ours))
         self.trust(self.ours)
-        self.ok(f"ocre pull --plain-http {self.name}", timeout=60)
+        self.pull()
         self.assertSigned()
         self.stop_trusting()
         self.trust(self.other, "trust/other.pem")
-        self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm {self.name} out hello"))
+        self.assertRuns()
         self.assertSigned("trust/other.pem")
 
     def test_name_of_key(self):
-        # cosign writes a cosign.pub. It must not be ignored, or every image would be accepted.
+        # cosign writes a cosign.pub
+        self.registry.add("user/cli:1.0",
+                          sign_image(images["registry.tar"], self.ours))
         self.trust(self.ours, "trust/cosign.pub")
-        self.refuses("ocre run --rm cli out new",
-                     f"Failed to create container: {self.UNSIGNED}")
-        target.write_configuration("trust/README", "This is not a key")
-        self.addCleanup(self.stop_trusting, "trust/README")
-        self.fails("ocre run --rm cli out new",
-                   "trust/README' is not a public key of the type ECDSA P-256")
+        self.pull()
+        self.assertSigned("trust/cosign.pub")
 
     def test_signature_of_other_image(self):
         # The signature is valid, but somebody has moved it to another image
@@ -1701,65 +1830,42 @@ class Signatures(TestCase):
         self.assertRefused(self.UNSIGNED)
 
     def test_image_that_is_here(self):
-        self.ok("ocre create -n old cli out old")
-        self.addCleanup(first.run, "ocre rm old")
         self.trust(self.ours)
-        self.refuses("ocre create -n c cli out new",
-                     f"Failed to create container: {self.UNSIGNED}")
-        self.refuses("ocre run --rm cli out new",
-                     f"Failed to create container: {self.UNSIGNED}")
-        self.assertEqual("", self.ok("ocre image inspect -f signature cli"))
+        self.assertNotCreated(self.UNSIGNED)
+        self.assertEqual("", self.ok(
+            f"{self.ocre} image inspect -f signature cli"))
         # It was accepted when it was created
         self.assertEqual("old\n", self.ok("ocre start old"))
-        # A file that is not a key could be a mistake of who wanted to add one
-        target.write_configuration("trust/key.pem", "This is not a key")
-        self.fails("ocre create -n c cli out new",
-                   "trust/key.pem' is not a public key of the type ECDSA P-256")
-        self.stop_trusting()
-        self.assertEqual("new\n", self.ok("ocre run --rm cli out new"))
 
-    @needs("has_network")
     def test_load(self):
-        images["signed.tar"] = sign_image(
-            images["registry.tar"], self.other, self.ours)
-        images["unsigned.tar"] = images["registry.tar"]
-        self.addCleanup(images.pop, "signed.tar")
-        self.addCleanup(images.pop, "unsigned.tar")
+        signed, unsigned = self.serve(signed=sign_image(
+            images["registry.tar"], self.other, self.ours), unsigned=images["registry.tar"])
         self.trust(self.ours)
-        unsigned = server.url("unsigned.tar")
-        self.refuses(f"ocre load -t {self.name} {unsigned}",
+        self.refuses(f"{self.ocre} load -t {self.name} {unsigned}",
                      f"Failed to load image: {self.UNSIGNED}")
-        self.ok(
-            f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
+        self.ok(f"{self.ocre} load -t {self.name} {signed}", timeout=60)
         # The signature is a part of the image now
-        self.ok(f"ocre load -t {self.name} {unsigned}", timeout=60)
-        self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm {self.name} out hello"))
+        self.ok(f"{self.ocre} load -t {self.name} {unsigned}", timeout=60)
+        self.assertRuns()
         # Another key takes the place of the first one, and the image was signed with both
         self.stop_trusting()
         self.trust(self.other, "trust/other.pem")
-        self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm {self.name} out hello"))
+        self.assertRuns()
         self.assertSigned("trust/other.pem")
         # Nobody has signed it with this one
         self.stop_trusting("trust/other.pem")
         self.trust(self.create_key("third"), "trust/third.pem")
-        self.refuses(f"ocre run --rm {self.name} out hello",
-                     f"Failed to create container: {self.OTHER_KEY}")
+        self.assertNotCreated(self.OTHER_KEY, self.name)
 
-    @needs("has_network")
     def test_save(self):
-        images["signed.tar"] = sign_image(images["registry.tar"], self.ours)
-        self.addCleanup(images.pop, "signed.tar")
-        self.ok(
-            f"ocre load -t {self.name} {server.url('signed.tar')}", timeout=60)
-        file = self.path_to_save()
-        self.ok(f"ocre save -o {file} {self.name}", timeout=60)
-        self.ok(f"ocre image rm {self.name}")
+        url, = self.serve(signed=sign_image(images["registry.tar"], self.ours))
         self.trust(self.ours)
-        self.ok(f"ocre load {file}", timeout=60)
-        self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm {self.name} out hello"))
+        self.ok(f"{self.ocre} load -t {self.name} {url}", timeout=60)
+        file = self.path_to_save()
+        self.ok(f"{self.ocre} save -o {file} {self.name}", timeout=60)
+        self.ok(f"{self.ocre} image rm {self.name}")
+        self.ok(f"{self.ocre} load {file}", timeout=60)
+        self.assertRuns()
 
 
 class Https(TestCase):

@@ -29,6 +29,7 @@
 #include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
 
+#include "../../../ocre/oci/keys.h"
 #include "../../common/local.h"
 #include "../../common/supervisor.h"
 
@@ -66,6 +67,7 @@ static int usage(const char *argv0)
 	fprintf(stderr, "                           given several times (default: %s)\n", OCRE_IPC_DEFAULT_SOCKET_PATH);
 	fprintf(stderr, "  -K KEY_FILE              Whoever uses a tcp:// address needs a key of this file\n");
 	fprintf(stderr, "  --allow-tcp-without-key  Let everybody who can reach a tcp:// address control the daemon\n");
+	fprintf(stderr, "  --only-signed-images     Refuse the images that no trusted key has signed\n");
 	fprintf(stderr, "  -G GROUP                 The members of this group can also use the socket\n");
 	fprintf(stderr, "  -P PID_FILE              Write the process ID to this file (default: none)\n");
 	fprintf(stderr, "  -l LOG_FILE              Append the messages of the daemon to this file\n");
@@ -427,10 +429,12 @@ int main(int argc, char *argv[])
 	const char *group = NULL;
 	gid_t gid = -1;
 	int allow_without_key = 0;
+	int only_signed_images = 0;
 	bool remote = false;
 	static struct listeners listeners;
 	const struct option long_options[] = {
 		{"allow-tcp-without-key", no_argument, &allow_without_key, 1},
+		{"only-signed-images", no_argument, &only_signed_images, 1},
 		{0},
 	};
 
@@ -512,6 +516,10 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "%s\n", error.text);
 		ocre_error_clear(&error);
 		return 1;
+	}
+
+	if (only_signed_images) {
+		ocre_oci_keys_require(true);
 	}
 
 	if (ocred_server_reserve_stdio()) {

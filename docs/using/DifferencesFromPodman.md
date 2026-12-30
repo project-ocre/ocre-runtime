@@ -152,7 +152,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | Programs for passwords, `credHelpers` | Yes | No | `ocre login` |
 | Mirrors, http, and certificates of a registry | Podman: `registries.conf` and `certs.d`. Docker: `daemon.json` and `certs.d` | The file [`registries`](Images.md#certificates-mirrors-and-http), and `/etc/containers/certs.d` on Linux | |
 | A list of registries for names without one | Podman: `unqualified-search-registries` | There is none | Write the full name |
-| Signatures | Podman: `policy.json`. Docker: with other programs | Of `cosign`, with [public keys](Images.md#only-run-signed-images) in a directory | |
+| Signatures | Podman: `policy.json`. Docker: with other programs | Of `cosign`, with [public keys](SignedImages.md#trust-a-key) in a directory | |
 | Signatures with an account and the public log of Sigstore | Podman: yes | No, only with a key pair | `cosign sign --key` |
 | Without any setting | Everything is accepted | The same | |
 | The signature after `save` | Lost | Kept | |

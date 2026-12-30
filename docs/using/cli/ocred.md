@@ -12,7 +12,7 @@ NuttX has another program with this name, for the [monolithic mode](../modes/mon
 ## Synopsis
 
 ```
-ocred [-v] [-w WORKDIR] [-H ADDRESS]... [-K KEY_FILE] [--allow-tcp-without-key] [-G GROUP] [-P PID_FILE] [-l LOG_FILE]
+ocred [-v] [-w WORKDIR] [-H ADDRESS]... [-K KEY_FILE] [--allow-tcp-without-key] [--only-signed-images] [-G GROUP] [-P PID_FILE] [-l LOG_FILE]
 ```
 
 ## Description
@@ -38,6 +38,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 | `-H ADDRESS` | Where it listens: `unix://PATH`, only the path, or `tcp://HOST:PORT`. It can be given up to 8 times. Without it, there is only the default socket. With it, there are only the ones that you give |
 | `-K KEY_FILE` | The keys of the clients for `tcp://`. [Remote control](../RemoteControl.md#with-a-key) explains the file |
 | `--allow-tcp-without-key` | Is needed for `tcp://` without `-K`. **Everybody who can reach the address gets the permissions of the daemon.** |
+| `--only-signed-images` | Only accepts images that a [trusted key](../SignedImages.md#trust-a-key) has signed. Without a valid key, it refuses all of them |
 | `-G GROUP` | The members of this group can also use the local sockets. By default, only the user that runs the daemon and root can |
 | `-P PID_FILE` | Writes the process ID of the daemon to this file, and removes it at the end. By default, there is none. This is for systems without systemd |
 | `-l LOG_FILE` | Appends the messages to this file, and not to the standard error. If the daemon does not start, the reason is still in the standard error. To rotate the file, rename it and send a `SIGHUP`: then the daemon creates a new one. The output of the containers is not in it, but in [`ocre logs`](ocre.md#ocre-container-logs) |
@@ -68,7 +69,7 @@ These are the defaults of the package:
 | `/var/lib/ocre` | The working directory. Only the user `ocre` and root can see it |
 | `/run/ocre/ocre.sock` | The control socket |
 | `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
-| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../SignedImages.md#trust-a-key) for signed images. It does not have to exist |
 
 In a [build from the source](../modes/daemon.md#build-it-from-the-source), they are `./src/ocre/var/lib/ocre` and `/tmp/ocre.sock`.
 

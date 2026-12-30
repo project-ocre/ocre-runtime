@@ -12,11 +12,21 @@
 #include <string.h>
 
 #include <ocre/error.h>
+#include <ocre/platform/log.h>
 
 #include "../util/base64.h"
 #include "../util/directory.h"
 #include "../util/file.h"
 #include "keys.h"
+
+LOG_MODULE_REGISTER(oci_keys, CONFIG_OCRE_LOG_LEVEL);
+
+/* A firmware has an option of the build for this, and the programs for Linux an option of the command line */
+#ifdef CONFIG_OCRE_ONLY_SIGNED_IMAGES
+static bool keys_are_required = true;
+#else
+static bool keys_are_required;
+#endif
 
 #define BEGIN	     "-----BEGIN PUBLIC KEY-----"
 #define END	     "-----END PUBLIC KEY-----"
@@ -191,6 +201,16 @@ static int add_directory(struct ocre_oci_keys *keys, const char *path, struct oc
 	return ret;
 }
 
+void ocre_oci_keys_require(bool required)
+{
+	keys_are_required = required;
+}
+
+bool ocre_oci_keys_are_required(void)
+{
+	return keys_are_required;
+}
+
 int ocre_oci_keys_read(const char *config_dir, struct ocre_oci_keys *keys, struct ocre_error *error)
 {
 	*keys = (struct ocre_oci_keys){0};
@@ -201,10 +221,16 @@ int ocre_oci_keys_read(const char *config_dir, struct ocre_oci_keys *keys, struc
 		return no_memory(error);
 	}
 
-	const int ret = (*firmware_keys && add_keys(keys, OCRE_OCI_FIRMWARE_KEY, firmware_keys, error)) ||
-					add_directory(keys, path, error)
-				? -1
-				: 0;
+	int ret = (*firmware_keys && add_keys(keys, OCRE_OCI_FIRMWARE_KEY, firmware_keys, error)) ||
+				  add_directory(keys, path, error)
+			  ? -1
+			  : 0;
+
+	if (!ret && !keys->count && keys_are_required) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Only signed images are accepted, but there is no key in '%s'",
+			       path);
+		ret = -1;
+	}
 
 	free(path);
 
@@ -213,6 +239,19 @@ int ocre_oci_keys_read(const char *config_dir, struct ocre_oci_keys *keys, struc
 	}
 
 	return ret;
+}
+
+void ocre_oci_keys_warn(const char *config_dir)
+{
+	struct ocre_error error = {0};
+	struct ocre_oci_keys keys = {0};
+
+	if (keys_are_required && ocre_oci_keys_read(config_dir, &keys, &error)) {
+		LOG_WRN("All images are refused. %s", error.text ? error.text : "There is not enough memory");
+	}
+
+	ocre_oci_keys_free(&keys);
+	ocre_error_clear(&error);
 }
 
 void ocre_oci_keys_free(struct ocre_oci_keys *keys)

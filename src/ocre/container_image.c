@@ -54,7 +54,7 @@ static bool is_local_name(const char *text)
 	return local;
 }
 
-/* Without trusted keys, everything is accepted */
+/* Everything is accepted, unless the trusted keys are required */
 static int check_signature(const char *workdir, const char *images_dir, const char *dir, const uint8_t *digest,
 			   struct ocre_error *error)
 {
@@ -62,15 +62,19 @@ static int check_signature(const char *workdir, const char *images_dir, const ch
 	struct ocre_oci_signatures signatures = {0};
 	int ret = 0;
 
+	if (!ocre_oci_keys_are_required()) {
+		return 0;
+	}
+
 	if (ocre_oci_keys_read(ocre_util_get_config_directory(workdir), &keys, error)) {
 		return -1;
 	}
 
-	if (keys.count && ocre_oci_signatures_read(images_dir, dir, &signatures)) {
+	if (ocre_oci_signatures_read(images_dir, dir, &signatures)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The signature of the image cannot be read: %s",
 			       strerror(errno));
 		ret = -1;
-	} else if (keys.count) {
+	} else {
 		const enum ocre_oci_signature_result result =
 			ocre_oci_signatures_check(&signatures, digest, &keys, NULL);
 

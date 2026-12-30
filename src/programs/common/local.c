@@ -37,10 +37,12 @@
 #include "../../ocre/image_download.h"
 #include "../../ocre/image_pull.h"
 #include "../../ocre/registry/login.h"
+#include "../../ocre/oci/keys.h"
 #include "../../ocre/oci/load.h"
 #include "../../ocre/oci/store.h"
 #include "../../ocre/ocre.h"
 #include "../../ocre/restart.h"
+#include "../../ocre/util/config_directory.h"
 #include "../../ocre/util/detach_keys.h"
 #include "../../ocre/util/directory.h"
 #include "../../ocre/util/names.h"
@@ -136,6 +138,7 @@ struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_erro
 		/* If this fails, the containers can still be used */
 
 		ocre_delete_container_workdirs(local->workdir);
+		ocre_oci_keys_warn(ocre_util_get_config_directory(local->workdir));
 	}
 
 	return local;

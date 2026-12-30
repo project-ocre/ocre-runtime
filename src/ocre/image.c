@@ -266,16 +266,21 @@ static void show_warnings(const struct inspection *inspection, const char *name,
 	ocre_error_clear(&problem);
 }
 
-/* Shows nothing if there are no trusted keys, or if none of them is right */
+/* Shows nothing if there are no trusted keys, or if none of them is right. It is still possible to look at an image if
+ * something is wrong with the keys.
+ */
 static int show_signature(const struct inspection *inspection, const char *workdir, const char *images_dir,
 			  const char *dir, struct ocre_error *error)
 {
 	const char *key = NULL;
 	struct ocre_oci_keys keys;
 	struct ocre_oci_signatures signatures;
+	struct ocre_error problem = {0};
 
-	if (ocre_oci_keys_read(ocre_util_get_config_directory(workdir), &keys, error)) {
-		return -1;
+	if (ocre_oci_keys_read(ocre_util_get_config_directory(workdir), &keys, &problem)) {
+		show(inspection, "warning", problem.text ? problem.text : "There is not enough memory");
+		ocre_error_clear(&problem);
+		return 0;
 	}
 
 	if (ocre_oci_signatures_read(images_dir, dir, &signatures)) {

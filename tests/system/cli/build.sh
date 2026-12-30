@@ -54,6 +54,9 @@ case "$BOARD" in
         ;;
 esac
 
+# The commands that are only for the test
+set -- "-DEXTRA_ZEPHYR_MODULES=$CLI/zephyr" "$@"
+
 [ -z "$OCRE_TEST_COVERAGE" ] || set -- "$@" -DCONFIG_COVERAGE=y
 
 exec west build -p always -d build -b "$BOARD" "$ROOT/src/samples/firmware/zephyr" -- "$@"

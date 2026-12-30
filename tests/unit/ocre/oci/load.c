@@ -20,6 +20,7 @@
 #include <unity.h>
 
 #include "oci/info.h"
+#include "oci/keys.h"
 #include "oci/load.h"
 #include "oci/names.h"
 #include "oci/store.h"
@@ -170,6 +171,7 @@ void setUp(void)
 	strcpy(dir + strlen(dir) - 6, "XXXXXX");
 	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
 	fail_write = 0;
+	ocre_oci_keys_require(false);
 	free_space = 0;
 	synced_files = 0;
 	layers_are_synced = false;
@@ -596,6 +598,8 @@ static void test_zstd(void)
 
 static void use_key(const char *name)
 {
+	ocre_oci_keys_require(true);
+
 	char path[128];
 	struct bytes key = read_data(name);
 
@@ -851,6 +855,40 @@ static void test_wrong_key(void)
 	tar = read_archive("signed.tar.gz");
 	use_key("needs.txt");
 	ASSERT_FAILS("/trust/key.pem' is not a public key of the type ECDSA P-256", load(tar.size));
+	ocre_oci_keys_require(false);
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_TRUE(has_signature());
+}
+
+/* Then everything is accepted, but the signatures of the keys are still the ones that are kept */
+static void test_keys_that_are_not_required(void)
+{
+	tar = read_archive("ocre-image.tar.gz");
+	use_key("trusted.pem");
+	ocre_oci_keys_require(false);
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_FALSE(has_signature());
+
+	/* No key has made one of these */
+
+	bytes_free(&tar);
+	sign_often("other key", 2, "other key");
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_EQUAL_INT(3, count_signatures());
+	tearDown();
+	setUp();
+
+	/* The right one is the last of 11, and there is only room for 8 */
+
+	sign_often("other key", 10, "right");
+	use_key("trusted.pem");
+	ocre_oci_keys_require(false);
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_EQUAL_INT(8, count_signatures());
+	ocre_oci_keys_require(true);
+	bytes_free(&tar);
+	tar = read_archive("ocre-image.tar.gz");
+	ASSERT_WORKS(load(tar.size));
 }
 
 static void test_share(void)
@@ -1643,6 +1681,7 @@ int main(void)
 	RUN_TEST(test_several_signatures);
 	RUN_TEST(test_later_signature);
 	RUN_TEST(test_wrong_key);
+	RUN_TEST(test_keys_that_are_not_required);
 	RUN_TEST(test_share);
 	RUN_TEST(test_name);
 	RUN_TEST(test_file_without_name);

@@ -154,7 +154,7 @@ if (rc) {
 - After the name, `ocre_context_pull_image()` and `ocre_context_download_image()` have a terminal for the progress on Linux, or -1.
 - All of them can get a `struct ocre_image_options`. `platform` and `plain_http` are the ones of [`ocre pull`](../../using/cli/ocre.md#ocre-image-pull). The function `loaded` is called for each image that was stored, and `warning` for what the user should know. `NULL` means the defaults.
 - `ocre_context_pull_image()`, `ocre_context_download_image()` and `ocre_context_login()` need one more library or option: on Linux, link `OcrePull`. On NuttX, enable `CONFIG_NETUTILS_WEBCLIENT`. On Zephyr, enable `CONFIG_OCRE_DOWNLOAD`, and link `OcrePull`. The other functions are always there.
-- The [trusted keys](../../using/Images.md#only-run-signed-images), the file [`registries`](../../using/Images.md#certificates-mirrors-and-http) and `auth.json` are used in the same way as with the `ocre` command. There is no function to change them, so that only someone who can write these files decides whom the device trusts.
+- The [trusted keys](../../using/SignedImages.md#trust-a-key), the file [`registries`](../../using/Images.md#certificates-mirrors-and-http) and `auth.json` are used in the same way as with the `ocre` command. There is no function to change them, so that only someone who can write these files decides whom the device trusts.
 - If your application has its image in its own memory, write it to a file, as the [mini](../samples/mini.md) sample, or to a pipe from another thread.
 - The same image can be loaded as often as you want. What is already here is not stored twice.
 

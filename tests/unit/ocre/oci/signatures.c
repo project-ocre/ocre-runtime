@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 
 #include <unity.h>
+#include <unistd.h>
 
 #include "oci/digest.h"
 #include "oci/ecdsa.h"
@@ -107,18 +108,28 @@ static void test_no_keys(void)
 
 	ASSERT_WORKS(read_keys());
 	TEST_ASSERT_EQUAL_size_t(0, keys.count);
+	ocre_oci_keys_warn(dir);
+	ocre_oci_keys_require(true);
+	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
 
 	/* These are no keys: an editor has left the first one */
 
 	write_file("trust/.a.pem", "x", 1);
 	write_file("trust/.pem", "x", 1);
-	ASSERT_WORKS(read_keys());
-	TEST_ASSERT_EQUAL_size_t(0, keys.count);
+	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
+	ocre_oci_keys_warn(dir);
 
 	snprintf(path, sizeof(path), "%s/trust", dir);
 	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(path));
+	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
+
+	/* A link to nothing */
+
+	TEST_ASSERT_EQUAL_INT(0, symlink("missing", path));
+	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
+	ocre_oci_keys_require(false);
 	ASSERT_WORKS(read_keys());
-	TEST_ASSERT_EQUAL_size_t(0, keys.count);
+	TEST_ASSERT_EQUAL_INT(0, remove(path));
 
 	/* If it is not possible to know which keys there are, everything is refused */
 
