@@ -69,6 +69,12 @@ static int write_data(char **buffer, int offset, int end, int *size, void *arg)
 		return -ETIMEDOUT;
 	}
 
+	/* Whoever gets the data can need it: a server that does not know parts of files sends all of it, with 200 */
+
+	if (wanted->status) {
+		*wanted->status = (int)*download->status;
+	}
+
 	/* Any other answer has a text that explains it, and not the file */
 
 	if (has_file((int)*download->status) && write_output(*buffer + offset, end - offset)) {

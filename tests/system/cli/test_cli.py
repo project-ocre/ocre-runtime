@@ -1477,13 +1477,18 @@ class Registries(TestCase):
 
     def test_lost_connection(self):
         self.registry.lost_after = 3000
-        self.registry.lost_count = 2
-        self.assertDownloaded(
-            self.digest, f"ocre pull --plain-http {self.name}")
-        self.assertEqual(0, self.registry.lost_count)
-        self.assertEqual("hello\n", self.ok(
-            f"ocre run --rm {self.name} out hello"))
-        self.ok(f"ocre image rm {self.name}")
+        # A registry that does not know parts of files sends all of it again
+        for has_ranges in (True, False):
+            with self.subTest(has_ranges=has_ranges):
+                self.registry.has_ranges = has_ranges
+                self.registry.lost_count = 2
+                self.assertDownloaded(
+                    self.digest, f"ocre pull --plain-http {self.name}")
+                self.assertEqual(0, self.registry.lost_count)
+                self.assertEqual("hello\n", self.ok(
+                    f"ocre run --rm {self.name} out hello"))
+                self.ok(f"ocre image rm {self.name}")
+        self.registry.has_ranges = True
         # It does not try it forever
         self.registry.lost_after = 500
         self.registry.lost_count = 100

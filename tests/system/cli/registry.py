@@ -42,6 +42,8 @@ class Registry:
         self.referrers = {}
         #: An old registry does not know them. Then the list has the digest of the image as its tag.
         self.has_referrers = True
+        #: Parts of files, to continue after a lost connection
+        self.has_ranges = True
         #: With this, it still answers the question for them, with an empty list
         self.answers_referrers = False
         #: How many of them are in one answer, which then has the address of the next one. None for all of them.
@@ -168,7 +170,8 @@ class Registry:
 
     def send_content(self, request, data, digest):
         start = 0
-        part = re.match(r"bytes=(\d+)-$", request.headers["Range"] or "")
+        part = self.has_ranges and re.match(
+            r"bytes=(\d+)-$", request.headers["Range"] or "")
         if part:
             start = int(part[1])
         if digest in self.damaged:

@@ -980,6 +980,7 @@ static void test_kept_redirection(void)
 
 	const struct answer answer = ask_for("Authorization: Bearer abc");
 
+	TEST_ASSERT_EQUAL_INT(302, answer.status);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(answer.headers, expected), answer.headers);
 	TEST_ASSERT_EQUAL_size_t(0, answer.size);
 }
