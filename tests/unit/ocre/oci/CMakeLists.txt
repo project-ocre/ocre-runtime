@@ -83,7 +83,7 @@ ocre_add_unit_test(oci_without_gzip
 ocre_add_unit_test(oci_load
     SOURCES load.c
     LIBRARIES OcreTestOci
-    WRAP write
+    WRAP write ocre_platform_get_free_space
 )
 
 ocre_add_unit_test(oci_save

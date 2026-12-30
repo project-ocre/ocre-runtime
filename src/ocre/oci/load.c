@@ -15,6 +15,7 @@
 
 #include <ocre/error.h>
 #include <ocre/platform/config.h>
+#include <ocre/platform/free_space.h>
 #include <ocre/platform/sha256.h>
 
 #include "../util/directory.h"
@@ -30,6 +31,7 @@
 #include "reference.h"
 #include "store.h"
 #include "tar.h"
+#include "wanted.h"
 
 #ifndef O_CLOEXEC
 /* There are no other processes, for example on Zephyr */
@@ -53,7 +55,11 @@ struct ocre_oci_load {
 	char *temporary_dir;
 	struct ocre_oci_tar *tar;
 	int fd; /* The part that is being stored, or -1 */
+	uint8_t part[OCRE_OCI_DIGEST_SIZE]; /* Its digest */
+	bool has_parts;
 	bool in_index;
+	bool selects; /* Only store what the images need, and not everything */
+	struct ocre_oci_wanted wanted;
 	bool is_old_docker; /* It has manifest.json, as each file of Docker */
 	char *index;	    /* index.json */
 	size_t index_size;
@@ -101,6 +107,173 @@ static void to_hex(const uint8_t *digest, char *hex)
 	}
 }
 
+/* Returns the content of a document in the file, to be freed, or NULL on failure */
+static char *read_document(const struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor,
+			   struct ocre_error *error)
+{
+	char hex[HEX_SIZE + 1];
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	struct stat st;
+	size_t size = 0;
+	char *text = NULL;
+
+	to_hex(descriptor->digest, hex);
+
+	char *path = ocre_util_path("%s/%s", load->temporary_dir, hex);
+	if (!path) {
+		no_memory(error);
+		return NULL;
+	}
+
+	if (stat(path, &st)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is not complete: sha256:%s is missing", hex);
+	} else if (st.st_size > OCRE_OCI_MAX_DOCUMENT_SIZE) {
+		invalid(error, "a document is too large");
+	} else if (!(text = ocre_util_read_file(path, &size))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
+	}
+
+	free(path);
+
+	if (!text) {
+		return NULL;
+	}
+
+	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
+
+	if (!hash || ocre_platform_sha256_update(hash, text, size) || ocre_platform_sha256_finish(hash, digest)) {
+		no_memory(error);
+	} else if (size != descriptor->size || memcmp(digest, descriptor->digest, sizeof(digest))) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is damaged: sha256:%s has another content", hex);
+	} else {
+		ocre_platform_sha256_destroy(hash);
+		return text;
+	}
+
+	ocre_platform_sha256_destroy(hash);
+	free(text);
+
+	return NULL;
+}
+
+/* An entry for another platform is only skipped if there is one that fits */
+static bool is_platform_right(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
+{
+	return !entry->platform || !ocre_oci_platform_check(entry->platform, load->options.platforms, NULL);
+}
+
+/* If the image is there already, only its name is needed */
+static bool is_stored(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
+{
+	char id[OCRE_OCI_IMAGE_DIR_SIZE];
+	struct stat st;
+
+	ocre_oci_store_get_dir(entry->descriptor.digest, id);
+
+	char *info = ocre_util_path("%s/%s/info", load->options.images_dir, id);
+	const bool stored = info && !stat(info, &st);
+
+	free(info);
+
+	return stored;
+}
+
+/* Selecting the parts. If something is wrong with a document, everything is stored, and the end of the file finds the
+ * reason. */
+
+static int want_images(struct ocre_oci_load *load, const char *text, size_t size, bool is_first)
+{
+	struct ocre_oci_index index;
+	int ret = 0;
+
+	if (ocre_oci_index_parse(text, size, &index, NULL)) {
+		return -1;
+	}
+
+	for (size_t i = 0; i < index.count && !ret; i++) {
+		const struct ocre_oci_index_entry *entry = &index.entries[i];
+
+		/* Only index.json can have another index in it */
+
+		if (entry->is_image && is_platform_right(load, entry) &&
+		    (is_first ? !is_stored(load, entry) : entry->descriptor.media == OCRE_OCI_MEDIA_MANIFEST)) {
+			ret = ocre_oci_wanted_add(&load->wanted, &entry->descriptor);
+		}
+	}
+
+	ocre_oci_index_free(&index);
+
+	return ret;
+}
+
+static int want_layers(struct ocre_oci_load *load, const char *text, size_t size)
+{
+	struct ocre_oci_manifest manifest;
+
+	if (ocre_oci_manifest_parse(text, size, &manifest, NULL)) {
+		return -1;
+	}
+
+	int ret = ocre_oci_wanted_add(&load->wanted, &manifest.config);
+
+	for (size_t i = 0; i < manifest.layers_count && !ret; i++) {
+		ret = ocre_oci_wanted_add(&load->wanted, &manifest.layers[i]);
+	}
+
+	ocre_oci_manifest_free(&manifest);
+
+	return ret;
+}
+
+static int check_space(const struct ocre_oci_load *load, struct ocre_error *error)
+{
+	const uint64_t size = ocre_oci_wanted_get_size(&load->wanted);
+	uint64_t free_size;
+
+	if (ocre_platform_get_free_space(load->options.images_dir, &free_size) || size <= free_size) {
+		return 0;
+	}
+
+	ocre_error_set(error, OCRE_ERROR_FAILED,
+		       "There is not enough space. The image needs %llu KB, and %llu KB are free",
+		       (unsigned long long)size / 1024, (unsigned long long)free_size / 1024);
+
+	return -1;
+}
+
+/* A part is complete, and it can name others */
+static int select_parts(struct ocre_oci_load *load, struct ocre_error *error)
+{
+	struct ocre_oci_wanted_part *part = ocre_oci_wanted_find(&load->wanted, load->part);
+
+	if (!part || part->has_arrived) {
+		return 0;
+	}
+
+	const struct ocre_oci_descriptor descriptor = part->descriptor;
+	const bool is_index = descriptor.media == OCRE_OCI_MEDIA_INDEX;
+
+	ocre_oci_wanted_set_arrived(&load->wanted, part);
+
+	if (!is_index && descriptor.media != OCRE_OCI_MEDIA_MANIFEST) {
+		return 0;
+	}
+
+	char *text = read_document(load, &descriptor, NULL);
+
+	load->selects = text && !(is_index ? want_images(load, text, (size_t)descriptor.size, false)
+					   : want_layers(load, text, (size_t)descriptor.size));
+	free(text);
+
+	return load->selects ? check_space(load, error) : 0;
+}
+
+/* A part can only be left out if everything that could name it is known */
+static bool is_needed(const struct ocre_oci_load *load, const uint8_t *digest)
+{
+	return !load->selects || load->wanted.documents || ocre_oci_wanted_find(&load->wanted, digest);
+}
+
 /* Reading the file */
 
 static int close_part(struct ocre_oci_load *load, struct ocre_error *error)
@@ -108,15 +281,26 @@ static int close_part(struct ocre_oci_load *load, struct ocre_error *error)
 	const int fd = load->fd;
 
 	load->fd = -1;
-	load->in_index = false;
 
-	return fd >= 0 && close(fd) ? not_stored(error) : 0;
+	if (load->in_index) {
+		load->in_index = false;
+		load->selects = !load->has_parts && !want_images(load, load->index, load->index_size, true);
+	}
+
+	if (fd < 0) {
+		return 0;
+	}
+
+	if (close(fd)) {
+		return not_stored(error);
+	}
+
+	return load->selects ? select_parts(load, error) : 0;
 }
 
 static int add_entry(void *context, const struct ocre_oci_file *file, struct ocre_error *error)
 {
 	struct ocre_oci_load *load = context;
-	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 	char text[OCRE_OCI_DIGEST_TEXT_SIZE + 1];
 	const char *path = file->path;
 
@@ -155,7 +339,13 @@ static int add_entry(void *context, const struct ocre_oci_file *file, struct ocr
 	}
 
 	snprintf(text, sizeof(text), "sha256:%s", path + strlen(BLOBS));
-	if (ocre_oci_digest_parse(text, digest)) {
+	if (ocre_oci_digest_parse(text, load->part)) {
+		return 0;
+	}
+
+	load->has_parts = true;
+
+	if (!is_needed(load, load->part)) {
 		return 0;
 	}
 
@@ -309,55 +499,6 @@ int ocre_oci_load_write(struct ocre_oci_load *load, const void *data, size_t siz
 }
 
 /* Storing the images */
-
-/* Returns the content of a document in the file, to be freed, or NULL on failure */
-static char *read_document(const struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor,
-			   struct ocre_error *error)
-{
-	char hex[HEX_SIZE + 1];
-	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
-	struct stat st;
-	size_t size = 0;
-	char *text = NULL;
-
-	to_hex(descriptor->digest, hex);
-
-	char *path = ocre_util_path("%s/%s", load->temporary_dir, hex);
-	if (!path) {
-		no_memory(error);
-		return NULL;
-	}
-
-	if (stat(path, &st)) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is not complete: sha256:%s is missing", hex);
-	} else if (st.st_size > OCRE_OCI_MAX_DOCUMENT_SIZE) {
-		invalid(error, "a document is too large");
-	} else if (!(text = ocre_util_read_file(path, &size))) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
-	}
-
-	free(path);
-
-	if (!text) {
-		return NULL;
-	}
-
-	struct ocre_platform_sha256 *hash = ocre_platform_sha256_create();
-
-	if (!hash || ocre_platform_sha256_update(hash, text, size) || ocre_platform_sha256_finish(hash, digest)) {
-		no_memory(error);
-	} else if (size != descriptor->size || memcmp(digest, descriptor->digest, sizeof(digest))) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is damaged: sha256:%s has another content", hex);
-	} else {
-		ocre_platform_sha256_destroy(hash);
-		return text;
-	}
-
-	ocre_platform_sha256_destroy(hash);
-	free(text);
-
-	return NULL;
-}
 
 static int write_output(void *context, const void *data, size_t size)
 {
@@ -882,7 +1023,6 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 {
 	struct image image = {0};
 	char id[OCRE_OCI_IMAGE_DIR_SIZE];
-	struct stat st;
 	int ret = -1;
 
 	if (!load->name && !is_name(entry->name)) {
@@ -895,13 +1035,12 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 
 	char *name = load->name ? strdup(load->name) : ocre_oci_reference_get_name(entry->name, error);
 	char *dir = ocre_util_path("%s/%s", load->options.images_dir, id);
-	char *info = ocre_util_path("%s/%s/info", load->options.images_dir, id);
 
-	if (!name || !dir || !info) {
-		if (!dir || !info || load->name) {
+	if (!name || !dir) {
+		if (!dir || load->name) {
 			no_memory(error);
 		}
-	} else if (!stat(info, &st)) {
+	} else if (is_stored(load, entry)) {
 		ret = check_stored(load, id, error);
 	} else {
 		ret = find_manifest(load, entry, &image, error) || store_image(load, &image, dir, error) ? -1 : 0;
@@ -925,15 +1064,8 @@ static int load_entry(const struct ocre_oci_load *load, const struct ocre_oci_in
 	free_image(&image);
 	free(name);
 	free(dir);
-	free(info);
 
 	return ret;
-}
-
-/* An entry for another platform is only skipped if there is one that fits */
-static bool is_platform_right(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry)
-{
-	return !entry->platform || !ocre_oci_platform_check(entry->platform, load->options.platforms, NULL);
 }
 
 static int load_images(const struct ocre_oci_load *load, const struct ocre_oci_index *index, struct ocre_error *error)
@@ -1013,6 +1145,7 @@ void ocre_oci_load_destroy(struct ocre_oci_load *load)
 		ocre_util_rm_rf(load->temporary_dir);
 	}
 
+	ocre_oci_wanted_clear(&load->wanted);
 	ocre_oci_tar_destroy(load->tar);
 	free(load->temporary_dir);
 	free(load->index);

@@ -22,6 +22,7 @@
 #include <unity.h>
 
 #include <ocre/platform/file.h>
+#include <ocre/platform/free_space.h>
 #include <ocre/platform/lstat.h>
 #include <ocre/platform/random.h>
 #include <ocre/platform/memory.h>
@@ -287,6 +288,15 @@ static void test_lstat(void)
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 }
 
+static void test_free_space(void)
+{
+	uint64_t size = 0;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_get_free_space("/tmp", &size));
+	TEST_ASSERT_GREATER_THAN_UINT64(4096, size);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_get_free_space(tmp_path("missing"), &size));
+}
+
 static void test_random(void)
 {
 	unsigned char a[32] = {0}, b[32] = {0};
@@ -330,6 +340,7 @@ int main(void)
 	RUN_TEST(test_load_file_without_memory);
 	RUN_TEST(test_unload_nothing);
 	RUN_TEST(test_lstat);
+	RUN_TEST(test_free_space);
 	RUN_TEST(test_random);
 	RUN_TEST(test_user_memory);
 	return UNITY_END();

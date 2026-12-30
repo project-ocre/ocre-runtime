@@ -40,6 +40,9 @@ static char loaded[256]; /* The names, each with a space after it */
 /* 0 is never. Otherwise, the n-th call fails. */
 static int fail_write;
 
+/* 0 is not known */
+static uint64_t free_space;
+
 ssize_t __real_write(int fd, const void *data, size_t len);
 ssize_t __wrap_write(int fd, const void *data, size_t len);
 
@@ -51,6 +54,16 @@ ssize_t __wrap_write(int fd, const void *data, size_t len)
 	}
 
 	return __real_write(fd, data, len);
+}
+
+int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size);
+
+int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size)
+{
+	TEST_ASSERT_EQUAL_STRING(dir, path);
+	*size = free_space;
+
+	return free_space ? 0 : -1;
 }
 
 static void add_loaded(void *context, const char *name)
@@ -65,6 +78,7 @@ void setUp(void)
 	strcpy(dir + strlen(dir) - 6, "XXXXXX");
 	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
 	fail_write = 0;
+	free_space = 0;
 	loaded[0] = '\0';
 	options = (struct ocre_oci_load_options){
 		.images_dir = dir,
@@ -601,6 +615,98 @@ static void test_missing_layer(void)
 	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
 }
 
+/* Read the file until all its parts have arrived, and count the ones that were stored. The rest is as for load(). */
+static int count_parts(void)
+{
+	struct ocre_error error = {0};
+	struct ocre_oci_load *load = ocre_oci_load_create(&options, &error);
+	DIR *d = opendir(dir);
+	const struct dirent *entry;
+	int count = 0;
+
+	TEST_ASSERT_NOT_NULL(load);
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_write(load, tar.data, tar.size, &error));
+
+	while ((entry = readdir(d))) {
+		if (!strncmp(entry->d_name, ".load-", 6)) {
+			char path[512];
+			DIR *parts;
+
+			snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
+			parts = opendir(path);
+			TEST_ASSERT_NOT_NULL(parts);
+
+			while ((entry = readdir(parts))) {
+				count += entry->d_name[0] != '.';
+			}
+
+			closedir(parts);
+			break;
+		}
+	}
+
+	closedir(d);
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_finish(load, &error));
+	ocre_oci_load_destroy(load);
+
+	return count;
+}
+
+/* If the list is at the start, the program for another processor is never stored */
+
+static void test_only_needed_parts(void)
+{
+	/* The index, and a manifest, a config and a layer for each platform. One manifest is before the one that is
+	 * needed. */
+
+	tar = read_archive("ocre-image-platforms.tar.gz");
+	TEST_ASSERT_LESS_OR_EQUAL_INT(5, count_parts());
+	check_stored(NAME, true, "\0asm\1\0\0\0");
+	ocre_oci_info_clear(&info);
+
+	/* Now the image is here, so only its name is needed */
+
+	options.name = "again";
+	TEST_ASSERT_EQUAL_INT(0, count_parts());
+	check_stored("again:latest", true, "\0asm\1\0\0\0");
+	bytes_free(&tar);
+
+	/* Here it is at the end. There are two layers, a config and a manifest. */
+
+	options.name = NULL;
+	tar = read_archive("docker.tar.gz");
+	TEST_ASSERT_EQUAL_INT(4, count_parts());
+}
+
+/* An image that does not fit is refused before its layers */
+
+static void test_free_space(void)
+{
+	struct ocre_error error = {0};
+	struct ocre_oci_load *file;
+	size_t position = 0;
+	int rc = 0;
+
+	/* The config and the layer need two blocks */
+
+	tar = read_archive("ocre-image.tar.gz");
+	free_space = 8191;
+	file = ocre_oci_load_create(&options, &error);
+	TEST_ASSERT_NOT_NULL(file);
+
+	for (; !rc && position < tar.size; position += 512) {
+		rc = ocre_oci_load_write(file, tar.data + position, 512, &error);
+	}
+
+	ocre_oci_load_destroy(file);
+	ASSERT_FAILS("There is not enough space. The image needs 8 KB, and 7 KB are free", check_error(rc, &error));
+	TEST_ASSERT_LESS_THAN_size_t(tar.size - 2048 - 1024, position);
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+
+	free_space = 8192;
+	ASSERT_WORKS(load(4096));
+}
+
 /* A byte is wrong somewhere: either it is in something that nobody needs, or there is no image */
 
 static void test_damaged(void)
@@ -793,6 +899,8 @@ int main(void)
 	RUN_TEST(test_other_platform);
 	RUN_TEST(test_compiled_format);
 	RUN_TEST(test_no_platform);
+	RUN_TEST(test_only_needed_parts);
+	RUN_TEST(test_free_space);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);
 	RUN_TEST(test_share);

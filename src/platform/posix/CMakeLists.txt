@@ -14,6 +14,7 @@ target_sources(OcrePlatform
     log.c
     file_mmap.c
     # file_alloc_read.c
+    free_space.c
     lstat.c
     path.c
     local.c
