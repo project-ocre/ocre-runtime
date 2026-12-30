@@ -67,7 +67,7 @@ Argument 2: two
 
 [Building images](BuildingImages.md) explains what else an image can have, how to build it with a Containerfile, and how to push it to a registry. [Images](../using/Images.md#to-a-device) shows how to load it on a device.
 
-With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://github.com/project-ocre/ocre-sdk) does. Its `generic` directory has more examples.
+With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://github.com/project-ocre/ocre-sdk) does. Its directory `samples` has more examples.
 
 ### AOT images
 
@@ -199,7 +199,7 @@ SOCKET=wasm-micro-runtime/core/iwasm/libraries/lib-socket
 /opt/wasi-sdk/bin/clang -Os -I$SOCKET/inc -o client.wasm client.c $SOCKET/src/wasi/wasi_socket_ext.c
 ```
 
-With the CMake files of the Ocre SDK, link to the `socket_wasi_ext` library instead. Its `generic/echo-server` example shows how.
+With the CMake files of the Ocre SDK, link to the `socket_wasi_ext` library instead. Its sample `echo-server` shows how.
 
 The container uses the network of the host directly: there are no private addresses and no port mapping. Two containers cannot normally listen on the same port.
 
