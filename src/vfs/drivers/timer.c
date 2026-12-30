@@ -12,6 +12,8 @@
 #include <string.h>
 #include <time.h>
 
+#include <ocre/platform/config.h>
+
 #include "../drivers.h"
 
 /*
@@ -211,9 +213,11 @@ static ssize_t timer_read(struct ocre_vfs_file *file, void *buffer, size_t size,
 
 	char text[24];
 
-	/* The C library of Zephyr may not be able to print 64 bits */
+	/* The C library of Zephyr may not be able to print 64 bits. The next read gets the rest. */
 
-	int len = snprintf(text, sizeof(text), "%lu\n", (unsigned long)(count < LONG_MAX ? count : LONG_MAX));
+	count = count < LONG_MAX ? count : LONG_MAX;
+
+	int len = snprintf(text, sizeof(text), "%lu\n", (unsigned long)count);
 
 	/* Do not lose the count if it does not fit */
 
@@ -383,7 +387,11 @@ static int timerfd_set(struct timer *timer, const uint8_t *data)
 		return -EINVAL;
 	}
 
+#ifdef OCRE_PLATFORM_CONTAINER_WITHOUT_DATE
+	const bool follows_date = false;
+#else
 	const bool follows_date = flags && timer->realtime;
+#endif
 	int64_t next = 0;
 
 	if (first) {

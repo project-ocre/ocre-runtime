@@ -276,8 +276,21 @@ static void test_stat(void)
 	fail_fstat = 1;
 	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_file_stat(file, &st));
 	fail_seek = 1;
-	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_file_stat(file, &st));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_file_stat(file, &st));
+	TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 10);
 	fail_seek = 0;
+	ocre_vfs_close(file);
+
+	/* Linux makes this file when somebody reads it. It has no size, and no end to go to. */
+
+	char byte;
+
+	mounted_destroy();
+	TEST_ASSERT_TRUE(mount_path("/proc/loadavg", ",ro"));
+	file = mounted_file(OCRE_VFS_READ, false);
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_file_stat(file, &st));
+	TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 0);
+	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, &byte, 1, 0, false, NULL));
 	ocre_vfs_close(file);
 }
 
