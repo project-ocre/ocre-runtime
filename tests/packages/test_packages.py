@@ -12,6 +12,7 @@ programs, and starts the services again. Check docs/contributing/tests/PackageTe
 
 import argparse
 import contextlib
+import hashlib
 import http.server
 import json
 import os
@@ -27,7 +28,10 @@ import threading
 import time
 import unittest
 
-ROOT = pathlib.Path(__file__).parents[2]
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.append(str(ROOT / "tests"))
+
+import parallel  # noqa: E402 pylint: disable=wrong-import-position
 
 IMAGES = {
     "deb": ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04"],
@@ -110,10 +114,11 @@ def setUpModule():
     """Install systemd only once for each distribution"""
     global prepared
 
-    prepared = f"test-packages-{image.replace(':', '-')}"
+    prepared = machine_name("packages")
     # A test that was interrupted leaves them
     docker("rm", "-f", prepared, check=False)
     docker("rmi", "-f", prepared, check=False)
+    unittest.addModuleCleanup(docker, "rmi", "-f", prepared, check=False)
     again = f"{FORGET_MIRRORS[args.kind]}; sleep 20"
     # The last time, without the mirrors
     attempts = [INSTALL_SYSTEMD[args.kind].replace("{server}", server)
@@ -128,12 +133,10 @@ def setUpModule():
         docker("rm", "-f", prepared, check=False)
 
 
-def tearDownModule():
-    docker("rmi", "-f", prepared, check=False)
-
-
 def machine_name(name):
-    return f"test-{name}-{image.replace(':', '-')}"
+    # Two images can only differ in what is not allowed in a name
+    hexadecimal = hashlib.sha256(image.encode()).hexdigest()
+    return f"test-{name}-{re.sub('[^a-z0-9]+', '-', image.lower())}-{hexadecimal[:8]}"
 
 
 def documentation(page, section):
@@ -736,7 +739,7 @@ class Remote(Machine, unittest.TestCase):
     maxDiff = None
 
     def setUp(self):
-        network = f"test-packages-{image.replace(':', '-')}"
+        network = machine_name("packages")
         # A test that was interrupted leaves them, and a network that is in use cannot be removed
         docker("rm", "-f", machine_name("device"),
                machine_name("laptop"), check=False)
@@ -920,6 +923,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def run_all(names, arguments):
+    """Test all these distributions at the same time, each one with its own process. Returns if all of them succeeded."""
+    statuses = parallel.run(
+        {name: [sys.executable, __file__, "--image", name, *arguments] for name in names}, sys.stdout)
+    failed = ", ".join(name for name, status in statuses.items() if status)
+    print(f"FAILED: {failed}" if failed else "All the distributions: OK")
+    return not failed
+
+
 def main():
     global args, image, images, server
 
@@ -927,7 +939,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("kind", choices=IMAGES)
     parser.add_argument("--image", action="append",
-                        help="distribution, such as debian:12. The default is all of them")
+                        help="distribution, such as debian:12. The default is all of them, at the same time")
     parser.add_argument(
         "--platform", help="for Docker, such as linux/arm64. The default is the one of this computer")
     parser.add_argument("--directory", type=pathlib.Path, default=ROOT / "build" / "packages",
@@ -935,19 +947,25 @@ def main():
     args, others = parser.parse_known_args()
     args.directory = args.directory.resolve()
 
+    # Each one only once, because its container has its name
+    names = list(dict.fromkeys(args.image or IMAGES[args.kind]))
+    if len(names) > 1:
+        arguments = [args.kind, "--directory", str(args.directory)]
+        if args.platform:
+            arguments += ["--platform", args.platform]
+        sys.exit(0 if run_all(names, [*arguments, *others]) else 1)
+    image, = names
+
     images = tempfile.TemporaryDirectory()
     subprocess.run([sys.executable, ROOT / "tests/system/cli/test_cli.py",
                    "image", f"{images.name}/cli.tar"], check=True)
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    success = True
-    for image in args.image or IMAGES[args.kind]:
-        print(f"===== {image} =====", flush=True)
-        test = unittest.main(argv=[sys.argv[0], *others],
-                             verbosity=2, exit=False)
-        success = success and test.result.wasSuccessful() and test.result.testsRun > 0
-    sys.exit(0 if success else 1)
+    print(f"===== {image} =====", flush=True)
+    test = parallel.run_tests(others)
+    sys.exit(0 if test.result.wasSuccessful()
+             and test.result.testsRun > 0 else 1)
 
 
 if __name__ == "__main__":
