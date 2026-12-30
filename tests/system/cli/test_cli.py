@@ -4370,6 +4370,16 @@ class Devices(TestCase):
         self.assertEqual(("", "104\n"), self.run_and_wait(
             "cli read /dev/null"))
 
+    def test_several_containers(self):
+        # Zephyr has a limited number of mutexes, and each of these containers needs some of them, also if it does not run
+        for number in range(8):
+            self.ok(f"ocre create -n c{number} -D /dev/null=null cli "
+                    f"write /dev/null hello out {number}")
+        for number in range(8):
+            self.ok(f"ocre start c{number}")
+            self.assertEqual("0\n", self.ok(f"ocre wait c{number}"))
+            self.assertEqual(f"{number}\n", self.ok(f"ocre logs c{number}"))
+
     def test_random(self):
         for options in ("random,nowait", "random"):
             with self.subTest(options):
