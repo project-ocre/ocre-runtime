@@ -20,9 +20,9 @@ Get the submodules first, and run this from the root of the repository. It takes
 sh scripts/check_static_analysis.sh
 ```
 
-CI runs the same script. It fails if there is any message, or if a tool is missing.
+CI runs the same script. It fails if there is any message, if a tool is missing, or if cppcheck has stopped before the end of a file, for example because of an `#error` in a header.
 
-The script configures the build in `build/static-analysis`, but only compiles one small library, which has the generated headers. The tools use the same options as the compiler. If the script fails, everything that clang-tidy has printed is also in `clang-tidy.log` and `clang-tidy.err` there.
+The script configures the build in `build/static-analysis`, but only compiles one small library, which has the generated headers. The tools use the same options as the compiler. If the script fails, everything that the tools have printed is also there: in `cppcheck.log`, `clang-tidy.log` and `clang-tidy.err`. `cppcheck.err` also has the messages about code that is not ours.
 
 The results depend on the version of the tools. The ones of Ubuntu 24.04, in the [Devcontainer for Linux](../../building/Devcontainers.md), are the reference.
 
