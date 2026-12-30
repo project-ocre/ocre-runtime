@@ -221,6 +221,17 @@ ocre load http://192.168.1.10:8000/hello.tar
 | `ocre load /SD:/hello.tar`, from an SD card or another disk that is mounted | Yes | Yes |
 | [In the firmware](../building/samples/firmware.md) | Yes | Yes |
 
+If the device cannot reach the registry, your computer can download the image for it. An image can have a [compiled program](../containers/WritingContainers.md#aot-images) for each kind of processor, and Ocre only stores the one for your computer. So say which one the device needs, for example for an Arm Cortex-M33:
+
+```sh
+ocre pull --platform wasip1/arm/v8m ghcr.io/user/hello:1.0
+ocre save -o hello.tar ghcr.io/user/hello:1.0
+ocre image rm ghcr.io/user/hello:1.0
+ocre -H tcp://192.168.1.20 -K ocre.key load hello.tar
+```
+
+Your computer cannot run this image, so the third command removes it again. Ocre only keeps an image for one platform: if you already have the one for your computer, the first command says so, and you have to remove it before. `ocre create` and `ocre run` do not have the option, because a container always runs where it is created.
+
 ## A new version of an image
 
 - **A container keeps its image.** If you pull or load a new version, the containers that exist still have the old one, also after a restart. To update, remove the container and create it again.
