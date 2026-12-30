@@ -83,7 +83,7 @@ This gives the container a storage that is kept when it exits and starts again. 
 
 This directory is managed by Ocre and the user is not expected to manually edit or modify files there, especially when the container is running.
 
-What is left here by a process that did not exit cleanly is removed when the Ocre Library creates a new context, or when the daemon starts. Only the directories with a `config` file stay.
+What is left here by a process that did not exit cleanly is removed when the Ocre Library creates a new context, and when the daemon starts. The daemon and daemonless programs on Linux also do it with `ocre create`, `ocre run`, `ocre pull`, `ocre load` and `ocre image prune`, and at boot. If another process creates a container at the same time, they do not wait for it, and a later one of these commands does it. Only the directories with a `config` file stay.
 
 #### Ocre Library
 

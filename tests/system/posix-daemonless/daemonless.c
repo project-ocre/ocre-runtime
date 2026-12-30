@@ -33,6 +33,8 @@
 #include "../apps/sleep_wasm.h"
 #include "../memory.h"
 
+#include "../../../src/programs/common/local.h"
+
 /* Tests for the daemonless library and command line, that do not make sense for the Ocre Library */
 
 /* These must be run from the build directory of Ocre */
@@ -174,6 +176,24 @@ static pid_t run_foreground(const char *id, int ignored_signal)
 	TEST_ASSERT_TRUE(wait_for_status(id, OCRE_CONTAINER_STATUS_RUNNING));
 
 	return pid;
+}
+
+/* Returns -1 if there are too many connections that nobody has accepted */
+static int connect_without_waiting(const char *id)
+{
+	struct sockaddr_un address = {.sun_family = AF_UNIX};
+	const int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+	snprintf(address.sun_path, sizeof(address.sun_path), WORKDIR "/containers/%s/ctl", id);
+
+	if (connect(s, (const struct sockaddr *)&address, sizeof(address))) {
+		TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+		close(s);
+		return -1;
+	}
+
+	return s;
 }
 
 /* A zombie is not alive */
@@ -538,6 +558,59 @@ void test_process_crashed(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 }
 
+/* A supervisor that does not react must not stop the others from ending. After some time, it is killed. */
+void test_shut_down_with_suspended_supervisor(void)
+{
+	struct local *local = ocre_local_open(WORKDIR, true, NULL);
+
+	TEST_ASSERT_NOT_NULL(local);
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
+	struct ocre_container *other = create(SLEEP_IMAGE, "other", true, NULL);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other, NULL));
+
+	const pid_t supervisor = get_supervisor("id");
+
+	TEST_ASSERT_EQUAL_INT(0, kill(supervisor, SIGSTOP));
+
+	/* More than the connections that can wait for a supervisor */
+
+	for (int i = 0; i < 40; i++) {
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(1, ocre_local_shut_down(local, false));
+	}
+
+	TEST_ASSERT_TRUE(wait_for_status("other", OCRE_CONTAINER_STATUS_STOPPED));
+	TEST_ASSERT_EQUAL_INT(1, ocre_local_shut_down(local, false));
+	TEST_ASSERT_TRUE(is_alive(supervisor));
+
+	/* Also if there are so many clients that it is not possible to connect anymore */
+
+	int clients[20];
+	int count = 0;
+
+	while (count < 20 && (clients[count] = connect_without_waiting("id")) >= 0) {
+		count++;
+	}
+
+	TEST_ASSERT_LESS_THAN_INT(20, count);
+	TEST_ASSERT_EQUAL_INT(1, ocre_local_shut_down(local, true));
+
+	for (int i = 0; i < POLL_COUNT && is_alive(supervisor); i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_FALSE(is_alive(supervisor));
+	TEST_ASSERT_EQUAL_INT(0, ocre_local_shut_down(local, true));
+
+	while (count) {
+		close(clients[--count]);
+	}
+
+	ocre_local_close(local);
+}
+
 /* The container can be killed even if its process does not react */
 void test_process_hangs(void)
 {
@@ -701,18 +774,48 @@ void test_directory_that_is_not_a_container(void)
 {
 	char output[1024];
 
-	/* For example, left by a daemon that crashed */
+	/* Left by a command that was ended while it created or removed a container */
 
 	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/id", 0755));
 	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/id/rootfs", 0755));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/.removed-0", 0755));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/.removed-0/rootfs", 0755));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_get_container_count(context));
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "id", NULL));
+
+	/* Another process creates a container at the same time. This one could be the one that it creates. */
+
+	const int lock = open(WORKDIR "/containers", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, lock);
+	TEST_ASSERT_EQUAL_INT(0, flock(lock, LOCK_SH | LOCK_NB));
 	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_PATH " create -n id return0 2>&1", output, sizeof(output)));
 	TEST_ASSERT_NOT_NULL(strstr(output, "it is not a container. Remove it first\n"));
+	TEST_ASSERT_EQUAL_INT(0, access(WORKDIR "/containers/.removed-0", F_OK));
+	close(lock);
 
-	TEST_ASSERT_EQUAL_INT(0, rmdir(WORKDIR "/containers/id/rootfs"));
-	TEST_ASSERT_EQUAL_INT(0, rmdir(WORKDIR "/containers/id"));
+	/* Nobody else is there */
+
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " create -n id return0 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("id\n", output);
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(WORKDIR "/containers/.removed-0", F_OK));
+
+	TEST_ASSERT_EQUAL_INT(0, mkdir(WORKDIR "/containers/.removed-0", 0755));
+	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " boot", output, sizeof(output)));
+	TEST_ASSERT_NOT_EQUAL_INT(0, access(WORKDIR "/containers/.removed-0", F_OK));
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+}
+
+/* Whoever starts the command can ignore the end of its processes, and this is inherited */
+void test_ignored_child_signal(void)
+{
+	char output[1024];
+
+	TEST_ASSERT_EQUAL_INT(0, run("trap '' CHLD; " OCRE_PATH " run -n id print_args 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("argv[0]=/print_args.wasm\n", output);
+	TEST_ASSERT_EQUAL_INT(0, run("trap '' CHLD; " OCRE_PATH " start id 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("argv[0]=/print_args.wasm\n", output);
 }
 
 /* Signals */
@@ -1529,6 +1632,30 @@ void test_auto_remove_short_containers(void)
 	}
 }
 
+/* A client has connected to the supervisor, and is slow. In the meantime, there is a new container with the same name.
+ */
+void test_remove_too_late(void)
+{
+	char output[128];
+	static const char request[] = "ocre 1 remove\nid=id\n\n";
+	struct ocre_container *container = create_auto_remove(SLEEP_IMAGE);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+
+	const int slow = connect_control("id");
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	TEST_ASSERT_TRUE(wait_until_removed());
+	TEST_ASSERT_NOT_NULL(create(SLEEP_IMAGE, "id", true, NULL));
+
+	/* Without an answer, the client looks again for the container. The supervisor can already be gone. */
+
+	send(slow, request, strlen(request), MSG_NOSIGNAL);
+	TEST_ASSERT_LESS_OR_EQUAL_INT(0, read(slow, output, sizeof(output)));
+	close(slow);
+	TEST_ASSERT_NOT_NULL(ocre_context_get_container_by_id(context, "id", NULL));
+}
+
 void test_auto_remove_failures(void)
 {
 	char output[1024];
@@ -1772,6 +1899,7 @@ int main(void)
 #endif
 	RUN_TEST(test_process_crashed);
 	RUN_TEST(test_process_hangs);
+	RUN_TEST(test_shut_down_with_suspended_supervisor);
 	RUN_TEST(test_supervisor_killed);
 	RUN_TEST(test_supervisor_killed_while_waiting);
 	RUN_TEST(test_command_killed_while_starting);
@@ -1779,6 +1907,7 @@ int main(void)
 	RUN_TEST(test_invalid_configuration);
 	RUN_TEST(test_invalid_names);
 	RUN_TEST(test_directory_that_is_not_a_container);
+	RUN_TEST(test_ignored_child_signal);
 	RUN_TEST(test_interrupt_foreground);
 	RUN_TEST(test_kill_foreground_command);
 	RUN_TEST(test_foreground_ignores_hang_up);
@@ -1807,6 +1936,7 @@ int main(void)
 	RUN_TEST(test_auto_remove_exit_code);
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_auto_remove_failures);
+	RUN_TEST(test_remove_too_late);
 	RUN_TEST(test_volume_lock);
 	RUN_TEST(test_login_lock);
 #ifdef __linux__
