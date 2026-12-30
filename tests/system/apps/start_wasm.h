@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Modules whose start function calls WASI. It runs while the runtime engine creates the instance, before Ocre gets it.
- * The compiler of C does not make such a function, so these are the results of "wat2wasm --enable-threads".
+/* Modules whose start function calls WASI. For a new thread, it runs while the runtime engine creates the instance. The
+ * compiler of C does not make such a function, so these are the results of "wat2wasm --enable-threads".
  *
  * All of them need /null=null, and nothing else, so 3 is the root directory.
  */
