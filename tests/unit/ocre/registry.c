@@ -27,6 +27,7 @@
 #include "fail_alloc.h"
 #include "fake_registry.h"
 #include "files.h"
+#include "oci/store.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
 
@@ -813,12 +814,16 @@ static void test_without_memory(void)
 		const int rc = pull(name);
 
 		failed = fail_alloc_stop();
-		TEST_ASSERT_TRUE(failed || !rc);
+		TEST_ASSERT_TRUE_MESSAGE(failed || !rc, error.text);
 		TEST_ASSERT_EQUAL_INT(!rc, has_image(name));
 
 		if (!rc && failed) {
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
 		}
+
+		/* If only the end has no memory, the image is there, but its hidden directory stays until the next start */
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_path("images"), true));
 
 		registry.log[0] = '\0';
 	}
