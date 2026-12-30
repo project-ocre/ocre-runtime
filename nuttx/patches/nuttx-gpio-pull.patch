@@ -9,7 +9,9 @@ method go_setpull. The driver for the I/O expanders has it.
 
 The dummy I/O expander refused the inputs with a resistor, and
 gpio_lower_half.c ignores this. So the pin did not become an input. Accept
-them. Nothing is connected to these pins, so the resistor sets the level.
+them. Nothing is connected to these pins, so the resistor sets the level. It
+also toggles each input with an interrupt twice per second. Do not do this if
+the input has a pull-up, because it is a button that nobody presses.
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
@@ -125,7 +127,15 @@ diff --git a/drivers/ioexpander/gpio_lower_half.c b/drivers/ioexpander/gpio_lowe
 diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
 --- a/drivers/ioexpander/ioe_dummy.c
 +++ b/drivers/ioexpander/ioe_dummy.c
-@@ -194,6 +194,8 @@
+@@ -87,6 +87,7 @@
+   ioe_pinset_t invert;               /* Pin value inversion */
+   ioe_pinset_t outval;               /* Value of output pins */
+   ioe_pinset_t inval;                /* Simulated input register */
++  ioe_pinset_t pullups;              /* Inputs with a pull-up */
+   ioe_pinset_t intenab;              /* Interrupt enable */
+   ioe_pinset_t last;                 /* Last pin inputs (for detection of
+                                       * changes) */
+@@ -194,6 +195,8 @@
    FAR struct ioe_dummy_dev_s *priv = (FAR struct ioe_dummy_dev_s *)dev;
  
    if (direction != IOEXPANDER_DIRECTION_IN &&
@@ -134,7 +144,7 @@ diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
        direction != IOEXPANDER_DIRECTION_OUT)
      {
        return -EINVAL;
-@@ -202,15 +204,26 @@
+@@ -202,15 +205,29 @@
    DEBUGASSERT(priv != NULL && pin < CONFIG_IOEXPANDER_NPINS);
  
    gpioinfo("pin=%u direction=%s\n",
@@ -144,6 +154,8 @@ diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
    /* Set the pin direction */
  
 -  if (direction == IOEXPANDER_DIRECTION_IN)
++  priv->pullups &= ~((ioe_pinset_t)1 << pin);
++
 +  if (direction != IOEXPANDER_DIRECTION_OUT)
      {
        /* Configure pin as input. */
@@ -154,7 +166,8 @@ diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
 +
 +      if (direction == IOEXPANDER_DIRECTION_IN_PULLUP)
 +        {
-+          priv->inval |= ((ioe_pinset_t)1 << pin);
++          priv->inval   |= ((ioe_pinset_t)1 << pin);
++          priv->pullups |= ((ioe_pinset_t)1 << pin);
 +        }
 +      else if (direction == IOEXPANDER_DIRECTION_IN_PULLDOWN)
 +        {
@@ -163,6 +176,26 @@ diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
      }
    else /* if (direction == IOEXPANDER_DIRECTION_OUT) */
      {
+@@ -638,7 +655,9 @@
+   int i;
+ 
+   /* First, toggle all input bits that have associated, attached interrupt
+-   * handler.  This is a crude simulation for toggle interrupt inputs.
++   * handler.  This is a crude simulation for toggle interrupt inputs.  An
++   * input with a pull-up is a button that nobody presses, so it stays high.
++   * gpio_lower_half.c gives the others with an interrupt a pull-down.
+    */
+ 
+   toggles = 0;
+@@ -650,7 +669,7 @@
+         {
+           /* Yes, add the input pins to set of pins to toggle */
+ 
+-          toggles |= (priv->cb[i].pinset & priv->inpins);
++          toggles |= (priv->cb[i].pinset & priv->inpins & ~priv->pullups);
+         }
+     }
+ 
 diff --git a/include/nuttx/ioexpander/gpio.h b/include/nuttx/ioexpander/gpio.h
 --- a/include/nuttx/ioexpander/gpio.h
 +++ b/include/nuttx/ioexpander/gpio.h
