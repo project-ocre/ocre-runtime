@@ -2222,6 +2222,31 @@ class Containers(TestCase):
                 first.run("ocre start c")
                 self.assertEqual("3\n", self.ok("ocre wait c"))
 
+    # NuttX and Zephyr read the settings only once, when the device starts
+    @needs("can_change_files")
+    def test_unreadable_container(self):
+        self.ok("ocre create -n c -v data:/data cli write /data/a.txt hello")
+        self.ok("ocre start c")
+        self.ok("ocre wait c")
+        config = os.path.join(target.workdir, "containers", "c", "config")
+        moved = os.path.join(target.workdir, "config")
+        # As if it belonged to another user, but this also works if the user is root
+        os.rename(config, moved)
+        os.symlink("config", config)
+        reason = "Failed to open container 'c': Too many levels of symbolic links"
+        try:
+            self.assertEqual("ERROR", self.containers()["c"][0])
+            for command in ("volume rm data", "image rm cli", "logs c", "start c", "rm c"):
+                with self.subTest(command):
+                    self.fails(f"ocre {command}", reason)
+            self.refuses("ocre create -n c cli",
+                         "Failed to create container: Container with ID 'c' already exists")
+        finally:
+            os.replace(moved, config)
+        self.assertEqual("EXITED", self.containers()["c"][0])
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm -v data:/data cli read /data/a.txt"))
+
     @needs("has_network")
     def test_not_executed(self):
         self.pull("outside")

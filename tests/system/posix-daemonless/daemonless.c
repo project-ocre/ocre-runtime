@@ -1678,6 +1678,20 @@ void test_devices_of_stopped_container(void)
 
 	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "other", NULL));
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm free", output, sizeof(output)));
+
+	/* If nobody can read what the first one has, it still belongs to it */
+
+	TEST_ASSERT_EQUAL_INT(0, rename(WORKDIR "/containers/id/config", WORKDIR "/config"));
+	TEST_ASSERT_EQUAL_INT(0, symlink("config", WORKDIR "/containers/id/config"));
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(command, output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL_MESSAGE(
+		strstr(output, "Failed to open container 'id': Too many levels of symbolic links\n"), output);
+
+	/* This is not silent either */
+
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(OCRE_PATH " boot 2>&1", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("Failed to open container 'id': Too many levels of symbolic links\n", output);
+	TEST_ASSERT_EQUAL_INT(0, rename(WORKDIR "/config", WORKDIR "/containers/id/config"));
 }
 
 #endif

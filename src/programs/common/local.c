@@ -193,7 +193,7 @@ static char *create_directory(const struct local *local, const char *id, char ra
 				ocre_error_set(error, OCRE_ERROR_FAILED,
 					       "Failed to create the directory of the container: %s",
 					       strerror(saved_errno));
-			} else if (!ocre_store_open(local->containers_dir, id, &entry)) {
+			} else if (!ocre_store_open(local->containers_dir, id, &entry) || errno != ENOENT) {
 				ocre_error_set(error, OCRE_ERROR_EXISTS, "Container with ID '%s' already exists", id);
 				ocre_store_close(&entry);
 			} else {
@@ -279,6 +279,7 @@ static int save(const char *dir, const struct ocre_container_config *config, str
 }
 
 static char **get_ids(const struct local *local, struct ocre_error *error);
+static void set_open_error(struct ocre_error *error, const char *id);
 
 /* The next functions return zero on success. After a failure, the reason is in the error. */
 
@@ -300,7 +301,12 @@ static int check_devices(const struct local *local, const struct ocre_container_
 		struct ocre_container_config other;
 
 		if (ocre_store_open(local->containers_dir, *id, &entry)) {
-			/* It was removed in the meantime */
+			/* It is fine if it was removed in the meantime. Otherwise, nobody knows what it has. */
+
+			if (errno != ENOENT) {
+				set_open_error(error, *id);
+				rc = -1;
+			}
 
 			continue;
 		}
@@ -472,6 +478,19 @@ static bool remove_abandoned(const struct local *local, const char *id, const st
 	return removed;
 }
 
+/* The error after ocre_store_open(), which sets errno */
+static void set_open_error(struct ocre_error *error, const char *id)
+{
+	const int saved_errno = errno;
+
+	if (saved_errno == ENOENT) {
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Container '%s' does not exist", id);
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open container '%s': %s", id,
+			       strerror(saved_errno));
+	}
+}
+
 /* Either connect to the supervisor of a container, or make sure that there is none, by getting the lock */
 static int find(const struct local *local, enum ocre_ipc_request request, const char *id, bool keep_abandoned,
 		struct store_entry *entry, int *s, struct ocre_error *error)
@@ -482,7 +501,7 @@ static int find(const struct local *local, enum ocre_ipc_request request, const 
 		*s = -1;
 
 		if (ocre_store_open(local->containers_dir, id, entry)) {
-			ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Container '%s' does not exist", id);
+			set_open_error(error, id);
 			return -1;
 		}
 
@@ -568,7 +587,14 @@ static int find_user(const struct local *local,
 		struct ocre_container_config config;
 
 		if (ocre_store_open(local->containers_dir, ids[i], &entry)) {
-			/* It was removed in the meantime */
+			if (errno != ENOENT) {
+				/* Nobody knows what it uses */
+
+				set_open_error(error, ids[i]);
+				ret = -1;
+			}
+
+			/* Otherwise, it was removed in the meantime */
 
 			continue;
 		}
@@ -995,7 +1021,7 @@ static int print_logs(const struct local *local, const struct ocre_ipc_message *
 	const char *id = ocre_ipc_get(request, "id");
 
 	if (ocre_store_open(local->containers_dir, id, &entry)) {
-		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Container '%s' does not exist", id);
+		set_open_error(error, id);
 		return -1;
 	}
 
@@ -1095,7 +1121,11 @@ int ocre_local_boot(struct local *local)
 		if (find(local, OCRE_IPC_START, *id, false, &entry, &s, &error)) {
 			/* It is fine if somebody has removed it in the meantime */
 
-			ret = error.code == OCRE_ERROR_NOT_FOUND ? ret : -1;
+			if (error.code != OCRE_ERROR_NOT_FOUND) {
+				fprintf(stderr, "%s\n", error.text);
+				ret = -1;
+			}
+
 			ocre_error_clear(&error);
 			continue;
 		}

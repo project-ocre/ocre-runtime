@@ -407,7 +407,7 @@ The status is one of these:
 | `PAUSED` | It is suspended by [`container pause`](#ocre-container-pause) |
 | `EXITED` | It has ended by itself, also because of an error |
 | `STOPPED` | It has ended because of [`container stop`](#ocre-container-stop), [`container kill`](#ocre-container-kill) or Ctrl-C, or on Linux because <!-- only: daemon -->the daemon or <!-- end -->the system was stopped |
-| `ERROR` | It cannot be used anymore, for example because the new version of Ocre does not have an option that it needs. It can only be removed |
+| `ERROR` | It cannot be used, for example because the new version of Ocre does not have an option that it needs. Then it can only be removed.<!-- only: daemon, daemonless --> If `ocre container rm` says `Failed to open container`, Ocre cannot read its files, for example because of their permissions. Until this is corrected, no command removes the images and the volumes that it could use<!-- end --> |
 
 `EXITED` and `STOPPED` stay until the next start. [`container wait`](#ocre-container-wait) prints the exit code.
 

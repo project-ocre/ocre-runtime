@@ -254,6 +254,20 @@ static void test_list(void)
 	TEST_ASSERT_NULL(ids[4]);
 }
 
+/* For example, it belongs to another user. The tests can be root, who can read everything. */
+static void test_list_with_unreadable(void)
+{
+	static const char *const names[] = {"unreadable", "a"};
+
+	tmp_mkdir("a");
+	TEST_ASSERT_EQUAL_INT(0, write_config("a", "a.wasm"));
+	tmp_mkdir("unreadable");
+	TEST_ASSERT_EQUAL_INT(0, symlink("config", tmp_path("unreadable/config")));
+
+	TEST_ASSERT_EQUAL_INT(2, ocre_container_store_list(tmp_dir, &ids));
+	TEST_ASSERT_EQUAL_STRING_ARRAY(names, ids, 2);
+}
+
 static void test_list_without_times(void)
 {
 	static const char *const names[] = {"m", "z", "a", "k"};
@@ -361,6 +375,7 @@ int main(void)
 	RUN_TEST(test_read);
 	RUN_TEST(test_invalid_config);
 	RUN_TEST(test_list);
+	RUN_TEST(test_list_with_unreadable);
 	RUN_TEST(test_list_without_times);
 	RUN_TEST(test_list_of_nothing);
 	RUN_TEST(test_restart);
