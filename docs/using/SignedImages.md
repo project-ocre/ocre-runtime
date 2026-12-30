@@ -75,13 +75,20 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     steps:
+      - uses: actions/checkout@v6
+      - run: |
+          curl -LO https://raw.githubusercontent.com/project-ocre/ocre-sdk/main/tools/ocre-image
+          chmod +x ocre-image
+      # Compile hello.wasm here
       - run: |
           umask 077
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/release.key"
-          ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key "$RUNNER_TEMP/release.key" hello.wasm
+          ./ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key "$RUNNER_TEMP/release.key" hello.wasm
         env:
           KEY: ${{ secrets.IMAGE_KEY }}
 ```
+
+Then [push the image](../containers/BuildingImages.md#in-github-actions).
 
 ### Check a signature
 

@@ -131,10 +131,10 @@ Do the same for the [images of the samples](#the-images-of-the-samples) and of t
 
 The programs for the tests are in `ghcr.io/project-ocre/testing`, with the same tags. None of these images is signed yet.
 
-So release `ocre-sdk` before Ocre. Then this has to work with the new Ocre, on a computer that is not logged in:
+So release `ocre-sdk` before Ocre. Then this has to work with the new Ocre, on a computer that is not logged in. With `--pull always`, it does not use an image that is already there:
 
 ```sh
-ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
+ocre run --rm --pull always ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 ## The files
