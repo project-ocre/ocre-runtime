@@ -455,7 +455,7 @@ By default, Ocre runs all images. With an option, it refuses every image that a 
 
 ## Security
 
-- An image is only as safe as its author. A container cannot leave its limits, but it can misuse what you give to it.
+- An image is only as safe as its author. A container cannot leave its limits, but it can misuse what you give to it. The program of an [AOT image](../containers/WritingContainers.md#aot-images) is native code, and has no such limits. To get the normal program of the image, use `--platform` with its platform, for example `--platform wasip1/wasm`. Some images only have `wasip1/wasm/lime1`.
 - https protects the download. Ocre compares each file with its digest before it is stored, so an error in the network does not go unnoticed. It does not read the image again for each start. If the storage gets damaged later, remove the image and load it again.
 - The files of an image cannot damage your system: Ocre reads them from the layer. It only copies files into a [volume](#volumes-of-an-image) or the directory of a container, and nothing of them can be outside of it.
 - To be sure that you always get the same image, use its [digest](#names).

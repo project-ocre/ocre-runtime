@@ -11,7 +11,7 @@ A signature shows that an image comes from the owner of a key, and that nobody h
 2. The user [gives the public key to Ocre](#trust-a-key).
 3. The user [turns on the option](#only-run-signed-images) that refuses everything else.
 
-By default, Ocre runs all images, with and without a signature. The samples of the Ocre project are not signed yet.
+This is most important for [AOT images](../containers/WritingContainers.md#aot-images), whose programs have no limits. By default, Ocre runs all images, with and without a signature. The samples of the Ocre project are not signed yet.
 
 ## Create a key pair
 
