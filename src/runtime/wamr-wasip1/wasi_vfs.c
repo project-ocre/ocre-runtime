@@ -448,8 +448,8 @@ enum fd_kind {
 	KIND_CLOSED, /* The number is used for the event */
 };
 
-/* For files, entry is a copy, and has a reference to the file: release it with ocre_vfs_put(). For directories, entry
- * is not set. */
+/* For files, entry is a copy, and has a reference to the file: release it with ocre_vfs_put(). For directories, only
+ * its inode is set, because another thread can close the directory and free its path. */
 
 static enum fd_kind get_fd(struct wasi_vfs *wasi, wasi_fd_t fd, struct fd_entry_vfs *entry)
 {
@@ -473,6 +473,7 @@ static enum fd_kind get_fd(struct wasi_vfs *wasi, wasi_fd_t fd, struct fd_entry_
 		ocre_vfs_get(entry->file);
 	} else if (found->type == FD_DIRECTORY) {
 		kind = KIND_DIRECTORY;
+		entry->inode = to_inode(found->path);
 	}
 
 	pthread_mutex_unlock(&wasi->lock);
@@ -1402,18 +1403,9 @@ WASI_FUNCTION(fd_filestat_get, (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_fil
 			inode = entry.inode;
 			ocre_vfs_put(entry.file);
 			break;
-		case KIND_DIRECTORY: {
-			struct location location;
-			wasi_errno_t err = locate(wasi, fd, ".", 1, &location);
-
-			if (err) {
-				return err;
-			}
-
-			inode = to_inode(location.full);
-			free_location(&location);
+		case KIND_DIRECTORY:
+			inode = entry.inode;
 			break;
-		}
 		case KIND_CLOSED:
 			return __WASI_EBADF;
 		default:
