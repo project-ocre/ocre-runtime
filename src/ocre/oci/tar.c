@@ -528,6 +528,22 @@ int ocre_oci_tar_write(struct ocre_oci_tar *tar, const void *data, size_t size, 
 	return read_data(tar, data, size);
 }
 
+uint64_t ocre_oci_tar_skip(struct ocre_oci_tar *tar)
+{
+	if (tar->state != TAR_CONTENT) {
+		return 0;
+	}
+
+	const uint64_t rest = tar->left;
+
+	tar->position += rest;
+	tar->left = 0;
+	tar->content = 0;
+	tar->state = TAR_HEADER;
+
+	return rest;
+}
+
 int ocre_oci_tar_finish(struct ocre_oci_tar *tar, struct ocre_error *error)
 {
 	tar->error = error;

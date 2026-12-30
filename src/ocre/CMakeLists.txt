@@ -31,6 +31,7 @@ target_sources(OcreCore
     container.c
     container_config.c
     container_directory.c
+    container_files.c
     container_image.c
     container_store.c
     context.c

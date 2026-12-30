@@ -9,6 +9,7 @@ target_sources(OcreVfs
     PRIVATE
     vfs.c
     watch.c
+    drivers/image.c
     drivers/null.c
     drivers/timer.c
 )

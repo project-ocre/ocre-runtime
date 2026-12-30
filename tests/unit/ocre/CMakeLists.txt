@@ -57,6 +57,12 @@ ocre_add_unit_test(container
     WRAP pthread_create pthread_join pthread_cond_wait pthread_mutex_unlock
 )
 
+ocre_add_unit_test(container_files
+    SOURCES container_files.c
+    LIBRARIES OcreTestOci OcreTestLibrary
+    WRAP ocre_platform_rename_new
+)
+
 ocre_add_unit_test(error
     SOURCES error.c
     LIBRARIES OcreTestLibrary

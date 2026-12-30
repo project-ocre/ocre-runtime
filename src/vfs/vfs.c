@@ -42,6 +42,7 @@ struct option {
 
 struct ocre_vfs_options {
 	const char *context_workdir;
+	const struct ocre_vfs_image *image; /* NULL if there is none */
 	size_t count;
 	struct option *items;
 };
@@ -158,7 +159,7 @@ int ocre_vfs_register_driver(const struct ocre_vfs_driver *driver)
 		return -EINVAL;
 	}
 
-	if (get_driver(driver->name)) {
+	if (get_driver(driver->name) || !strcmp(driver->name, OCRE_VFS_IMAGE_DRIVER)) {
 		return -EEXIST;
 	}
 
@@ -190,6 +191,11 @@ const char *ocre_vfs_option(const struct ocre_vfs_options *options, const char *
 const char *ocre_vfs_context_workdir(const struct ocre_vfs_options *options)
 {
 	return options->context_workdir;
+}
+
+const struct ocre_vfs_image *ocre_vfs_get_image(const struct ocre_vfs_options *options)
+{
+	return options->image;
 }
 
 int ocre_vfs_option_number(const struct ocre_vfs_options *options, const char *name, uint64_t min, uint64_t max,
@@ -548,7 +554,9 @@ static int parse_device(const char *device, char *copy, char **path, const struc
 
 	const char delimiter = cut_token(&text, ",", &name);
 
-	*driver = get_driver(name);
+	/* This one is not in the list, so nobody finds it without an image */
+
+	*driver = options->image && !strcmp(name, OCRE_VFS_IMAGE_DRIVER) ? &ocre_vfs_image_driver : get_driver(name);
 	if (!*driver) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no driver '%s'", name);
 		return -ENODEV;
@@ -557,9 +565,10 @@ static int parse_device(const char *device, char *copy, char **path, const struc
 	return delimiter ? parse_options(*driver, text, options, error) : 0;
 }
 
-static int mount_device(struct ocre_vfs *vfs, const char *device, const char *context_workdir, struct ocre_error *error)
+static int mount_device(struct ocre_vfs *vfs, const char *device, const struct ocre_vfs_image *image,
+			const char *context_workdir, struct ocre_error *error)
 {
-	struct ocre_vfs_options options = {.context_workdir = context_workdir};
+	struct ocre_vfs_options options = {.context_workdir = context_workdir, .image = image};
 	const struct ocre_vfs_driver *driver;
 	char *copy = strdup(device);
 	char *path;
@@ -705,6 +714,13 @@ static int init_cond(pthread_cond_t *cond)
 struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller),
 				 struct ocre_error *error)
 {
+	return ocre_vfs_create_with_image(devices, NULL, context_workdir, give_up, error);
+}
+
+struct ocre_vfs *ocre_vfs_create_with_image(const char *const *devices, const struct ocre_vfs_image *image,
+					    const char *context_workdir, bool (*give_up)(void *caller),
+					    struct ocre_error *error)
+{
 	struct ocre_vfs *vfs = calloc(1, sizeof(*vfs));
 
 	if (!vfs) {
@@ -734,7 +750,7 @@ struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context
 	}
 
 	for (const char *const *device = devices; device && *device; device++) {
-		rc = mount_device(vfs, *device, context_workdir, error);
+		rc = mount_device(vfs, *device, image, context_workdir, error);
 		if (rc) {
 			/* Only if there is no better reason */
 
@@ -1113,6 +1129,11 @@ int ocre_vfs_check(struct ocre_vfs *vfs, const struct ocre_vfs_need *need, struc
 	return -EPROTOTYPE;
 }
 
+bool ocre_vfs_is_read_only(const struct ocre_vfs_mount *mount)
+{
+	return mount->driver->flags & OCRE_VFS_READ_ONLY;
+}
+
 int ocre_vfs_path_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path,
 		       struct ocre_vfs_stat *st)
 {
@@ -1361,7 +1382,7 @@ int ocre_vfs_open(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, cons
 
 	if (((flags & OCRE_VFS_READ) && !driver->read && !driver->accept) ||
 	    ((flags & OCRE_VFS_WRITE) && !driver->write && !driver->accept)) {
-		return -EACCES;
+		return ocre_vfs_is_read_only(mount) ? -EROFS : -EACCES;
 	}
 
 	struct open_file *file = new_file(vfs, mount, path, flags);

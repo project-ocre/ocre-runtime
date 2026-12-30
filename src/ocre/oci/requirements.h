@@ -19,6 +19,7 @@
  */
 
 struct ocre_error;
+struct ocre_oci_files;
 struct ocre_oci_need;
 
 /** What the user gives to a container. Each list ends with NULL, and can be NULL. */
@@ -26,10 +27,11 @@ struct ocre_oci_given {
 	const char *image;	    /**< Its name, for the example of a command */
 	const char *const *devices; /**< As the runtime engine gets them, also for the mounts */
 	const char *const *capabilities;
-	const char *const *environment; /**< With the variables of the image */
-	const char *const *no_needs;	/**< The names of the needs that are switched off, or "all" */
-	const char *const *volumes;	/**< The ones of the image */
-	size_t program_size;		/**< Bytes of the program, which needs memory too */
+	const char *const *environment;	    /**< With the variables of the image */
+	const char *const *no_needs;	    /**< The names of the needs that are switched off, or "all" */
+	const char *const *volumes;	    /**< The ones of the image */
+	const struct ocre_oci_files *files; /**< The ones of the image, which are read-only. Can be NULL */
+	size_t program_size;		    /**< Bytes of the program, which needs memory too */
 };
 
 /** What ocre_oci_requirements_check() finds out */

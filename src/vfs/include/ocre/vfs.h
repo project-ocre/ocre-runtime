@@ -125,6 +125,10 @@ enum {
 	 * of its protocols, Ocre mounts it without asking the user.
 	 */
 	OCRE_VFS_REACHES_NOTHING = 1 << 0,
+
+	/** Nothing in it can ever be changed. A container that tries it gets the error EROFS, as on a read-only disk.
+	 */
+	OCRE_VFS_READ_ONLY = 1 << 1,
 };
 
 /** A driver: its name, its options and its functions */
@@ -238,7 +242,7 @@ struct ocre_vfs_driver {
 	 */
 	const char *(*protocol)(void *mnt);
 
-	/** OCRE_VFS_REACHES_NOTHING, or 0 */
+	/** OCRE_VFS_REACHES_NOTHING and OCRE_VFS_READ_ONLY, or 0 */
 	unsigned int flags;
 };
 

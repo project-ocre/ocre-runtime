@@ -73,7 +73,7 @@ CSRCS += $(SRC)/platform/posix/access.c $(SRC)/platform/posix/file_alloc_read.c
 CSRCS += $(SRC)/platform/posix/empty_input.c
 CSRCS += $(SRC)/platform/posix/lock.c $(SRC)/platform/posix/log.c
 CSRCS += $(SRC)/platform/posix/lstat.c $(SRC)/platform/posix/memory.c
-CSRCS += $(SRC)/platform/posix/path.c $(SRC)/platform/posix/random.c
+CSRCS += $(SRC)/platform/posix/path.c $(SRC)/platform/posix/random.c $(SRC)/platform/posix/rename_new.c
 CSRCS += $(SRC)/platform/nuttx/free_space.c $(SRC)/platform/nuttx/stream.c
 
 # These include the file of WAMR that they replace
@@ -104,7 +104,7 @@ endif
 # Virtual files. They use internal parts of WAMR. Each driver has its own option.
 
 ifeq ($(CONFIG_OCRE_VFS),y)
-CSRCS += $(SRC)/vfs/vfs.c $(SRC)/vfs/watch.c
+CSRCS += $(SRC)/vfs/vfs.c $(SRC)/vfs/watch.c $(SRC)/vfs/drivers/image.c
 CSRCS-$(CONFIG_OCRE_VFS_NULL) += $(SRC)/vfs/drivers/null.c
 CSRCS-$(CONFIG_OCRE_VFS_RANDOM) += $(SRC)/vfs/drivers/random.c $(SRC)/platform/nuttx/random_try.c
 # Both drivers are in this file

@@ -54,7 +54,7 @@ struct ocre_oci_load {
 	char *name; /* Complete, or NULL */
 	char *temporary_dir;
 	struct ocre_oci_tar *tar;
-	int fd; /* The part that is being stored, or -1 */
+	int fd;				    /* The part that is being stored, or -1 */
 	uint8_t part[OCRE_OCI_DIGEST_SIZE]; /* Its digest */
 	bool has_parts;
 	bool in_index;
@@ -687,6 +687,23 @@ static void no_program(const struct image *image, struct ocre_error *error)
 	ocre_error_set(error, OCRE_ERROR_FAILED, "The image has no file '/%.256s'", image->config.program);
 }
 
+/* The files that the container can need besides its program. Without any, nobody has to read the names again. */
+static uint64_t count_others(const struct ocre_oci_files *files, const struct ocre_oci_file *program)
+{
+	uint64_t count = 0;
+
+	for (size_t i = 0; i < files->count; i++) {
+		const struct ocre_oci_file *file = &files->files[i];
+		const size_t len = strlen(file->path);
+		const bool is_above = file->type == OCRE_OCI_DIRECTORY && !strncmp(program->path, file->path, len) &&
+				      program->path[len] == '/';
+
+		count += file != program && !is_above;
+	}
+
+	return count;
+}
+
 /* Find the program, and check that it is one */
 static int find_program(const struct ocre_oci_load *load, struct image *image, struct ocre_error *error)
 {
@@ -697,13 +714,24 @@ static int find_program(const struct ocre_oci_load *load, struct image *image, s
 	uint64_t size = info->size;
 
 	if (!image->manifest.is_artifact) {
+		/* It could have too many directories, and a container is too late to find out */
+
+		if (ocre_oci_files_complete(&image->files, error)) {
+			return -1;
+		}
+
 		const struct ocre_oci_file *file = ocre_oci_files_find(&image->files, image->config.program);
+
+		if (!file && errno == ENOMEM) {
+			return no_memory(error);
+		}
 
 		if (!file || file->type != OCRE_OCI_FILE) {
 			no_program(image, error);
 			return -1;
 		}
 
+		info->others = count_others(&image->files, file);
 		layer = file->layer;
 		offset = file->offset;
 		size = file->size;

@@ -23,6 +23,7 @@
 
 #include <ocre/platform/file.h>
 #include <ocre/platform/free_space.h>
+#include <ocre/platform/rename.h>
 #include <ocre/platform/lstat.h>
 #include <ocre/platform/random.h>
 #include <ocre/platform/memory.h>
@@ -297,6 +298,27 @@ static void test_free_space(void)
 	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_get_free_space(tmp_path("missing"), &size));
 }
 
+static void test_rename_new(void)
+{
+	char path[512];
+
+	snprintf(path, sizeof(path), "%s", tmp_path("rename-a"));
+	tmp_mkdir("rename-a");
+	tmp_write("rename-a/file", "abc", 3);
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_rename_new(path, tmp_path("rename-b")));
+	TEST_ASSERT_TRUE(tmp_exists("rename-b/file"));
+	TEST_ASSERT_FALSE(tmp_exists("rename-a"));
+
+	/* rename() would replace the empty directory */
+
+	tmp_mkdir("rename-a");
+	tmp_mkdir("rename-c");
+	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_rename_new(path, tmp_path("rename-c")));
+	TEST_ASSERT_EQUAL_INT(EEXIST, errno);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_rename_new(path, tmp_path("no/directory")));
+	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
+}
+
 static void test_random(void)
 {
 	unsigned char a[32] = {0}, b[32] = {0};
@@ -341,6 +363,7 @@ int main(void)
 	RUN_TEST(test_unload_nothing);
 	RUN_TEST(test_lstat);
 	RUN_TEST(test_free_space);
+	RUN_TEST(test_rename_new);
 	RUN_TEST(test_random);
 	RUN_TEST(test_user_memory);
 	return UNITY_END();

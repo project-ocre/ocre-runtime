@@ -27,6 +27,27 @@ struct ocre_vfs;
 /** One of the devices of a container, from ocre_vfs_find() */
 struct ocre_vfs_mount;
 
+/** The driver for the files of the image. A user cannot choose it, because only Ocre knows what is in the image. */
+#define OCRE_VFS_IMAGE_DRIVER "image"
+
+/** A file of an image */
+struct ocre_vfs_image_file {
+	const char *path;	 /**< The real one, if there are links. Without a '/' at the start */
+	enum ocre_vfs_type type; /**< A regular file or a directory */
+	const char *layer_path;	 /**< The file of the host where the content is */
+	uint64_t offset;	 /**< Where it begins there */
+	uint64_t size;
+};
+
+/** The files of an image. Who gives them has more members after these ones. */
+struct ocre_vfs_image {
+	/** Look for a file, and follow the links */
+	int (*find)(const struct ocre_vfs_image *image, const char *path, struct ocre_vfs_image_file *file);
+
+	/** Get the name of an entry of a directory, whose path comes from find(). -ENOENT after the last one. */
+	int (*list)(const struct ocre_vfs_image *image, const char *path, unsigned int index, char *name, size_t size);
+};
+
 /** Where a path is, compared with what is mounted */
 enum ocre_vfs_place {
 	OCRE_VFS_OUTSIDE, /**< Not a virtual file, and nothing is mounted below it */
@@ -53,6 +74,17 @@ enum ocre_vfs_place {
  */
 struct ocre_vfs *ocre_vfs_create(const char *const *devices, const char *context_workdir, bool (*give_up)(void *caller),
 				 struct ocre_error *error);
+
+/**
+ * @brief The same for a container that has the files of its image
+ *
+ * The devices "PATH=image,src=PATH_IN_THE_IMAGE" are only possible with this.
+ *
+ * @param image The files. They must stay there until ocre_vfs_destroy(). NULL if there are none.
+ */
+struct ocre_vfs *ocre_vfs_create_with_image(const char *const *devices, const struct ocre_vfs_image *image,
+					    const char *context_workdir, bool (*give_up)(void *caller),
+					    struct ocre_error *error);
 
 /**
  * @brief Tell if two containers cannot exist together, because a device of both is the same
@@ -160,6 +192,9 @@ int ocre_vfs_child(struct ocre_vfs *vfs, const char *path, unsigned int index, c
 
 /** Tell if ocre_vfs_child() has this name for this path */
 bool ocre_vfs_has_child(struct ocre_vfs *vfs, const char *path, const char *name, size_t name_len);
+
+/** Tell if nothing inside a mount can ever be changed, as on a read-only disk */
+bool ocre_vfs_is_read_only(const struct ocre_vfs_mount *mount);
 
 /** Get information about a path inside a mount, without opening it */
 int ocre_vfs_path_stat(struct ocre_vfs *vfs, const struct ocre_vfs_mount *mount, const char *path,

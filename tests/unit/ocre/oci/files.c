@@ -12,9 +12,12 @@
 
 #include <unity.h>
 
+#include <ocre/platform/config.h>
+
 #include "oci/files.h"
 
 #include "fail_alloc.h"
+#include "files.h"
 #include "oci_fixture.h"
 
 static struct ocre_oci_files files;
@@ -336,6 +339,133 @@ static void test_without_memory(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
+static const char *child(const char *directory, unsigned int index)
+{
+	const char *name = ocre_oci_files_get_child(&files, directory, index);
+
+	return name ? name : "(none)";
+}
+
+/* Many layers do not have the directories */
+
+static void test_directories(void)
+{
+	ASSERT_WORKS(add_file(0, "a/b/c/d", 1));
+	ASSERT_WORKS(add_file(0, "a/b/e", 2));
+	ASSERT_WORKS(add_directory(0, "a/b"));
+	ASSERT_WORKS(add_file(0, "ab", 3));
+	TEST_ASSERT_NULL(ocre_oci_files_find(&files, "a"));
+
+	struct ocre_error error = {0};
+
+	ASSERT_WORKS(check_error(ocre_oci_files_complete(&files, &error), &error));
+	TEST_ASSERT_EQUAL_size_t(6, files.count);
+	TEST_ASSERT_EQUAL_INT(OCRE_OCI_DIRECTORY, ocre_oci_files_find(&files, "a")->type);
+	TEST_ASSERT_EQUAL_INT(OCRE_OCI_DIRECTORY, ocre_oci_files_find(&files, "a/b/c")->type);
+	TEST_ASSERT_EQUAL_STRING("ab", child("", 0));
+	TEST_ASSERT_EQUAL_STRING("a", child("", 1));
+	TEST_ASSERT_EQUAL_STRING("(none)", child("", 2));
+	TEST_ASSERT_EQUAL_STRING("b", child("a", 0));
+	TEST_ASSERT_EQUAL_STRING("(none)", child("a", 1));
+	TEST_ASSERT_EQUAL_STRING("e", child("a/b", 0));
+	TEST_ASSERT_EQUAL_STRING("c", child("a/b", 1));
+	TEST_ASSERT_EQUAL_STRING("(none)", child("a/b", 2));
+	TEST_ASSERT_EQUAL_STRING("(none)", child("no", 0));
+
+	/* The second time, there is nothing to add */
+
+	ASSERT_WORKS(check_error(ocre_oci_files_complete(&files, &error), &error));
+	TEST_ASSERT_EQUAL_size_t(6, files.count);
+}
+
+static void test_too_many_directories(void)
+{
+	char path[32];
+	struct ocre_error error = {0};
+
+	for (int i = 0; i < CONFIG_OCRE_IMAGE_MAX_FILES / 2 + 1; i++) {
+		snprintf(path, sizeof(path), "%d/x", i);
+		ASSERT_WORKS(add_file(0, path, 1));
+	}
+
+	ASSERT_FAILS("too many files", check_error(ocre_oci_files_complete(&files, &error), &error));
+}
+
+static int read_file(const char *name, unsigned int layer)
+{
+	struct ocre_error error = {0};
+
+	return check_error(ocre_oci_files_read(&files, tmp_path(name), layer, &error), &error);
+}
+
+/* The layers that are stored */
+
+static void test_read(void)
+{
+	char content[1500];
+	struct bytes tar = {0};
+
+	memset(content, 'x', sizeof(content));
+	content[sizeof(content) - 1] = '\0';
+	tar_add(&tar, '0', "large", content);
+	tar_add(&tar, '0', "empty", "");
+	tar_add_record(&tar, 'x', "path", "from/extension");
+	tar_add(&tar, '0', "short", "abc");
+	tar_add(&tar, '0', "old", "old");
+	tar_end(&tar);
+	tmp_dir_create();
+	tmp_write("low", tar.data, tar.size);
+	ASSERT_WORKS(read_file("low", 0));
+	check_file("large", sizeof(content) - 1);
+	check_file("empty", 0);
+	check_file("from/extension", 3);
+	check_file("old", 3);
+
+	const struct ocre_oci_file *file = ocre_oci_files_find(&files, "from/extension");
+
+	TEST_ASSERT_EQUAL_MEMORY("abc", tar.data + file->offset, 3);
+
+	struct bytes high = {0};
+
+	tar_add(&high, '0', ".wh.old", "");
+	tar_add(&high, '0', "large", "new");
+	tar_end(&high);
+	tmp_write("high", high.data, high.size);
+	ASSERT_WORKS(read_file("high", 1));
+	TEST_ASSERT_NULL(ocre_oci_files_find(&files, "old"));
+	check_file("large", 3);
+	TEST_ASSERT_EQUAL_UINT(1, ocre_oci_files_find(&files, "large")->layer);
+	bytes_free(&high);
+
+	/* Damaged ones: it ends in a header, or it is something else. The end of the content is not looked at. */
+
+	ocre_oci_files_free(&files);
+	tmp_write("low", tar.data, 100);
+	ASSERT_FAILS("The image is damaged: the tar file is not complete", read_file("low", 0));
+	tmp_write("low", content, sizeof(content));
+	ASSERT_FAILS("The image is damaged: it is not a tar file", read_file("low", 0));
+	ASSERT_FAILS("Failed to read the files of the image", read_file("no", 0));
+	tmp_mkdir("directory");
+	ASSERT_FAILS("Failed to read the files of the image", read_file("directory", 0));
+	tmp_write("low", tar.data, tar.size);
+
+	bool failed = true;
+
+	for (int i = 1; failed; i++) {
+		ocre_oci_files_free(&files);
+		fail_alloc_start(i);
+
+		const int rc = ocre_oci_files_read(&files, tmp_path("low"), 0, NULL);
+		const int completed = rc ? -1 : ocre_oci_files_complete(&files, NULL);
+
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, completed);
+	}
+
+	bytes_free(&tar);
+	tmp_dir_remove();
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -352,5 +482,8 @@ int main(void)
 	RUN_TEST(test_limit);
 	RUN_TEST(test_without_memory);
 
+	RUN_TEST(test_directories);
+	RUN_TEST(test_too_many_directories);
+	RUN_TEST(test_read);
 	return UNITY_END();
 }

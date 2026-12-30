@@ -148,8 +148,16 @@ static void test_download_without_memory(void)
 		const int rc = ocre_context_download_image(context, url, "a", -1, NULL, NULL);
 
 		failed = fail_alloc_stop();
-		TEST_ASSERT_EQUAL_INT(failed, rc != 0);
-		TEST_ASSERT_EQUAL_INT(!failed, has_image("a"));
+
+		/* Without memory to select the parts that are needed, all of them are stored */
+
+		TEST_ASSERT_TRUE(failed || !rc);
+		TEST_ASSERT_EQUAL_INT(!rc, has_image("a"));
+
+		if (failed && !rc) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "a", NULL));
+		}
+
 		assert_nothing_left();
 	}
 }

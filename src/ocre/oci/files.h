@@ -74,10 +74,43 @@ int ocre_oci_files_add(struct ocre_oci_files *files, const struct ocre_oci_file 
  * @param files The table
  * @param path The path. ".." never leaves the root directory of the image.
  *
- * @return The file or directory, or NULL if there is none, if there are too many links, or if there is not enough
- * memory. The root directory is not in the table.
+ * @return The file or directory. Its path is the real one, without links. NULL if there is none or if there are too
+ * many links, with ENOENT in errno, or if there is not enough memory, with ENOMEM. The root directory is not in the
+ * table.
  */
 const struct ocre_oci_file *ocre_oci_files_find(const struct ocre_oci_files *files, const char *path);
+
+/**
+ * @brief Read the names in a layer that is stored
+ *
+ * @param files The table, with the layers below
+ * @param path The tar file
+ * @param layer The number of this layer, which its files get
+ * @param error Why it failed. Can be NULL.
+ *
+ * @return 0 on success, negative on failure. Then the table can only be freed.
+ */
+int ocre_oci_files_read(struct ocre_oci_files *files, const char *path, unsigned int layer, struct ocre_error *error);
+
+/**
+ * @brief Add the directories that no layer has, but that are in the path of a file
+ *
+ * To be called after the last layer. ocre_oci_files_get_child() needs this.
+ *
+ * @return 0 on success, negative on failure, for example if this makes too many entries
+ */
+int ocre_oci_files_complete(struct ocre_oci_files *files, struct ocre_error *error);
+
+/**
+ * @brief List a directory
+ *
+ * @param files The table, after ocre_oci_files_complete()
+ * @param directory The path in the table, or an empty text for the root directory
+ * @param index 0 for the first entry
+ *
+ * @return The name, which is there until the table changes, or NULL after the last one
+ */
+const char *ocre_oci_files_get_child(const struct ocre_oci_files *files, const char *directory, unsigned int index);
 
 /** @brief Free the memory of a table */
 void ocre_oci_files_free(struct ocre_oci_files *files);

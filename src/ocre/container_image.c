@@ -16,6 +16,7 @@
 #include <ocre/platform/log.h>
 
 #include "container_config.h"
+#include "container_files.h"
 #include "container_image.h"
 #include "oci/digest.h"
 #include "oci/reference.h"
@@ -168,6 +169,13 @@ int ocre_container_image_open(const char *context_workdir, const struct ocre_con
 		goto finish;
 	}
 
+	if (image->info.others) {
+		image->files = ocre_container_files_open(images_dir, &image->info, error);
+		if (!image->files) {
+			goto finish;
+		}
+	}
+
 	ret = 0;
 	goto finish;
 
@@ -186,5 +194,6 @@ void ocre_container_image_clear(struct ocre_container_image *image)
 	free(image->path);
 	ocre_util_string_array_free(image->arguments);
 	ocre_util_string_array_free(image->environment);
+	ocre_container_files_close(image->files);
 	memset(image, 0, sizeof(*image));
 }

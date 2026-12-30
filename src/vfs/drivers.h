@@ -20,6 +20,7 @@
  * Each one only exists if its option is enabled. docs/using/vfs describes what the containers see.
  */
 
+extern const struct ocre_vfs_driver ocre_vfs_image_driver;	/**< The files of the image. Only Ocre uses it */
 extern const struct ocre_vfs_driver ocre_vfs_null_driver;	/**< A file that is always empty */
 extern const struct ocre_vfs_driver ocre_vfs_random_driver;	/**< Random numbers, also for keys */
 extern const struct ocre_vfs_driver ocre_vfs_timer_driver;	/**< A file to read each time that a timer expires */
@@ -33,6 +34,11 @@ extern const struct ocre_vfs_driver ocre_vfs_stream_driver;	/**< Connections bet
 extern const struct ocre_vfs_driver ocre_vfs_pipe_driver;	/**< Connections between exactly two containers */
 extern const struct ocre_vfs_driver ocre_vfs_gpio_driver;	/**< A pin of the board */
 extern const struct ocre_vfs_driver ocre_vfs_mmio_driver;	/**< The registers of a device */
+
+struct ocre_vfs_image;
+
+/** @brief Get the image of the container. To be called by mount() of the driver for it. NULL if there is none. */
+const struct ocre_vfs_image *ocre_vfs_get_image(const struct ocre_vfs_options *options);
 
 /**
  * @brief Copy the first line of what a container wrote, without the end of the line

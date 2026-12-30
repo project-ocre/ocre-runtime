@@ -692,6 +692,20 @@ static char *take_full(struct location *location)
 	return full;
 }
 
+/* The usual errors. A program that creates a directory often continues if it already exists. */
+
+static wasi_errno_t answer_change(struct wasi_vfs *wasi, const struct location *location, wasi_errno_t answer)
+{
+	struct ocre_vfs_stat st;
+
+	if (!ocre_vfs_is_read_only(location->mount) ||
+	    (answer == __WASI_EEXIST && !ocre_vfs_path_stat(wasi->vfs, location->mount, location->relative, &st))) {
+		return answer;
+	}
+
+	return __WASI_EROFS;
+}
+
 /* For the functions that change a path, which is only possible in the host */
 
 static wasi_errno_t locate_to_change(struct wasi_vfs *wasi, wasi_fd_t dirfd, const char *path, uint32_t path_len,
@@ -710,6 +724,9 @@ static wasi_errno_t locate_to_change(struct wasi_vfs *wasi, wasi_fd_t dirfd, con
 				break;
 			case PLACE_NOWHERE:
 				err = __WASI_EROFS;
+				break;
+			case PLACE_VIRTUAL:
+				err = answer_change(wasi, location, virtual_answer);
 				break;
 			default:
 				err = virtual_answer;
@@ -2718,7 +2735,8 @@ struct wasi_vfs *ocre_wasi_vfs_create(wasm_module_t module, const char *const *d
 
 	wasi->event = -1;
 
-	wasi->vfs = ocre_vfs_create(devices, args->context_workdir, has_to_give_up, error);
+	wasi->vfs =
+		ocre_vfs_create_with_image(devices, args->image_files, args->context_workdir, has_to_give_up, error);
 	if (!wasi->vfs || (args->check_files && args->check_files(args->check_files_arg, wasi->vfs))) {
 		goto error;
 	}

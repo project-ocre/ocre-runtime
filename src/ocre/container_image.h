@@ -16,6 +16,7 @@
  */
 
 struct ocre_container_config;
+struct ocre_image_files;
 struct ocre_error;
 
 /** What a container gets from its image, and from its own settings */
@@ -24,6 +25,7 @@ struct ocre_container_image {
 	char *path;	  /**< The file with the program, which can be a part of it */
 	char **arguments; /**< With the name of the program as the first one */
 	char **environment;
+	struct ocre_image_files *files; /**< NULL if the image has only a program */
 };
 
 /**

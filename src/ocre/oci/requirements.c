@@ -17,6 +17,7 @@
 
 #include "../../common/version.h"
 #include "../util/string_array.h"
+#include "files.h"
 #include "needs.h"
 #include "requirements.h"
 
@@ -150,8 +151,70 @@ static bool has_path(const struct check *check, const char *path, bool of_host)
 	return false;
 }
 
+/* The files of the image are over the root directory of the container, but not over its volumes */
+static bool is_in_image(const struct check *check, const char *path)
+{
+	char name[OCRE_OCI_MAX_NEED_SIZE + 1];
+	const size_t len = strcspn(path + 1, "/");
+
+	if (!check->given->files || !len || len >= sizeof(name)) {
+		return false;
+	}
+
+	for (const char *const *volume = check->given->volumes; volume && *volume; volume++) {
+		const size_t volume_len = strlen(*volume);
+
+		if (!strncmp(*volume, path, volume_len) && (!path[volume_len] || path[volume_len] == '/')) {
+			return false;
+		}
+	}
+
+	memcpy(name, path + 1, len);
+	name[len] = '\0';
+
+	return ocre_oci_files_find(check->given->files, name);
+}
+
+/* Nobody has to give a file of the image if the program only reads it */
+static bool has_file(const struct check *check, const struct ocre_oci_need *need)
+{
+	const bool is_directory = !strcmp(need->protocol, "directory");
+
+	if ((!is_directory && strcmp(need->protocol, "file")) || !has_word(need, "ro") || !check->given->files) {
+		return false;
+	}
+
+	const struct ocre_oci_file *file = ocre_oci_files_find(check->given->files, need->subject);
+
+	return file && (file->type == OCRE_OCI_DIRECTORY) == is_directory;
+}
+
+/* The root directory of the container does not count where the image has files */
+static bool has_only_root(const struct check *check, const char *path)
+{
+	for (const char *const *device = check->given->devices; device && *device; device++) {
+		bool above;
+
+		if (strncmp(*device, "/=", strlen("/=")) && compare_path(*device, path, &above)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
 static bool has_mount(const struct check *check, const struct ocre_oci_need *need)
 {
+	if (has_only_root(check, need->subject)) {
+		if (has_file(check, need)) {
+			return true;
+		}
+
+		if (is_in_image(check, need->subject)) {
+			return false;
+		}
+	}
+
 	return has_path(check, need->subject,
 			!strcmp(need->protocol, "file") || !strcmp(need->protocol, "directory") ||
 				!strcmp(need->protocol, "device"));

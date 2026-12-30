@@ -681,11 +681,11 @@ static void test_without_memory(void)
 
 			failed = fail_alloc_stop();
 
-			/* What an image says about itself can be shorter, because a warning is not worth a failure. And
-			 * if the temporary directory cannot be removed, the image is still there.
+			/* What an image says about itself can be shorter, because a warning is not worth a failure. If
+			 * there is no memory to select what is needed of a file, everything is stored.
 			 */
 
-			const bool can_succeed = function == 1 || (function == 4 && has_temporary_dir());
+			const bool can_succeed = function == 1 || function == 4;
 
 			if (!can_succeed || !failed) {
 				char call[32];
@@ -695,6 +695,11 @@ static void test_without_memory(void)
 			}
 
 			TEST_ASSERT_LESS_THAN_INT(1, rc);
+
+			if (function == 4) {
+				TEST_ASSERT_EQUAL_INT(!rc, strstr(list(NULL), "b:latest ") != NULL);
+				(void)ocre_context_remove_image(context, "b", NULL);
+			}
 		}
 
 		TEST_ASSERT_EQUAL_INT(function != 6, strstr(list(NULL), NAME) != NULL);

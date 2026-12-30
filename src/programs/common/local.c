@@ -651,6 +651,15 @@ static int clean_images(const struct local *local, bool keep, struct ocre_error 
 		close(lock);
 	}
 
+	/* The same for the copies of files in volumes. Whoever creates a container has this lock. */
+
+	lock = lock_directory(local->containers_dir, LOCK_EX | LOCK_NB, NULL);
+
+	if (lock >= 0) {
+		ocre_volume_clean(local->workdir);
+		close(lock);
+	}
+
 	return keep ? lock_directory(local->workdir, LOCK_SH, error) : 0;
 }
 
