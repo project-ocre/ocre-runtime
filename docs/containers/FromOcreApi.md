@@ -27,7 +27,7 @@ Until then, its container is not created:
 
 ## Example
 
-This is the beginning of `blinky`, an example of the Ocre SDK, without the checks for errors. It needed `-k ocre:api`:
+This is the beginning of `blinky`, an old example of the Ocre SDK, without the checks for errors. It needed `-k ocre:api`:
 
 <!-- not run: these functions do not exist anymore -->
 

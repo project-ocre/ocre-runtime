@@ -20,14 +20,14 @@ git submodule update --init --recursive
 This page uses the example `filesystem`. From the root of the `ocre-runtime` repository:
 
 ```sh
-cd ocre-sdk/generic/filesystem
+cd ocre-sdk/samples/filesystem
 mkdir build
 cd build
 cmake ..
 make
 ```
 
-This compiles the program to `filesystem.wasm`, and makes the image `filesystem.tar` with it, both in this directory. The name of the image is `filesystem`.
+This compiles the program to `filesystem.wasm`, and makes the image `filesystem.tar` with it, both in this directory. The name of the image is `ghcr.io/project-ocre/samples/filesystem:latest`, because the project publishes it there. This page gives it the short name `filesystem`.
 
 The examples use a [function for CMake](../containers/BuildingImages.md#with-cmake) for this. [Building images](../containers/BuildingImages.md) shows the other ways, for your own programs.
 
@@ -40,7 +40,7 @@ There are three ways: load the file [on the device](#load-it-on-the-device), put
 On Linux:
 
 ```sh
-ocre load filesystem.tar
+ocre load -t filesystem filesystem.tar
 ```
 
 On a device, download the file. This is the same with NuttX and Zephyr, and it also works on Linux. A device must have a network. Start a web server on your computer, in the directory of `filesystem.tar`:
@@ -52,7 +52,7 @@ python3 -m http.server 8000
 Then load the image. Replace `<host-ip>` with the address of your computer. A firewall on the computer must not block the port 8000:
 
 ```sh
-ocre load http://<host-ip>:8000/filesystem.tar
+ocre load -t filesystem http://<host-ip>:8000/filesystem.tar
 ```
 
 ### With the build
@@ -64,7 +64,7 @@ On Linux, use the `OCRE_PRELOADED_IMAGES` cmake variable:
 ```sh
 mkdir build
 cd build
-cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/../ocre-sdk/generic/filesystem/build/filesystem.tar
+cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/../ocre-sdk/samples/filesystem/build/filesystem.tar
 make
 ```
 
@@ -73,7 +73,7 @@ This builds the library, the samples and the programs, and writes the image to t
 For NuttX, give the image to the script that builds the [firmware sample](../building/samples/firmware.md#images-for-nuttx), with `-i`. This is for the simulator:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -i ocre-sdk/generic/filesystem/build/filesystem.tar sim
+src/samples/firmware/nuttx/build.sh -i ocre-sdk/samples/filesystem/build/filesystem.tar sim
 ```
 
 The image is a part of the firmware, which copies it to the flash when it starts. So [flash the firmware](../building/samples/firmware.md#flash-it-with-nuttx) as usual.
@@ -81,7 +81,7 @@ The image is a part of the firmware, which copies it to the flash when it starts
 For Zephyr, use the same variable as on Linux for the [firmware sample](../building/samples/firmware.md#images-for-zephyr). This is also for the simulator:
 
 ```sh
-west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesystem.tar
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/samples/filesystem/build/filesystem.tar
 ```
 
 The image is in the storage partition, which is not a part of the firmware. In the simulator, the build does everything. On a board, [flash both](../building/samples/firmware.md#flash-it-with-zephyr) with the file `merged.hex`:
@@ -89,6 +89,8 @@ The image is in the storage partition, which is not a part of the firmware. In t
 ```sh
 west flash --hex-file=build/zephyr/merged.hex
 ```
+
+The image keeps its long name with the build. To use the short one of this page, add it with `ocre image tag ghcr.io/project-ocre/samples/filesystem:latest filesystem`.
 
 ### From a registry
 
