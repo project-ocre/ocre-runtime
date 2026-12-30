@@ -14,6 +14,10 @@ on:
         required: false
         type: string
 
+env:
+  # Most of the time, a test waits for something. The runners have 4 processors.
+  OCRE_CLI_JOBS: 4
+
 # The jobs run at the same time, so that nobody has to wait for long. The tests of one build cannot do this, because they
 # use the same working directory of Ocre.
 jobs:
