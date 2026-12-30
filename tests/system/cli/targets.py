@@ -32,6 +32,9 @@ class Target:
     #: Its name in skips.py
     system = None
 
+    #: The number of this process, if several ones have a part of the tests each: test_cli.py --jobs
+    part = 0
+
     # The differences between the targets. If the behavior changes, or if one of them is not here, a test fails. If
     # tests are skipped because of it, skips.py has the reason.
 
@@ -350,6 +353,21 @@ class Target:
         return self.open_terminal()
 
 
+def address_of_part(part):
+    """One of the loopback. On Linux, all of 127.0.0.0/8 is this computer."""
+    high, low = divmod(1 + part, 256)
+    return f"127.0.{high}.{low}"
+
+
+def make_directory_of_part(build_dir, part):
+    """Where a simulator runs. It has the flash and the known hosts, so two of them cannot share it."""
+    if not part:
+        return build_dir
+    directory = os.path.join(build_dir, "parts", str(part))
+    os.makedirs(directory, exist_ok=True)
+    return directory
+
+
 def other_interface():
     """One of this computer that is not the loopback. None if there is no other one."""
     return next((name for _, name in socket.if_nameindex() if name != "lo"), None)
@@ -376,6 +394,9 @@ class Linux(Target):
         if not self.has_linux_devices:
             return
         if os.path.exists(SIMULATED_PINS):
+            if self.part:
+                raise SystemExit(
+                    "All the parts would use the same simulated pins. Do not use --jobs or --part with gpio_sim.sh.")
             self.use_simulated_pins()
         # For a virtual machine: nobody can know which registers of a computer are free
         address = os.environ.get("OCRE_TEST_REGISTERS")
@@ -548,7 +569,7 @@ class Linux(Target):
             if before:
                 with self.run_as([], directory) as command:
                     subprocess.run(f"{command} {before}", shell=True, cwd=self.directory, stdin=subprocess.DEVNULL,
-                                   check=True)
+                                   stdout=subprocess.DEVNULL, check=True)
             with self.run_as([], directory, *options) as command:
                 yield command
 
@@ -1039,6 +1060,9 @@ class Zephyr(Target):
     has_kill_without_terminal = True
     password = None
 
+    #: Where the SSH server listens. None if this is on all the addresses.
+    ssh_address = None
+
     def start_ssh_server(self):
         """The second terminal is a session of it. The password is new each time."""
         # A board can still have the ones of the last run
@@ -1054,7 +1078,8 @@ class Zephyr(Target):
                 pass
         self.password = secrets.token_hex(12)
         output, success = self.console.run(
-            f"net sshd start -u test -p {self.password}")
+            f"net sshd start -u test -p {self.password}"
+            + (f" -b {self.ssh_address}:{self.ssh_port}" if self.ssh_address else ""))
         assert success, output
 
     def use_proxy(self):
@@ -1080,7 +1105,8 @@ class Zephyr(Target):
         assert success, output
 
     def log_in(self):
-        return ZephyrSshTerminal(self.address, self.ssh_port, self.known_hosts, "test", self.password)
+        return ZephyrSshTerminal(
+            self.ssh_address or self.address, self.ssh_port, self.known_hosts, "test", self.password)
 
     def reopen_terminal(self, terminal):
         terminal.close()
@@ -1099,7 +1125,9 @@ class Firmware(Zephyr):
     has_secure_random = False
 
     def __init__(self, build_dir, published):
-        self.build_dir = build_dir
+        self.build_dir = os.path.abspath(build_dir)
+        self.directory_of_part = make_directory_of_part(
+            self.build_dir, self.part)
         # Inside of QEMU, this is the computer
         with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
             config = f.read()
@@ -1109,9 +1137,14 @@ class Firmware(Zephyr):
         # Check build.sh
         self.certificates = os.path.join(
             build_dir, "..", "build.certificates")
-        self.known_hosts = os.path.join(build_dir, "known_hosts")
+        self.known_hosts = os.path.join(self.directory_of_part, "known_hosts")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
+        # The ports are in the configuration of the firmware, so each part has another address of this computer
+        if self.part and qemu:
+            self.address = address_of_part(self.part)
+        elif self.part:
+            self.ssh_address = address_of_part(self.part)
         # Check qemu.conf
         self.name_server_port = 10053 if qemu and not published else None
         # Check the options of the board in the sample
@@ -1148,14 +1181,15 @@ class Firmware(Zephyr):
         self.keeps_containers = not qemu
         self.start_delay = None if qemu else 5
         self.flash_file = None if qemu else os.path.join(
-            build_dir, "flash.bin")
+            self.directory_of_part, "flash.bin")
         if self.flash_file:
             # What the last run has left, as for NuttX
             with contextlib.suppress(FileNotFoundError):
                 os.remove(self.flash_file)
 
     def start(self):
-        self.console = ConsoleTerminal(self.build_dir, self.has_coverage)
+        self.console = ConsoleTerminal(
+            self.build_dir, self.has_coverage, self.directory_of_part if self.part else None, self.address)
         self.console_used = False
         self.start_ssh_server()
 
@@ -1308,6 +1342,8 @@ class Nuttx(Target):
 
     def __init__(self, board, build_dir, published):
         self.build_dir = os.path.abspath(build_dir)
+        self.directory_of_part = make_directory_of_part(
+            self.build_dir, self.part)
         nuttx = os.path.join(self.build_dir, "nuttx", "nuttx")
         self.certificates = os.path.join(self.build_dir, "certificates")
         with open(os.path.join(self.build_dir, "nuttx", ".config"), encoding="utf-8") as f:
@@ -1340,11 +1376,11 @@ class Nuttx(Target):
         # restart.
         self.ssh_port = super().choose_port()
         self.password = None
-        self.known_hosts = os.path.join(self.build_dir, "known_hosts")
+        self.known_hosts = os.path.join(self.directory_of_part, "known_hosts")
         with open(self.known_hosts, "wb"):
             pass
         # The simulator looks for it in the current directory
-        self.flash_file = os.path.join(self.build_dir, "flash.bin")
+        self.flash_file = os.path.join(self.directory_of_part, "flash.bin")
         with open(self.flash_file, "wb") as f:
             # QEMU needs one with this size. An erased flash only has ones.
             f.write(b"\xff" * (64 if self.is_qemu else 16) * 1024 * 1024)
@@ -1358,6 +1394,9 @@ class Nuttx(Target):
             self.other_interface = "lo"
             # Inside of QEMU, this is the computer
             self.server = "10.0.2.2"
+            if self.part:
+                # The port of the containers is always the same
+                self.address = address_of_part(self.part)
             forwards = "".join(f",hostfwd={protocol}:{self.address}:{port}-:{port}" for protocol, port in (
                 ("tcp", self.container_port), ("udp", self.container_port), ("tcp", self.ssh_port)))
             self.minimal_command = [
@@ -1373,7 +1412,7 @@ class Nuttx(Target):
 
     def start(self):
         self.console = NuttxConsoleTerminal(
-            self.command, self.build_dir, self.has_coverage)
+            self.command, self.directory_of_part, self.has_coverage)
         self.console_used = False
         self.has_messages_in_file = False
         if not self.password:
@@ -1388,7 +1427,7 @@ class Nuttx(Target):
         self.console.close()
         terminal = NuttxConsoleTerminal([
             *self.minimal_command, "-netdev", "user,id=net",
-            "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0"], self.build_dir)
+            "-device", "virtio-net-device,netdev=net,bus=virtio-mmio-bus.0"], self.directory_of_part)
         return terminal, terminal.raw.decode("utf-8", "replace").replace("\r", "")
 
     def add_user(self):

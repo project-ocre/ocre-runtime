@@ -46,9 +46,11 @@ from registry import Registry
 from terminal import Ended, Terminal
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-sys.path += [str(ROOT / "tests/system/docs"), str(ROOT / "docs")]
+sys.path += [str(ROOT / "tests/system/docs"),
+             str(ROOT / "docs"), str(ROOT / "tests")]
 
 import examples  # noqa: E402 pylint: disable=wrong-import-position
+import parallel  # noqa: E402 pylint: disable=wrong-import-position
 from guards import select  # noqa: E402 pylint: disable=wrong-import-position
 
 APPS = ROOT / "tests/system/apps"
@@ -6500,7 +6502,8 @@ def documented_commands():
 
 
 def compare_with_documentation():
-    """Compare what the tests used with what is documented. Returns the differences, as text for the user."""
+    """What the tests used, and what is documented: the names that are not in both, for each kind of difference. If
+    several processes have a part of the tests each, combine() puts them together."""
     page = documented_commands()
     drivers = Drivers(ROOT / "docs/using/vfs")
     documented = page.names() | drivers.names
@@ -6514,16 +6517,30 @@ def compare_with_documentation():
                       for name in names}
     missing = {name for attribute, names in NOT_EVERYWHERE.items()
                if not getattr(target, attribute) for name in names}
-    differences = (
-        (documented - used - missing,
-         "The documentation has this, but no test used it with success. Add a case to test_cli.py. If this target "
-         "does not have it, say it in the page, or use an attribute in targets.py, and NOT_EVERYWHERE:"),
-        (used - documented,
-         "The tests used this with success, but it is not in the documentation:"),
-        (not_everywhere - documented,
-         "NOT_EVERYWHERE has this, but it is not in the documentation:"),
-    )
-    return "\n".join("\n  ".join([text, *sorted(names)]) for names, text in differences if names)
+    return {"unused": sorted(documented - used - missing), "undocumented": sorted(used - documented),
+            "unknown": sorted(not_everywhere - documented)}
+
+
+DIFFERENCES = {
+    "unused": "The documentation has this, but no test used it with success. Add a case to test_cli.py. If this target "
+              "does not have it, say it in the page, or use an attribute in targets.py, and NOT_EVERYWHERE:",
+    "undocumented": "The tests used this with success, but it is not in the documentation:",
+    "unknown": "NOT_EVERYWHERE has this, but it is not in the documentation:",
+}
+
+
+def describe(differences):
+    """As text for the user. Nothing if there are none."""
+    return "\n".join("\n  ".join([DIFFERENCES[kind], *names]) for kind, names in differences.items() if names)
+
+
+def combine(parts):
+    """The differences of all the parts of the tests together. It is enough if one of them has used something."""
+    return {
+        "unused": sorted(set.intersection(*(set(part["unused"]) for part in parts))),
+        "undocumented": sorted(set.union(*(set(part["undocumented"]) for part in parts))),
+        "unknown": parts[0]["unknown"],
+    }
 
 
 def give_up(seconds):
@@ -6536,11 +6553,121 @@ def give_up(seconds):
     os._exit(1)
 
 
+class PartLoader(unittest.TestLoader):
+    """Only takes one of several parts of the tests, always the same ones. The slow tests are often next to each other,
+    so neighbours are in different parts."""
+
+    def __init__(self, part, count):
+        super().__init__()
+        self.part = part
+        self.count = count
+
+    def select(self, suite):
+        def flatten(tests):
+            for test in tests:
+                if isinstance(test, unittest.TestSuite):
+                    yield from flatten(test)
+                else:
+                    yield test
+        return self.suiteClass(list(flatten(suite))[self.part - 1::self.count])
+
+    # Without names, Python calls the first one, and otherwise the second one
+    def loadTestsFromModule(self, *args, **kwargs):
+        return self.select(super().loadTestsFromModule(*args, **kwargs))
+
+    def loadTestsFromNames(self, *args, **kwargs):
+        return self.select(super().loadTestsFromNames(*args, **kwargs))
+
+
+def run_parts(count, arguments):
+    """Start this program once for each part of the tests, at the same time. Returns if all of them succeeded."""
+    failed = []
+
+    def see(part, line):
+        # The name of a failed test comes again at the end, because its reason is between the lines of the others
+        if line.startswith(("FAIL: ", "ERROR: ")):
+            failed.append(f"{part}| {line}")
+
+    results = []
+    success = True
+    with tempfile.TemporaryDirectory(prefix="ocre-cli-parts-") as directory:
+        files = {part: pathlib.Path(directory, str(part))
+                 for part in range(1, count + 1)}
+        statuses = parallel.run({part: [sys.executable, __file__, "--part", f"{part}/{count}", "--result", file,
+                                        *arguments] for part, file in files.items()}, sys.stderr, see)
+        for part, file in files.items():
+            status = statuses[part]
+            result = json.loads(file.read_text()) if file.exists() else {
+                "total": 0, "failures": 0, "skipped": 0, "differences": None}
+            if status and not result["failures"]:
+                # Something else than a test, for example a signal or the time limit
+                failed.append(
+                    f"Part {part}/{count} did not finish, or not as it should: its status is {status}\n")
+                result["failures"] = 1
+            success = success and status == 0
+            results.append(result)
+    total, failures, skipped = (sum(result[name] for result in results) for name in (
+        "total", "failures", "skipped"))
+    if not total:
+        success = False
+    if success and all(result["differences"] for result in results):
+        total += 1
+        differences = describe(
+            combine([result["differences"] for result in results]))
+        if differences:
+            print(f"\n{differences}", file=sys.stderr)
+            failures += 1
+            success = False
+    print("".join(failed), end="", file=sys.stderr, flush=True)
+    return show_result(success, total, failures, skipped)
+
+
+def show_result(success, total, failures, skipped):
+    """The same summary as the other tests, which use Unity"""
+    sys.stderr.flush()
+    print("\n-----------------------")
+    print(f"{total} Tests {failures} Failures {skipped} Ignored")
+    print("OK" if success else "FAIL")
+    return success
+
+
+def read_jobs(text):
+    """The value of --jobs or of OCRE_CLI_JOBS"""
+    if not re.fullmatch("0*[1-9][0-9]*", text, re.ASCII):
+        raise argparse.ArgumentTypeError(
+            f"'{text}' is not a number of parts, such as 4")
+    return int(text)
+
+
+def read_part(text):
+    """The value of --part, as two numbers"""
+    match = re.fullmatch("([0-9]+)/([0-9]+)", text, re.ASCII)
+    if not match or not 1 <= int(match[1]) <= int(match[2]):
+        raise argparse.ArgumentTypeError(
+            f"'{text}' is not one of several parts, such as 1/4")
+    return int(match[1]), int(match[2])
+
+
+def split_command_line():
+    """The options for the parts, which are before the others. Returns them, and the others."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    # A default that is a text is read as if it was in the command line
+    parser.add_argument("--jobs", type=read_jobs,
+                        default=os.environ.get("OCRE_CLI_JOBS") or "1")
+    parser.add_argument("--part", type=read_part)
+    parser.add_argument("--result")
+    return parser.parse_known_args()
+
+
 def main():
     global target
 
+    options, command_line = split_command_line()
+
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Before these arguments, --jobs N runs N parts of the tests at the same time, and --part K/N runs only one "
+        "of them. The environment variable OCRE_CLI_JOBS is the same as --jobs.")
     programs = parser.add_subparsers(dest="target", required=True)
 
     daemonless = programs.add_parser("daemonless")
@@ -6603,7 +6730,7 @@ def main():
     authorities.add_argument(
         "directory", help="where to create the authorities that the firmware has to trust")
 
-    args, others = parser.parse_known_args()
+    args, others = parser.parse_known_args(command_line)
 
     if args.target == "image":
         pathlib.Path(args.file).write_bytes(make_image("cli", read_app("cli")))
@@ -6612,6 +6739,15 @@ def main():
     if args.target == "certificates":
         certificates.create_authorities(args.directory)
         return
+
+    if args.target in ("oci", "board", "nuttx-board"):
+        # There is only one board, or one container with this name
+        if options.part:
+            parser.error(f"--part does not work with {args.target}")
+    elif options.part:
+        targets.Target.part = options.part[0]
+    elif options.jobs > 1:
+        sys.exit(0 if run_parts(options.jobs, command_line) else 1)
 
     if args.target == "daemonless":
         target = targets.Daemonless(args.ocre)
@@ -6663,27 +6799,35 @@ def main():
     if seconds:
         timer.start()
 
-    test = unittest.main(argv=[sys.argv[0], *others], verbosity=2, exit=False)
+    loader = PartLoader(
+        *options.part) if options.part else unittest.defaultTestLoader
+    test = parallel.run_tests(others, testLoader=loader)
     timer.cancel()
 
-    # The same summary as the other tests, which use Unity
     failures = len(test.result.failures) + len(test.result.errors)
-    success = test.result.wasSuccessful() and test.result.testsRun > 0
+    # With only a few tests, some parts have none
+    success = test.result.wasSuccessful() and (
+        test.result.testsRun > 0 or options.part)
     skipped = len(test.result.skipped)
     total = test.result.testsRun
+    differences = None
     if success and not test.testNames and not test.testNamePatterns:
         # All the tests, and not only some of them
-        total += 1
         differences = compare_with_documentation()
-        if differences:
-            print(f"\n{differences}", file=sys.stderr)
-            failures += 1
-            success = False
-    sys.stderr.flush()
-    print("\n-----------------------")
-    print(f"{total} Tests {failures} Failures {skipped} Ignored")
-    print("OK" if success else "FAIL")
-    sys.exit(0 if success else 1)
+        if not options.part:
+            total += 1
+            text = describe(differences)
+            if text:
+                print(f"\n{text}", file=sys.stderr)
+                failures += 1
+                success = False
+    if options.result:
+        # It gets its name when it is complete
+        part_of_result = pathlib.Path(f"{options.result}.new")
+        part_of_result.write_text(json.dumps(
+            {"total": total, "failures": failures, "skipped": skipped, "differences": differences}))
+        part_of_result.replace(options.result)
+    sys.exit(0 if show_result(success, total, failures, skipped) else 1)
 
 
 if __name__ == "__main__":
