@@ -41,6 +41,8 @@ static pthread_mutex_t signals_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int open_downloads;
 static struct sigaction old_int, old_term;
 
+static pthread_mutex_t libcurl_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 /* The handle of libcurl stays the same, so that it can use the connections again */
 struct ocre_platform_downloads {
 	CURL *curl;
@@ -387,6 +389,9 @@ static CURLcode perform(struct transfer *transfer, char *reason)
 		return CURLE_OUT_OF_MEMORY;
 	}
 
+	/* Without this, libcurl changes the action for SIGPIPE, which belongs to the whole process */
+
+	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "ocre");
 	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
@@ -509,18 +514,59 @@ static int download(CURL *curl, const struct ocre_platform_request *request, cha
 	return get_result(rc);
 }
 
-/* If the user presses Ctrl-C, the temporary file must still be removed. So the signal only cancels the download. */
-static void take_signals(void)
+/* Writing to a closed connection must not end the process. So this signal waits, but only in this thread. */
+struct sigpipe {
+	sigset_t old_mask;
+	bool pending; /* It was already there, and is not from the download */
+};
+
+static void block_sigpipe(struct sigpipe *sigpipe)
+{
+	sigset_t signals;
+
+	sigpending(&signals);
+	sigpipe->pending = sigismember(&signals, SIGPIPE);
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGPIPE);
+	pthread_sigmask(SIG_BLOCK, &signals, &sigpipe->old_mask);
+}
+
+static void unblock_sigpipe(const struct sigpipe *sigpipe)
+{
+	const struct timespec now = {0};
+	sigset_t signals;
+
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGPIPE);
+
+	while (!sigpipe->pending && sigtimedwait(&signals, NULL, &now) < 0 && errno == EINTR) {
+	}
+
+	pthread_sigmask(SIG_SETMASK, &sigpipe->old_mask, NULL);
+}
+
+/* A program can be told to ignore a signal, for example Ctrl-C by a shell that starts it in the background */
+static void take_signal(int signal, struct sigaction *old)
 {
 	const struct sigaction action = {.sa_handler = handle_signal};
 
+	sigaction(signal, NULL, old);
+
+	if (old->sa_handler != SIG_IGN) {
+		sigaction(signal, &action, NULL);
+	}
+}
+
+/* If the user presses Ctrl-C, the temporary file must still be removed. So the signal only cancels the download. */
+static void take_signals(void)
+{
 	pthread_mutex_lock(&signals_mutex);
 
 	if (!open_downloads++) {
 		interrupted = 0;
 
-		sigaction(SIGINT, &action, &old_int);
-		sigaction(SIGTERM, &action, &old_term);
+		take_signal(SIGINT, &old_int);
+		take_signal(SIGTERM, &old_term);
 	}
 
 	pthread_mutex_unlock(&signals_mutex);
@@ -551,6 +597,13 @@ static void give_signals(void)
 	}
 }
 
+static void clean_libcurl(void)
+{
+	pthread_mutex_lock(&libcurl_mutex);
+	curl_global_cleanup();
+	pthread_mutex_unlock(&libcurl_mutex);
+}
+
 struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *error)
 {
 	struct ocre_platform_downloads *downloads = calloc(1, sizeof(*downloads));
@@ -560,7 +613,13 @@ struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *
 		return NULL;
 	}
 
-	if (!curl_global_init(CURL_GLOBAL_DEFAULT)) {
+	/* Some versions of libcurl do not allow two threads to do this at the same time */
+
+	pthread_mutex_lock(&libcurl_mutex);
+	const bool initialized = !curl_global_init(CURL_GLOBAL_DEFAULT);
+	pthread_mutex_unlock(&libcurl_mutex);
+
+	if (initialized) {
 		downloads->curl = curl_easy_init();
 
 		if (downloads->curl) {
@@ -568,7 +627,7 @@ struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *
 			return downloads;
 		}
 
-		curl_global_cleanup();
+		clean_libcurl();
 	}
 
 	ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to initialize libcurl");
@@ -586,7 +645,13 @@ int ocre_platform_download(struct ocre_platform_downloads *downloads, const stru
 		*request->status = 0;
 	}
 
+	struct sigpipe sigpipe;
+
+	block_sigpipe(&sigpipe);
+
 	const int ret = download(downloads->curl, request, reason);
+
+	unblock_sigpipe(&sigpipe);
 
 	if (ret) {
 		/* If it was write(), the reason is already there, and stays */
@@ -603,8 +668,12 @@ void ocre_platform_downloads_close(struct ocre_platform_downloads *downloads)
 		return;
 	}
 
+	struct sigpipe sigpipe;
+
+	block_sigpipe(&sigpipe);
 	curl_easy_cleanup(downloads->curl);
-	curl_global_cleanup();
+	unblock_sigpipe(&sigpipe);
+	clean_libcurl();
 	free(downloads);
 	give_signals();
 }
