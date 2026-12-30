@@ -55,7 +55,8 @@ char *ocre_store_path(const char *dir, const char *name);
 /**
  * @brief Open a container
  *
- * @return 0 on success, negative if there is no such container
+ * @return 0 on success, negative on error. Only if errno is ENOENT, there is no such container. With any other error,
+ * such as a missing permission, it can exist, and its image and its volumes are in use.
  */
 int ocre_store_open(const char *containers_dir, const char *id, struct store_entry *entry);
 

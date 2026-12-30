@@ -46,18 +46,29 @@ int ocre_store_open(const char *containers_dir, const char *id, struct store_ent
 {
 	*entry = (struct store_entry){.dir = -1, .config = -1};
 
-	char *path = ocre_is_valid_name(id) ? ocre_store_path(containers_dir, id) : NULL;
-	if (path) {
-		entry->dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-		free(path);
+	if (!ocre_is_valid_name(id)) {
+		errno = ENOENT;
+		return -1;
 	}
 
+	char *path = ocre_store_path(containers_dir, id);
+	if (!path) {
+		errno = ENOMEM;
+		return -1;
+	}
+
+	entry->dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (entry->dir >= 0) {
 		entry->config = openat(entry->dir, OCRE_CONTAINER_CONFIG_FILE, O_RDONLY | O_CLOEXEC);
 	}
 
+	const int saved_errno = errno;
+
+	free(path);
+
 	if (entry->config < 0) {
 		ocre_store_close(entry);
+		errno = saved_errno == ENOTDIR ? ENOENT : saved_errno;
 		return -1;
 	}
 

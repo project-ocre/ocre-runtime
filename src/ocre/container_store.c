@@ -160,10 +160,12 @@ static int compare(const void *a, const void *b)
 	return strcmp(x->id, y->id);
 }
 
-/* Returns 0 if it was added, 1 if this is not a container, or -1 if there is no memory */
+/* Returns 0 if it was added, 1 if this is not a container, or -1 if there is no memory. A container that cannot be
+ * read, for example because it belongs to another user, is still one. Then the time is not known.
+ */
 static int add(struct listed **list, int count, const char *containers_dir, const char *name)
 {
-	struct stat st;
+	struct stat st = {0};
 
 	if (!ocre_is_valid_name(name)) {
 		return 1;
@@ -174,11 +176,11 @@ static int add(struct listed **list, int count, const char *containers_dir, cons
 		return -1;
 	}
 
-	const int rc = stat(path, &st);
+	const bool missing = stat(path, &st) && (errno == ENOENT || errno == ENOTDIR);
 
 	free(path);
 
-	if (rc) {
+	if (missing) {
 		return 1;
 	}
 

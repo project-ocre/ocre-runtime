@@ -7,6 +7,7 @@
 
 /* What is known about a container after a loss of power. The rest is in the system tests. */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -70,9 +71,36 @@ static void test_restart(void)
 	}
 }
 
+/* What cannot be opened is not always missing */
+static void test_open_errors(void)
+{
+	static const struct {
+		const char *id;
+		int error;
+	} containers[] = {
+		{"missing", ENOENT}, {"empty", ENOENT}, {"file", ENOENT}, {"../c", ENOENT}, {"unreadable", ELOOP},
+	};
+
+	tmp_mkdir("empty");
+	tmp_write("file", "", 0);
+	tmp_mkdir("unreadable");
+	TEST_ASSERT_EQUAL_INT(0, symlink("config", tmp_path("unreadable/config")));
+
+	for (size_t i = 0; i < sizeof(containers) / sizeof(containers[0]); i++) {
+		struct store_entry other;
+
+		errno = 0;
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, ocre_store_open(tmp_dir, containers[i].id, &other), containers[i].id);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(containers[i].error, errno, containers[i].id);
+		TEST_ASSERT_EQUAL_INT(-1, other.dir);
+		TEST_ASSERT_EQUAL_INT(-1, other.config);
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_restart);
+	RUN_TEST(test_open_errors);
 	return UNITY_END();
 }
