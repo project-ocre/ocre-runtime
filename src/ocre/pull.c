@@ -60,6 +60,15 @@ int ocre_context_pull_image(struct ocre_context *context, const char *name, int 
 		return -1;
 	}
 
+	if (options && options->if_registry) {
+		const int possible =
+			ocre_image_pull_is_possible(ocre_context_get_working_directory(context), name, error);
+
+		if (possible <= 0) {
+			return possible;
+		}
+	}
+
 	struct ocre_image_pull *pull =
 		ocre_image_pull_start(ocre_context_get_working_directory(context), name, messages_fd, options, error);
 

@@ -307,6 +307,117 @@ static void test_names(void)
 	assert_log("");
 }
 
+static void assert_completed(const char *settings, const char *image, const char *expected)
+{
+	char *full_name = NULL;
+
+	write_settings(settings);
+
+	const int rc = ocre_registry_complete_name(CONFIG_OCRE_CONFIG_DIRECTORY, image, &full_name, &error);
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(expected ? 1 : 0, rc, image);
+
+	if (expected) {
+		TEST_ASSERT_EQUAL_STRING(expected, full_name);
+	} else {
+		TEST_ASSERT_NULL(full_name);
+	}
+
+	free(full_name);
+}
+
+static void test_complete_name(void)
+{
+	static const char *const never[] = {
+		"ghcr.io/user/hello", "localhost/hello", "localhost:5000/hello", "sha256:" MANIFEST, "Hello", "",
+	};
+
+	assert_completed("", "hello", NULL);
+	assert_completed("docker.io=plain-http\n", "hello", NULL);
+	assert_completed("docker.io=default\n", "hello", "docker.io/library/hello");
+	assert_completed("docker.io=default\n", "hello:1.0", "docker.io/library/hello:1.0");
+	assert_completed("docker.io=default\n", "user/hello", "docker.io/user/hello");
+	assert_completed("docker.io=default=user\n", "hello", "docker.io/user/hello");
+	assert_completed("a.b=plain-http\nghcr.io=plain-http,default\n", "hello", "ghcr.io/hello");
+	assert_completed("ghcr.io=default=project-ocre/samples\n", "hello:0.9",
+			 "ghcr.io/project-ocre/samples/hello:0.9");
+
+	for (size_t i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
+		assert_completed("docker.io=default\n", never[i], NULL);
+	}
+}
+
+static void test_two_default_registries(void)
+{
+	char *full_name = NULL;
+
+	write_settings("docker.io=default\nghcr.io=default=user\n");
+	TEST_ASSERT_LESS_THAN_INT(
+		0, ocre_registry_complete_name(CONFIG_OCRE_CONFIG_DIRECTORY, "hello", &full_name, &error));
+	TEST_ASSERT_NULL(full_name);
+	TEST_ASSERT_EQUAL_STRING("Both 'docker.io' and 'ghcr.io' are the default registry", error.text);
+
+	/* Also for a name that does not need it, because the file is wrong */
+
+	ASSERT_REFUSED("Both 'docker.io' and 'ghcr.io' are the default registry", name);
+
+	/* But not for an image that is here, if the user gives its digest or its exact name */
+
+	write_settings("");
+	ASSERT_PULLED(name);
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_tag_image(context, name, "hello:1.0", &error));
+	write_settings("docker.io=default\nghcr.io=default=user\n");
+	TEST_ASSERT_TRUE(has_image("sha256:" MANIFEST));
+	TEST_ASSERT_TRUE(has_image("hello@sha256:" MANIFEST));
+	TEST_ASSERT_TRUE(has_image("hello:1.0"));
+	TEST_ASSERT_FALSE(has_image("hello:2.0"));
+}
+
+/* The image has the full name, and it is found with the short one */
+static void test_default_registry(void)
+{
+	const struct ocre_image_options before_a_container = {.if_registry = true, .loaded = add_stored, .arg = stored};
+
+	/* Without one, there is nothing to download before a container is created */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_pull_image(context, "hello:1.0", -1, &before_a_container, &error));
+	assert_log("");
+
+	write_settings("127.0.0.1:%d=default=user\n");
+	ASSERT_PULLED("hello:1.0");
+	TEST_ASSERT_TRUE(has_image(name));
+	TEST_ASSERT_TRUE(has_image("hello:1.0"));
+	TEST_ASSERT_FALSE(has_image("hello:2.0"));
+
+	/* It is asked for again, because the name belongs to the registry */
+
+	registry.status = "500 Error";
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, "hello:1.0", -1, &before_a_container, &error));
+	ocre_error_clear(&error);
+
+	/* But not if the user has given this name to an image */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_tag_image(context, name, "hello:1.0", &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_pull_image(context, "hello:1.0", -1, &before_a_container, &error));
+
+	/* It is not a success if nobody knows whether the image is here */
+
+	TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("images/names"), tmp_path("names")));
+	tmp_mkdir("images/names");
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_pull_image(context, "hello:1.0", -1, &before_a_container, &error));
+	TEST_ASSERT_EQUAL(OCRE_ERROR_FAILED, error.code);
+	ocre_error_clear(&error);
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("images/names")));
+	TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("names"), tmp_path("images/names")));
+
+	/* This removes the name of the user, and then the one of the registry */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "hello:1.0", &error));
+	TEST_ASSERT_TRUE(has_image(name));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, "hello:1.0", &error));
+	TEST_ASSERT_FALSE(has_image(name));
+}
+
 /* Docker Hub has another name in the network. Without https, the proxy sees the complete URL. */
 static void test_docker_hub(void)
 {
@@ -1186,6 +1297,11 @@ static void test_settings(void)
 		"docker.io=mirror=../../x",
 		"docker.io=mirror=a.b/X",
 		"docker.io=mirror=a.b/",
+		"docker.io=default=",
+		"docker.io=default=User",
+		"docker.io=default=user/",
+		"docker.io=default=/user",
+		"docker.io=default=user:1.0",
 		"ghcr.io/user=plain-http",
 		"https://ghcr.io=plain-http",
 		"\xef\xbb\xbfghcr.io=plain-http",
@@ -1480,6 +1596,9 @@ int main(void)
 	RUN_TEST(test_platforms);
 	RUN_TEST(test_digest);
 	RUN_TEST(test_names);
+	RUN_TEST(test_complete_name);
+	RUN_TEST(test_two_default_registries);
+	RUN_TEST(test_default_registry);
 	RUN_TEST(test_docker_hub);
 	RUN_TEST(test_token);
 	RUN_TEST(test_wrong_token);

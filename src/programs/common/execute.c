@@ -253,6 +253,7 @@ static void pull(const struct ocred_execution *execution, const struct ocre_ipc_
 	const struct ocre_image_options options = {
 		.platform = ocre_ipc_get(request, "platform"),
 		.plain_http = ocre_ipc_get(request, "plain_http"),
+		.if_registry = ocre_ipc_get(request, "if_registry"),
 		.loaded = ocre_answer_add_loaded,
 		.warning = ocre_answer_add_warning,
 		.arg = answer,

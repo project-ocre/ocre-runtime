@@ -118,7 +118,7 @@ An application gets its [images](../../using/Images.md) with these functions. Th
 
 | Function | What it does |
 |----------|--------------|
-| `ocre_context_pull_image()` | Downloads an image from a registry. The name must be a [full name](../../using/Images.md#full-names-and-local-names). If it is already here, this asks the registry for the newest version |
+| `ocre_context_pull_image()` | Downloads an image from a registry. The name must be a [full name](../../using/Images.md#full-names-and-local-names), except if there is a [default registry](../../using/Images.md#a-default-registry). If it is already here, this asks the registry for the newest version |
 | `ocre_context_load_image()` | Reads images from a file descriptor, in the format of `ocre load`. It only reads forward, so this can also be a pipe or a socket |
 | `ocre_context_download_image()` | The same for a file on a web server, with http or https |
 | `ocre_context_save_image()` | Writes one or more images to a file descriptor |

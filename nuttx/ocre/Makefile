@@ -59,7 +59,7 @@ CSRCS += $(SRC)/runtime/wamr-wasip1/wamr.c
 
 # Images
 
-CSRCS += $(wildcard $(SRC)/ocre/oci/*.c) $(SRC)/platform/common/sha256.c
+CSRCS += $(wildcard $(SRC)/ocre/oci/*.c) $(SRC)/platform/common/sha256.c $(SRC)/ocre/registry/settings.c
 CFLAGS += ${INCDIR_PREFIX}$(SRC)/core_json/include
 
 ifeq ($(CONFIG_OCRE_IMAGE_GZIP),y)
@@ -86,7 +86,7 @@ CFLAGS += ${INCDIR_PREFIX}$(WAMR)/core/shared/platform/common/posix
 
 ifeq ($(CONFIG_NETUTILS_WEBCLIENT),y)
 CSRCS += $(SRC)/ocre/pull.c $(SRC)/ocre/image_download.c $(SRC)/ocre/image_pull.c
-CSRCS += $(wildcard $(SRC)/ocre/registry/*.c)
+CSRCS += $(SRC)/ocre/registry/client.c $(SRC)/ocre/registry/login.c
 CSRCS += $(SRC)/platform/nuttx/download.c
 endif
 

@@ -38,6 +38,7 @@ target_sources(OcreCore
     image.c
     log_buffer.c
     ocre.c
+    registry/settings.c
     restart.c
     volume.c
 )
@@ -67,7 +68,6 @@ if(NOT CONFIG_OCRE OR CONFIG_OCRE_DOWNLOAD)
         image_pull.c
         registry/client.c
         registry/login.c
-        registry/settings.c
     )
 
     target_link_libraries(OcrePull

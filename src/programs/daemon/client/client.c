@@ -677,6 +677,7 @@ int ocre_context_pull_image(struct ocre_context *context, const char *name, int 
 
 	ocre_ipc_add(&request, "name", name);
 	ocre_ipc_add(&request, "plain_http", options && options->plain_http ? "1" : NULL);
+	ocre_ipc_add(&request, "if_registry", options && options->if_registry ? "1" : NULL);
 
 	return store_images(context, &request, fds, options, error);
 }

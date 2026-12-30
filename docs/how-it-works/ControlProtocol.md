@@ -111,7 +111,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `logs`             | `id`, `follow`, `streams`    | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
 | `images`           | `name`: only this one        |       | For each name of an image: `name`, `digest`, `platform`, `size` in bytes, `created`. An image without a name has an empty `name`, and a file of a version before 0.9.0 has no `digest` | |
 | `inspect_image`    | `name`                       |       | All the [fields](../using/cli/ocre.md#ocre-image-inspect) of the image | |
-| `pull`             | `name`, `plain_http`, `platform`, `streams`, `terminal_stderr` | yes | `digest`, after a `name` if the image got one, and `warning` for each warning, when the image is complete | The download is cancelled |
+| `pull`             | `name`, `plain_http`, `if_registry`, `platform`, `streams`, `terminal_stderr` | yes | `digest`, after a `name` if the image got one, and `warning` for each warning, when the image is complete | The download is cancelled |
 | `load`             | `name`, `url`, `platform`, `streams`, `terminal_stderr`, all optional | yes | [below](#load-and-save) | [Usually nothing is stored](#load-and-save) |
 | `save`             | `name`, a list. `streams`     | yes   | When everything is written              | The daemon stops writing               |
 | `tag_image`        | `name`, `new_name`           |       | When it is done                         |                                        |
@@ -132,7 +132,7 @@ A container that has ended has either `exit_code`, from 0 to 255, or `signal`: 6
 
 `wait` is a number of milliseconds. After this time, `stop` kills the container. For `kill`, the number has no meaning. If a container has not ended 10 seconds after it was killed, the answer is `error failed`. This is only about the current run: if somebody else starts the container again as soon as it has ended, the new run is not killed. If the connection is lost before the answer, the client does not know if the container has ended.
 
-`follow`, `plain_http`, `all` and `dry_run` can only be `1`. The daemon never writes a `password` to its log, and refuses `login` if the connection is not local and not encrypted. `logs`, `pull` and `save` do not read the first file. `pull`, and `load` with a `url`, write the progress to the third one, if it is a terminal.
+`follow`, `plain_http`, `if_registry`, `all` and `dry_run` can only be `1`. With `if_registry`, `pull` does nothing and succeeds, without a `digest` in the answer, if the `name` has no registry, and there is no [default one](../using/Images.md#a-default-registry) or an image here has exactly this name. So a client can send it if `create` has failed with `not_found`. If the `name` has a registry, `pull` always asks it. The daemon never writes a `password` to its log, and refuses `login` if the connection is not local and not encrypted. `logs`, `pull` and `save` do not read the first file. `pull`, and `load` with a `url`, write the progress to the third one, if it is a terminal.
 
 ### create
 
@@ -159,7 +159,7 @@ The options are in the [reference of the commands](../using/cli/ocre.md#ocre-con
 
 If the image needs more than what is given, the answer is `error failed`, with a `message` for each line of the [list](../using/Images.md#what-an-image-needs). `warning` in the answer is a text for the user, without the word `Warning:` at the beginning.
 
-The option `--pull` of `ocre create` and `ocre run` is not a part of the protocol. The client does it: with `missing`, it asks with `images` if the image is here, and sends `pull` if not. With `always`, it always sends `pull` first. A name without a registry, such as `hello:1.0`, is only for an image that is already here, so the client never sends `pull` for it.
+The option `--pull` of `ocre create` and `ocre run` is not a part of the protocol. The client does it: with `missing`, it asks with `images` if the image is here, and sends `pull` if not. With `always`, it always sends `pull` first. The client does not know if the daemon has a default registry for a name such as `hello:1.0`, so it always adds `if_registry=1` here.
 
 ### load and save
 

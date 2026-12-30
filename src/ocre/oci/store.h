@@ -62,6 +62,22 @@ int ocre_oci_store_list(const char *images_dir, int (*callback)(void *arg, const
 			void *arg);
 
 /**
+ * @brief Find an image that has exactly this name
+ *
+ * The other names that ocre_oci_store_find() also tries do not count. Only the tag is added if there is none.
+ *
+ * @param images_dir The directory of the images
+ * @param text What the user has written
+ * @param[out] digest The digest of the image
+ * @param[out] name Its complete name, to be freed by the caller. NULL if there is none. Can be NULL.
+ * @param error Why it failed. Can be NULL.
+ *
+ * @return 1 if there is one, 0 if not or if the text is a digest, negative on error
+ */
+int ocre_oci_store_find_exact(const char *images_dir, const char *text, uint8_t *digest, char **name,
+			      struct ocre_error *error);
+
+/**
  * @brief Find an image by what the user has written
  *
  * This is a name, "sha256:" with at least 12 digits, or a name with a digest. A local name is also found with the names

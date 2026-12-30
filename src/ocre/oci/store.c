@@ -495,6 +495,52 @@ static int find_other_names(const char *images_dir, const char *name, uint8_t *d
 	return ret;
 }
 
+int ocre_oci_store_find_exact(const char *images_dir, const char *text, uint8_t *digest, char **name,
+			      struct ocre_error *error)
+{
+	struct ocre_oci_reference reference;
+
+	if (name) {
+		*name = NULL;
+	}
+
+	if (!strncmp(text, "sha256:", strlen("sha256:"))) {
+		return 0;
+	}
+
+	if (ocre_oci_reference_parse(text, &reference, error)) {
+		return -1;
+	}
+
+	const bool has_digest = reference.digest;
+
+	ocre_oci_reference_free(&reference);
+
+	if (has_digest) {
+		return 0;
+	}
+
+	char *complete = ocre_oci_reference_get_name(text, error);
+
+	if (!complete) {
+		return -1;
+	}
+
+	int rc = find_name(images_dir, complete, digest);
+
+	if (rc < 0) {
+		rc = not_read(error);
+	}
+
+	if (rc > 0 && name) {
+		*name = complete;
+	} else {
+		free(complete);
+	}
+
+	return rc;
+}
+
 int ocre_oci_store_find(const char *images_dir, const char *text, uint8_t *digest, char **name,
 			struct ocre_error *error)
 {

@@ -70,8 +70,8 @@ int ocre_context_pull_image(struct ocre_context *ctx, const char *name, int mess
 			    const struct ocre_image_options *options, struct ocre_error *error)
 {
 	TEST_ASSERT_EQUAL_PTR(context, ctx);
-	snprintf(downloaded, sizeof(downloaded), "%s %s %s", name, options->plain_http ? "http" : "https",
-		 options->platform ? options->platform : "-");
+	snprintf(downloaded, sizeof(downloaded), "%s %s %s%s", name, options->plain_http ? "http" : "https",
+		 options->platform ? options->platform : "-", options->if_registry ? " if_registry" : "");
 	dprintf(messages_fd, "100%%");
 
 	if (download_fails) {

@@ -278,6 +278,13 @@ struct ocre_image_options {
 	/** @brief Use http and not https. Only for ocre_context_pull_image() */
 	bool plain_http;
 
+	/** @brief Only download the image if a registry can have it. Only for ocre_context_pull_image()
+	 *
+	 * If the name has no registry, and the user has not chosen a default one or has given this name to an image
+	 * here, this does nothing and returns 0. Use it before you create a container.
+	 */
+	bool if_registry;
+
 	/** @brief Called for each image that is stored
 	 *
 	 * The name is NULL if the image was asked for by its digest. The digest has "sha256:" at its start. It must not
@@ -498,7 +505,8 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
  * ocre_context_download_image(), this is only there together with the OcrePull library, and a daemon does it itself.
  *
  * @param context A pointer to the context that will have the image
- * @param name The full name of the image, such as "ghcr.io/user/hello:1.0"
+ * @param name The full name of the image, such as "ghcr.io/user/hello:1.0". Without a registry, it is completed with
+ * the default one, if the user has chosen one in the file with the registries
  * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux
  * @param options Can be NULL
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if the registry does not have

@@ -196,7 +196,7 @@ Options '-v', '-D', '-e', '-k', and '--no-need' can be supplied multiple times.
 | `--entrypoint` | The path of the program in the image, such as `/other.wasm`. It replaces `ENTRYPOINT`, and then the default arguments of the image are not used either. Its own arguments come after the name of the image. [The program and its arguments](../../containers/ImageFormat.md#entrypoint-and-cmd) has examples |
 | `--rm` | The container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited |
 | `--no-need` | Ocre does not check this [need](../Images.md#what-an-image-needs) of the image, and does not mount anything for it by itself. `ocre image inspect` shows the names |
-| `--pull` | `missing` downloads the image if it is not here, `always` asks the registry each time, and `never` does not download anything. An image with a [local name](../Images.md#full-names-and-local-names) is never downloaded |
+| `--pull` | `missing` downloads the image if it is not here, `always` asks the registry each time, and `never` does not download anything. An image with a [local name](../Images.md#full-names-and-local-names) is never downloaded, unless there is a [default registry](../Images.md#a-default-registry) |
 
 On Linux, the user that runs the container must be allowed to read the source of `-v`, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. <!-- only: daemon -->With the daemon of the package, this user is [`ocre`](../Packages.md#mount-a-directory).<!-- end -->
 
@@ -461,7 +461,7 @@ Options:
 - `--plain-http`: Uses http and not https. Without it, only `localhost` and the addresses that begin with `127.` use http.
 - `--platform PLATFORM`: Downloads the program for another platform, such as `wasip1/arm/v8m`, to save it for another device. If the image is already here with another program, this is refused: remove the image first.
 
-The name must be a [full name](../Images.md#full-names-and-local-names), such as `ghcr.io/user/hello:1.0`. If the image is already here, this only checks if the tag has moved, and downloads what is new. [Download an image](../Images.md#download-an-image) explains what happens with the old version, and with the space.
+The name must be a [full name](../Images.md#full-names-and-local-names), such as `ghcr.io/user/hello:1.0`, except if there is a [default registry](../Images.md#a-default-registry). If the image is already here, this only checks if the tag has moved, and downloads what is new. [Download an image](../Images.md#download-an-image) explains what happens with the old version, and with the space.
 
 With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
 
@@ -744,7 +744,7 @@ ocre run -d -v my-data:/in:ro reader
 A new or empty volume shows the files that the image has at this path:
 
 - Without `:ro`, they are copied into the volume when the container is created. As soon as something is in the volume, no other image adds or replaces files.
-- With `:ro`, nothing is copied, which saves space. The container reads the files directly from its image, so a new container with a newer image has the new files. If another container puts something into the volume, the files of the volume count from then on. On Linux, Ocre looks at this each time the container starts.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, it does so when the container is created and when the device starts.<!-- end -->
+- With `:ro`, nothing is copied, which saves space. The container reads the files directly from its image, so a new container with a newer image has the new files. **A container that is running does not notice when another one puts something into the volume.** On Linux, it has the files of the volume after its next start.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, it has them when it is created again, or after the device has started again.<!-- end --> If the image has no files at this path, as in the example above, this does not matter: the container always sees the volume.
 
 For this, the image does not need a [`VOLUME`](../../containers/ImageFormat.md#volumes), which only says where its program writes.
 
@@ -833,7 +833,7 @@ What a command returns to the shell, for example in `$?`<!-- only: zephyr -->, o
 | Value | Meaning |
 |-------|---------|
 | 0 | The command succeeded. |
-| 1 | The command failed. |
+| 1 | The command failed. If its output cannot be written, for example because the disk is full, this is also an error. `create` and `run -d` have then still created the container. |
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
 | 130 | The user ended the command with Ctrl-C. |
 

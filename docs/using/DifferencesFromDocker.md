@@ -15,7 +15,7 @@ Where the two are different from each other, the tables say which one is meant.
 - The files of an image are not a system: there is no shell, no `/bin` and no `/etc`. An image has one program.
 - An image can say what it [needs](Images.md#what-an-image-needs). Ocre checks this before the container is created.
 - A container has nothing from outside: no network, no files and no environment of the host, until you give it.
-- Ocre never completes a name with a registry.
+- Ocre only completes a name with a registry if you choose [one](Images.md#a-default-registry).
 
 ## What an image can contain
 
@@ -93,7 +93,7 @@ Where the two are different from each other, the tables say which one is meant.
 
 | | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
-| `pull hello` | Docker: `docker.io/library/hello`. Podman: asks, or looks in a list of registries | An error, with an explanation | Write the full name |
+| `pull hello` | Docker: `docker.io/library/hello`. Podman: asks, or looks in a list of registries | An error, with an explanation, unless you choose a [default registry](Images.md#a-default-registry) | Write the full name, or choose Docker Hub as the default |
 | `docker.io/hello` | The same as `docker.io/library/hello` | Refused, and the message has the right name | `docker.io/library/hello` |
 | The name of an image that was built or loaded as `hello:1.0` | Podman: `localhost/hello:1.0`. Docker: `docker.io/library/hello:1.0` in its files | `hello:1.0`. The two others are found too, if they are here | |
 | An image that `ocre-image` or `ocre save` has written with the name `hello:1.0` | Podman: `localhost/hello:1.0`. Docker: loads it, but does not find it | `hello:1.0` | For Docker, use a full name |
@@ -151,7 +151,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | Where the login is saved | Podman: `$XDG_RUNTIME_DIR/containers/auth.json`. Docker: `~/.docker/config.json` | `auth.json` in the working directory, in the same format. On Linux, the two others are read too | |
 | Programs for passwords, `credHelpers` | Yes | No | `ocre login` |
 | Mirrors, http, and certificates of a registry | Podman: `registries.conf` and `certs.d`. Docker: `daemon.json` and `certs.d` | The file [`registries`](Images.md#certificates-mirrors-and-http), and `/etc/containers/certs.d` on Linux | |
-| A list of registries for names without one | Podman: `unqualified-search-registries` | There is none | Write the full name |
+| Registries for names without one | Podman: a list, `unqualified-search-registries`. Docker: always Docker Hub | None, or the only one with the option [`default`](Images.md#a-default-registry) | Write the full name, or choose one |
 | Signatures | Podman: `policy.json`. Docker: with other programs | Of `cosign`, with [public keys](SignedImages.md#trust-a-key) in a directory | |
 | Signatures with an account and the public log of Sigstore | Podman: yes | No, only with a key pair | `cosign sign --key` |
 | Without any setting | Everything is accepted | The same | |

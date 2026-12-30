@@ -78,7 +78,8 @@ int ocre_shell_cmd_logout(const struct ocre_shell_session *session, int argc, ch
 /**
  * @brief Download the image for a new container, if this is necessary
  *
- * @param policy "missing", "always" or "never". An image without a registry in its name is never downloaded.
+ * @param policy "missing", "always" or "never". A name without a registry is only downloaded if the
+ * server has a default one.
  * @param name The name of the image
  *
  * @return 0 if the container can be created now, negative on failure, after telling the user

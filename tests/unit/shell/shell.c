@@ -1354,9 +1354,9 @@ static void test_pull(void)
 
 #define CREATED(image)                                                                                                 \
 	"create(" image " runtime=- id=- detached=0 fds=0,0,0 argv=[] envp=[] capabilities=[] mounts=[]) "
-#define PULLED "pull(ghcr.io/a:1 fd=2 name=- platform=-) "
+#define PULLED(image) "pull(" image " fd=2 if_registry name=- platform=-) "
 
-/* A name without a registry is never downloaded */
+/* The library knows if a name without a registry can be downloaded */
 static void test_pull_policy(void)
 {
 	static const struct {
@@ -1364,19 +1364,20 @@ static void test_pull_policy(void)
 		const char *calls;
 		bool is_here;
 	} cases[] = {
-		{"create ghcr.io/a:1", PULLED CREATED("ghcr.io/a:1"), false},
+		{"create ghcr.io/a:1", PULLED("ghcr.io/a:1") CREATED("ghcr.io/a:1"), false},
 		{"create ghcr.io/a:1", CREATED("ghcr.io/a:1"), true},
-		{"create --pull missing ghcr.io/a:1", PULLED CREATED("ghcr.io/a:1"), false},
-		{"create --pull always ghcr.io/a:1", PULLED CREATED("ghcr.io/a:1"), true},
+		{"create --pull missing ghcr.io/a:1", PULLED("ghcr.io/a:1") CREATED("ghcr.io/a:1"), false},
+		{"create --pull always ghcr.io/a:1", PULLED("ghcr.io/a:1") CREATED("ghcr.io/a:1"), true},
 		{"create --pull never ghcr.io/a:1", CREATED("ghcr.io/a:1"), false},
-		{"create a:1", CREATED("a:1"), false},
-		{"create --pull always user/a:1", CREATED("user/a:1"), false},
-		{"create --pull always localhost/a", CREATED("localhost/a"), false},
-		{"create --pull always sha256:0123", CREATED("sha256:0123"), false},
+		{"create a:1", PULLED("a:1") CREATED("a:1"), false},
+		{"create --pull always user/a:1", PULLED("user/a:1") CREATED("user/a:1"), false},
+		{"create --pull always localhost/a", PULLED("localhost/a") CREATED("localhost/a"), false},
+		{"create --pull always sha256:0123", PULLED("sha256:0123") CREATED("sha256:0123"), false},
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		fake_ocre_reset();
+		fake.has_registry = true;
 		fake.images[0] = cases[i].is_here ? IMAGE("ghcr.io/a:1") : (struct ocre_image){0};
 		ASSERT_ACCEPTED(cases[i].command, cases[i].calls);
 	}
@@ -1389,7 +1390,7 @@ static void test_pull_policy(void)
 
 	fake.result = -1;
 	TEST_ASSERT_EQUAL_INT(125, run("run --pull always ghcr.io/a:1"));
-	TEST_ASSERT_EQUAL_STRING(PULLED, fake.calls);
+	TEST_ASSERT_EQUAL_STRING(PULLED("ghcr.io/a:1"), fake.calls);
 	TEST_ASSERT_EQUAL_STRING("Failed to pull 'ghcr.io/a:1': " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
