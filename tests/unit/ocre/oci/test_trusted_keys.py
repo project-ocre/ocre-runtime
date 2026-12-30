@@ -62,7 +62,7 @@ class TrustedKeys(unittest.TestCase):
         changed = "\n".join(
             [lines[0], lines[1], ("A" if lines[2][0] != "A" else "B") + lines[2][1:], lines[3]])
         for text in ("", "text", TRUSTED[:60], TRUSTED.replace("PUBLIC", "RSA PUBLIC"), changed,
-                     TRUSTED + changed, "\n".join([lines[0], lines[1], lines[3]]), TRUSTED.replace(lines[1][:4], "????")):
+                     TRUSTED + changed, TRUSTED + OTHER[:60], "\n".join([lines[0], lines[1], lines[3]]), TRUSTED.replace(lines[1][:4], "????")):
             with self.subTest(text):
                 self.assertIn(
                     "0.pem: this is not a public key of the type ECDSA P-256", self.convert(text))

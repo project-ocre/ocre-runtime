@@ -65,10 +65,14 @@ if(OCRE_TRUST_FILES)
         endif()
     endforeach()
 
+    # With make, a file that is not in the list anymore changes nothing else
+    file(CONFIGURE OUTPUT trusted_keys.list CONTENT "${OCRE_TRUST_FILES}\n" @ONLY)
+
     add_custom_command(OUTPUT trusted_keys.inc
         COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/trusted_keys.py ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc
             ${OCRE_TRUST_FILES}
         DEPENDS ${CMAKE_CURRENT_LIST_DIR}/trusted_keys.py ${OCRE_TRUST_FILES}
+            ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.list
         COMMENT "Generating the trusted keys"
         VERBATIM
     )

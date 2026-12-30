@@ -26,8 +26,10 @@ def read_certificates(path):
     data = pathlib.Path(path).read_bytes()
     try:
         if b"-----BEGIN " in data:
-            found = [ssl.PEM_cert_to_DER_cert(text)
-                     for text in PEM.findall(data.decode("latin-1").replace("\r", ""))]
+            texts = PEM.findall(data.decode("latin-1").replace("\r", ""))
+            found = [ssl.PEM_cert_to_DER_cert(text) for text in texts]
+            if len(texts) != data.count(b"-----BEGIN CERTIFICATE-----"):
+                raise ValueError("it has no end")
         else:
             # A sequence, with a length of two bytes
             found = [data] if data[:2] == b"\x30\x82" and len(
