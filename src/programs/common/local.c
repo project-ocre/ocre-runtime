@@ -100,7 +100,7 @@ struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_erro
 
 	/* The most common problem is that it belongs to another user, so tell this clearly */
 
-	if (access(workdir, R_OK | W_OK | X_OK) && errno != ENOENT) {
+	if (faccessat(AT_FDCWD, workdir, R_OK | W_OK | X_OK, AT_EACCESS) && errno != ENOENT) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to use working directory '%s': %s", workdir,
 			       strerror(errno));
 		goto error;
@@ -297,8 +297,8 @@ static int save(const char *dir, const struct ocre_container_config *config, str
 static char **get_ids(const struct local *local, struct ocre_error *error);
 static void set_open_error(struct ocre_error *error, const char *id);
 
-/* Remove what is left from the processes that were ended while they created or removed a container. This is not possible
- * while another one creates a container, and then the next command does it.
+/* Remove what is left from the processes that were ended while they created or removed a container. This is not
+ * possible while another one creates a container, and then the next command does it.
  */
 static void clean_containers(const struct local *local)
 {
@@ -1885,9 +1885,9 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 	ocre_error_clear(&error);
 }
 
-/* Get the process of a supervisor. Returns zero if it is not visible here, for example if the daemon is in a container of
- * Docker and the supervisor is not. Returns negative if it does not accept connections. It can be suspended, and then
- * this must not wait for it.
+/* Get the process of a supervisor. Returns zero if it is not visible here, for example if the daemon is in a container
+ * of Docker and the supervisor is not. Returns negative if it does not accept connections. It can be suspended, and
+ * then this must not wait for it.
  */
 static pid_t get_supervisor(const struct store_entry *entry)
 {
@@ -1972,8 +1972,8 @@ static bool shut_down(struct local *local, const char *id, bool force)
 	}
 
 	if (running && force) {
-		/* Somebody could have started the container again. If this one does not accept a connection, it is still
-		 * the one from before.
+		/* Somebody could have started the container again. If this one does not accept a connection, it is
+		 * still the one from before.
 		 */
 
 		const pid_t current = get_supervisor(&entry);

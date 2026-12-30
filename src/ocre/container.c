@@ -218,9 +218,11 @@ static bool wait_for_reader(int fd, const bool *ending)
 
 	do {
 		rc = poll(&pfd, 1, READER_INTERVAL_MS);
-	} while (!rc && !(ending && __atomic_load_n(ending, __ATOMIC_RELAXED)));
+	} while ((!rc || (rc < 0 && errno == EINTR)) && !(ending && __atomic_load_n(ending, __ATOMIC_RELAXED)));
 
-	return rc > 0 && (pfd.revents & (POLLOUT | POLLHUP));
+	/* If the reader is gone, the next try tells it */
+
+	return rc > 0 && !(pfd.revents & POLLNVAL);
 }
 
 #ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
@@ -3120,6 +3122,8 @@ static void send_line(struct attached *attached)
 		close(container->input);
 		container->input = -1;
 	} else {
+		/* This never fails because the container has closed its input: we also have the other end */
+
 		ssize_t len = write(container->input, line->text + attached->sent, line->len - attached->sent);
 		attached->sent += len > 0 ? len : 0;
 	}

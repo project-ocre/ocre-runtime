@@ -80,6 +80,30 @@ static void test_other_thread(void)
 	}
 }
 
+/* The same while it uses the terminal */
+static void test_other_thread_with_terminal(void)
+{
+	for (size_t i = 0; i < sizeof(ending) / sizeof(ending[0]); i++) {
+		struct ocre_platform_terminal terminal;
+		int number = ending[i];
+		int ends[2];
+		char byte;
+		pthread_t thread;
+
+		TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+		TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, send, &number));
+		ocre_platform_terminal_open(&terminal, ends[0]);
+		alarm(10);
+		TEST_ASSERT_EQUAL_INT(-1, ocre_platform_terminal_read(&terminal, &byte, 1));
+		alarm(0);
+		TEST_ASSERT_EQUAL_INT(EINTR, errno);
+		TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, NULL));
+		ocre_platform_terminal_close(&terminal);
+		close(ends[0]);
+		close(ends[1]);
+	}
+}
+
 /* What the program handles itself has nothing to do with the container. It gets the signal after the wait. */
 static void test_own_signal(void)
 {
@@ -113,6 +137,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_other_thread);
+	RUN_TEST(test_other_thread_with_terminal);
 	RUN_TEST(test_own_signal);
 	RUN_TEST(test_own_ending_signal);
 	return UNITY_END();

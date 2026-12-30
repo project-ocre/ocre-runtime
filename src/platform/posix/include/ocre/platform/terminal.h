@@ -36,7 +36,7 @@ struct ocre_platform_terminal {
  * ocre_platform_terminal_close().
  *
  * From now on, the signals that would end the process only end what waits with the mask, so that the terminal can be
- * restored.
+ * restored. It does not matter which thread gets them. Only one thread can use this at the same time.
  */
 void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd);
 
