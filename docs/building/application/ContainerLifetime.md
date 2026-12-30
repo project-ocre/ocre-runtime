@@ -55,7 +55,7 @@ By default, the containers are only in memory. After a restart of the device, or
 
 Then they are saved in the working directory, except for the ones with `auto_remove`:
 
-- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this build does not have its runtime engine, it is in the state **Error**, and it can only be removed. A container always keeps the version of the image and the runtime engine with which it was created. So if a tag moves, only a new container uses the new version.
+- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this build does not have its runtime engine, it is in the state **Error**, and it can only be removed. If the settings of a container could not be read, for example because there was not enough memory, nobody knows what it uses. Then no image and no volume can be removed until the next start of the program, or until this container is removed. A container always keeps the version of the image and the runtime engine with which it was created. So if a tag moves, only a new container uses the new version.
 - `ocre_context_start_at_boot()` starts the ones that have to run, according to their [restart policy](../../using/cli/ocre.md#start-at-boot). Call it once, when your drivers and the network are ready.
 - `ocre_destroy_context()` kills the containers, but does not remove the ones that are saved.
 
