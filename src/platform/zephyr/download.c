@@ -276,6 +276,12 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 		return wait_for_data(download, rsp->data_len);
 	}
 
+	const bool from_proxy = download->from_proxy && rsp->http_status_code == PROXY_STATUS_LOGIN;
+
+	if (wanted->status && !from_proxy) {
+		*wanted->status = rsp->http_status_code;
+	}
+
 	/* It can have a body with an explanation, which must not be in the file. So end here. If it does not say to
 	 * where, it is an error like the others.
 	 */
@@ -285,8 +291,7 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 		return -1;
 	}
 
-	if (wanted->status && !(download->from_proxy && rsp->http_status_code == PROXY_STATUS_LOGIN)) {
-		*wanted->status = rsp->http_status_code;
+	if (wanted->status && !from_proxy) {
 		download->answered = rsp->http_status_code && !has_file(rsp->http_status_code);
 
 		if (download->answered) {
