@@ -123,26 +123,34 @@ static int usage_save(const struct ocre_shell_session *session)
  */
 static int save_to_file(const struct ocre_shell_session *session, const char *const *names, const char *file)
 {
-	static const char suffix[] = ".partial";
 	struct stat st;
+	int fd;
 	struct ocre_error error = {0};
 	const bool direct = !stat(file, &st) && !S_ISREG(st.st_mode);
-	char *path = malloc(strlen(file) + sizeof(suffix));
+	const size_t size = strlen(file) + sizeof(".partial-99");
+	char *path = malloc(size);
 
 	if (!path) {
 		ocre_shell_message(session, "Failed to save image: Not enough memory\n");
 		return -1;
 	}
 
-	sprintf(path, "%s%s", file, direct ? "" : suffix);
+	if (direct) {
+		snprintf(path, size, "%s", file);
+		fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
+	} else {
+		/* Somebody else can save to the same file now, or something is left from an earlier try. A random name
+		 * would not work on a device without random numbers.
+		 */
 
-	/* What is left from an earlier try goes away. It could also be a link to another file of the user. */
-
-	if (!direct) {
-		unlink(path);
+		for (int i = 0; i < 100; i++) {
+			snprintf(path, size, "%s.partial-%d", file, i);
+			fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+			if (fd >= 0 || errno != EEXIST) {
+				break;
+			}
+		}
 	}
-
-	const int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | (direct ? O_TRUNC : O_EXCL), 0666);
 
 	if (fd < 0) {
 		ocre_shell_message(session, "Failed to create '%s': %s\n", path, strerror(errno));
