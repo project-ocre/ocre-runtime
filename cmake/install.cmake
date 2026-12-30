@@ -3,8 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# How to install the programs. The daemon and daemonless are two components, because both have a program called ocre. So
-# none of them is a part of "make install". Use for example "cmake --install . --component daemon".
+# How to install the programs. The components are client, server and daemonless. The first and the last one have a program
+# called ocre, so none of them is a part of "make install". Use for example "cmake --install . --component server".
 
 include(GNUInstallDirs)
 
@@ -32,7 +32,8 @@ install(
     DESTINATION include/ocre/runtime
 )
 
-install(TARGETS ocred ocre_cli DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT daemon EXCLUDE_FROM_ALL)
+install(TARGETS ocre_cli DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client EXCLUDE_FROM_ALL)
+install(TARGETS ocred DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT server EXCLUDE_FROM_ALL)
 install(TARGETS ocre DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT daemonless EXCLUDE_FROM_ALL)
 
 # The services and the manual pages are about the paths of the system
@@ -59,12 +60,16 @@ set(OCRE_SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/..)
 set(OCRE_ENGINE_DIR ${OCRE_SOURCE_DIR}/wasm-micro-runtime)
 
 ocre_add_license("Ocre" ${OCRE_SOURCE_DIR}/LICENSE)
+ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
+
+# The client only has what is above. It does not run any container.
+configure_file(${OCRE_COPYRIGHT} ${OCRE_INSTALL_DIR}/client/copyright COPYONLY)
+
 ocre_add_license("wasm-micro-runtime" ${OCRE_ENGINE_DIR}/LICENSE)
 ocre_add_license("wasm-micro-runtime: attributions" ${OCRE_ENGINE_DIR}/ATTRIBUTIONS.md)
 ocre_add_license("cloudabi-utils"
     ${OCRE_ENGINE_DIR}/core/iwasm/libraries/libc-wasi/sandboxed-system-primitives/src/LICENSE
 )
-ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
 ocre_add_license("sha256" ${OCRE_SOURCE_DIR}/src/ocre/sha256/LICENSE)
 ocre_add_license("coreJSON" ${OCRE_SOURCE_DIR}/src/core_json/LICENSE)
 ocre_add_license("miniz" ${OCRE_SOURCE_DIR}/src/miniz/LICENSE)
@@ -77,14 +82,16 @@ if(simde_POPULATED)
 endif()
 
 # The manual pages are made from the documentation, with docs/build_man.sh. This needs Sphinx, which is not needed to
-# build Ocre. So they are only installed if OCRE_MAN_DIR is the directory with the result.
-if(OCRE_MAN_DIR AND NOT IS_DIRECTORY ${OCRE_MAN_DIR}/daemon)
+# build Ocre. So they are only installed if OCRE_MAN_DIR is the directory with the result. The script makes the ones of
+# daemonless at the end, so without them, it has failed.
+if(OCRE_MAN_DIR AND NOT IS_DIRECTORY ${OCRE_MAN_DIR}/daemonless)
     message(FATAL_ERROR "OCRE_MAN_DIR has no manual pages: '${OCRE_MAN_DIR}'. Create them with docs/build_man.sh")
 elseif(NOT OCRE_MAN_DIR)
     message(STATUS "No manual pages are installed, because OCRE_MAN_DIR is not set")
 endif()
 
-function(ocre_install_service component service)
+# The manual pages and the licenses
+function(ocre_install_documents component copyright)
     if(OCRE_MAN_DIR)
         file(GLOB manuals ${OCRE_MAN_DIR}/${component}/*.[1-9])
     endif()
@@ -106,22 +113,28 @@ function(ocre_install_service component service)
         )
     endforeach()
 
+    install(FILES ${copyright}
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/ocre-${component} COMPONENT ${component} EXCLUDE_FROM_ALL
+    )
+endfunction()
+
+function(ocre_install_service component service)
     configure_file(${OCRE_PACKAGES_DIR}/systemd/${service}.in ${OCRE_INSTALL_DIR}/${component}/${service} @ONLY)
 
     # This is never in lib64
     install(FILES ${OCRE_INSTALL_DIR}/${component}/${service}
         DESTINATION lib/systemd/system COMPONENT ${component} EXCLUDE_FROM_ALL
     )
-
-    install(FILES ${OCRE_COPYRIGHT}
-        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/ocre-${component} COMPONENT ${component} EXCLUDE_FROM_ALL
-    )
 endfunction()
 
-ocre_install_service(daemon ocred.service)
+ocre_install_documents(client ${OCRE_INSTALL_DIR}/client/copyright)
+ocre_install_documents(server ${OCRE_COPYRIGHT})
+ocre_install_documents(daemonless ${OCRE_COPYRIGHT})
+
+ocre_install_service(server ocred.service)
 ocre_install_service(daemonless ocre@.service)
 
 # The user and the group of the daemon. Its service creates /var/lib/ocre.
 install(FILES ${OCRE_PACKAGES_DIR}/sysusers/ocre.conf
-    DESTINATION lib/sysusers.d COMPONENT daemon EXCLUDE_FROM_ALL
+    DESTINATION lib/sysusers.d COMPONENT server EXCLUDE_FROM_ALL
 )

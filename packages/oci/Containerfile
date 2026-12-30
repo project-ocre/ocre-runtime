@@ -22,7 +22,9 @@ RUN if [ -n "$COMMIT_ID" ]; then \
 
 RUN cmake -S /source -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOCRE_SYSTEM_PATHS=ON && \
     cmake --build /build --parallel "$(nproc)" --target ocred ocre_cli && \
-    DESTDIR=/install cmake --install /build --component daemon --strip
+    for component in client server; do \
+        DESTDIR=/install cmake --install /build --component $component --strip || exit 1; \
+    done
 
 FROM docker.io/library/alpine:3.25
 

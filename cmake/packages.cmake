@@ -14,7 +14,7 @@ set(CPACK_PACKAGING_INSTALL_PREFIX ${CMAKE_INSTALL_PREFIX})
 set(CPACK_STRIP_FILES TRUE)
 
 # One package for each component
-set(CPACK_COMPONENTS_ALL daemon daemonless)
+set(CPACK_COMPONENTS_ALL client server daemonless)
 set(CPACK_COMPONENTS_GROUPING IGNORE)
 set(CPACK_DEB_COMPONENT_INSTALL ON)
 set(CPACK_RPM_COMPONENT_INSTALL ON)
@@ -29,6 +29,7 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_RELEASE 1)
 set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
+# CPack has only one for all the packages. ocre-client only needs a part of it.
 set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-1-Clause AND BSD-2-Clause AND ISC AND MIT")
 
 # These belong to other packages
@@ -43,40 +44,61 @@ set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
     /usr/share/man/man8
 )
 
-function(ocre_add_package component other summary description)
+function(ocre_add_package component summary description)
+    string(TOUPPER ${component} COMPONENT)
+
+    set(CPACK_COMPONENT_${COMPONENT}_DESCRIPTION "${summary}\n${description}" PARENT_SCOPE)
+    set(CPACK_DEBIAN_${COMPONENT}_PACKAGE_NAME ocre-${component} PARENT_SCOPE)
+    set(CPACK_RPM_${COMPONENT}_PACKAGE_NAME ocre-${component} PARENT_SCOPE)
+    set(CPACK_RPM_${COMPONENT}_PACKAGE_SUMMARY "${summary}" PARENT_SCOPE)
+    set(CPACK_RPM_${COMPONENT}_PACKAGE_DESCRIPTION "${description}" PARENT_SCOPE)
+endfunction()
+
+# Only for the packages with a service
+function(ocre_add_scripts component)
     string(TOUPPER ${component} COMPONENT)
     set(deb ${OCRE_PACKAGES_DIR}/deb/${component})
     set(rpm ${OCRE_PACKAGES_DIR}/rpm/${component})
 
-    set(CPACK_COMPONENT_${COMPONENT}_DESCRIPTION "${summary}\n${description}" PARENT_SCOPE)
-
-    set(CPACK_DEBIAN_${COMPONENT}_PACKAGE_NAME ocre-${component} PARENT_SCOPE)
-    set(CPACK_DEBIAN_${COMPONENT}_PACKAGE_CONFLICTS ocre-${other} PARENT_SCOPE)
-    set(CPACK_DEBIAN_${COMPONENT}_PACKAGE_RECOMMENDS ca-certificates PARENT_SCOPE)
     set(CPACK_DEBIAN_${COMPONENT}_PACKAGE_CONTROL_EXTRA
         "${deb}/postinst;${deb}/prerm;${deb}/postrm" PARENT_SCOPE
     )
-
-    set(CPACK_RPM_${COMPONENT}_PACKAGE_NAME ocre-${component} PARENT_SCOPE)
-    set(CPACK_RPM_${COMPONENT}_PACKAGE_SUMMARY "${summary}" PARENT_SCOPE)
-    set(CPACK_RPM_${COMPONENT}_PACKAGE_DESCRIPTION "${description}" PARENT_SCOPE)
-    set(CPACK_RPM_${COMPONENT}_PACKAGE_CONFLICTS ocre-${other} PARENT_SCOPE)
     set(CPACK_RPM_${COMPONENT}_POST_INSTALL_SCRIPT_FILE ${rpm}/post PARENT_SCOPE)
     set(CPACK_RPM_${COMPONENT}_PRE_UNINSTALL_SCRIPT_FILE ${rpm}/preun PARENT_SCOPE)
     set(CPACK_RPM_${COMPONENT}_POST_UNINSTALL_SCRIPT_FILE ${rpm}/postun PARENT_SCOPE)
 endfunction()
 
-ocre_add_package(daemon daemonless
-    "WebAssembly containers for small devices, with a daemon"
-    "Ocre runs containers that are WebAssembly programs. In this package, the ocred daemon controls them."
+ocre_add_package(client
+    "Control WebAssembly containers on this computer or another one"
+    "Ocre runs containers that are WebAssembly programs. This package has the ocre command, which controls the ones of a daemon: the package ocre-server on this computer or another one, or a device with NuttX or Zephyr."
 )
 
-ocre_add_package(daemonless daemon
+ocre_add_package(server
+    "WebAssembly containers for small devices, with a daemon"
+    "Ocre runs containers that are WebAssembly programs. In this package, the ocred daemon runs them. The ocre command of the package ocre-client controls it, on this computer or from another one."
+)
+ocre_add_scripts(server)
+
+ocre_add_package(daemonless
     "WebAssembly containers for small devices, without a daemon"
     "Ocre runs containers that are WebAssembly programs. In this package, there is no program that is always running, except for the containers."
 )
+ocre_add_scripts(daemonless)
+
+# Both have the program /usr/bin/ocre
+set(CPACK_DEBIAN_CLIENT_PACKAGE_CONFLICTS ocre-daemonless)
+set(CPACK_DEBIAN_DAEMONLESS_PACKAGE_CONFLICTS ocre-client)
+set(CPACK_RPM_CLIENT_PACKAGE_CONFLICTS ocre-daemonless)
+set(CPACK_RPM_DAEMONLESS_PACKAGE_CONFLICTS ocre-client)
+
+# The server also works alone, for a device that is only controlled from another computer. The certificates are for the
+# downloads, which the client never does. In Fedora, they come with OpenSSL. If the packages are in a repository, apt
+# installs what is recommended. So ocre-daemonless is there too, because ocre-client would remove it.
+set(CPACK_DEBIAN_SERVER_PACKAGE_RECOMMENDS "ocre-client | ocre-daemonless, ca-certificates")
+set(CPACK_DEBIAN_DAEMONLESS_PACKAGE_RECOMMENDS ca-certificates)
+set(CPACK_RPM_SERVER_PACKAGE_RECOMMENDS ocre-client)
 
 # This creates the user of the daemon. In Fedora, rpm does it by itself.
-set(CPACK_DEBIAN_DAEMON_PACKAGE_DEPENDS "systemd | systemd-standalone-sysusers | systemd-sysusers")
+set(CPACK_DEBIAN_SERVER_PACKAGE_DEPENDS "systemd | systemd-standalone-sysusers | systemd-sysusers")
 
 include(CPack)

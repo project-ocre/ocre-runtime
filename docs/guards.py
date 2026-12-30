@@ -5,13 +5,13 @@
 
 """The markers for text that is only for some of the readers. RenderDocs.md explains how to write them.
 
-The website and GitHub show everything. The manual pages of each package, and the tests of each target, take only what
+The website and GitHub show everything. The manual pages of each mode, and the tests of each target, take only what
 is for them.
 """
 
 import re
 
-# The two packages for Linux, the other systems, and what is only useful where all of them are together
+# The two modes on Linux, the other systems, and what is only useful where all of them are together
 NAMES = {"daemon", "daemonless", "nuttx", "zephyr", "website"}
 
 MARKER = re.compile(r"<!-- (?:only: ([^>]*?)|(end)) -->")
