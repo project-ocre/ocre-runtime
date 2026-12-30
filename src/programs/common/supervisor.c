@@ -280,22 +280,26 @@ static void respond_waiting(enum ocre_ipc_request request, const struct ocre_err
 	ocre_ipc_clear(&answer);
 }
 
-/* From now on, our messages do not go to who started the container */
+/* From now on, our messages do not go to who started the container. This terminal could stop to take them, and then we
+ * would not answer anybody.
+ */
 static void redirect_messages(void)
 {
 	dup2(ocre_output_get_messages_fd(output), STDOUT_FILENO);
 	dup2(ocre_output_get_messages_fd(output), STDERR_FILENO);
 }
 
-/* Who has started a container that is not detached waits until it has ended, and gets the messages until then */
+/* Who has started a container that is not detached waits until it has ended. The messages of the runtime engine still
+ * go there, because they are from the process of the container.
+ */
 static void container_started(void)
 {
 	started = true;
+	redirect_messages();
 
 	if (config.detached) {
 		const struct ocre_error none = {0};
 
-		redirect_messages();
 		respond_waiting(OCRE_IPC_START, &none, NULL);
 	}
 }
@@ -351,8 +355,10 @@ static void save_status(void)
 }
 
 /* We are about to end. The next clients wait until then, and find the result in the files. */
-static void finish(void)
+static int finish(struct ocre_error *error)
 {
+	int rc = 0;
+
 	close(server.listener);
 	server.listener = -1;
 	unlinkat(entry.dir, STORE_CONTROL_FILE, 0);
@@ -361,11 +367,13 @@ static void finish(void)
 		char *containers_dir = ocre_store_path(workdir, "containers");
 
 		if (containers_dir) {
-			ocre_store_remove(containers_dir, container_id);
+			rc = ocre_store_remove(containers_dir, container_id, error);
 		}
 
 		free(containers_dir);
 	}
+
+	return rc;
 }
 
 /* Why the container did not start */
@@ -417,7 +425,7 @@ static void container_ended(void)
 			ocre_store_set_restart(&entry, false);
 		}
 
-		finish();
+		finish(NULL);
 	}
 
 	/* Who still waits has started a container that is not detached, or one that did not start */
@@ -482,6 +490,9 @@ static void handle_start(struct client *client, const struct ocre_ipc_message *r
 
 	ocre_output_reset(output);
 
+	/* If this fails, it does not start later by itself either. The user knows about it now. */
+
+	restart_time = NEVER;
 	stopped = false;
 	goes_on = ocre_ipc_get(request, "keep");
 
@@ -497,6 +508,14 @@ static void handle_start(struct client *client, const struct ocre_ipc_message *r
 	ocre_store_set_restart(&entry, restart.policy != RESTART_NO);
 
 	client->state = CLIENT_WAITING;
+}
+
+/* To be checked before the container is stopped or killed, so that nothing happens after a mistake */
+static bool is_wait_valid(const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	(void)ocre_answer_get_wait(request, error);
+
+	return !error->code;
 }
 
 static void handle_wait(struct client *client, struct ocre_ipc_message *answer, struct ocre_error *error)
@@ -522,7 +541,7 @@ static void handle_kill(struct ocre_error *error)
 /* The system suspends the process, so this does not depend on the runtime engine. It can still be killed. */
 static void handle_pause(struct ocre_error *error)
 {
-	if (!pid || !started || stopped || paused || kill(pid, SIGSTOP)) {
+	if (!pid || !started || paused || kill(pid, SIGSTOP)) {
 		set_not_running(error);
 	} else {
 		paused = true;
@@ -604,11 +623,13 @@ static void handle_stop(struct ocre_error *error)
 	if (!pid) {
 		handle_kill(error);
 	} else if (!stopped) {
-		/* Otherwise, it was already requested */
-
 		stopped = true;
 		ocre_store_set_restart(&entry, false);
 		send_stop_signal(error);
+	} else if (paused) {
+		/* It was already requested, but somebody has paused it before it could end */
+
+		handle_unpause(NULL);
 	}
 }
 
@@ -638,7 +659,7 @@ static void handle_remove(struct ocre_error *error)
 
 	stop();
 	config.auto_remove = true;
-	finish();
+	finish(error);
 }
 
 static ocre_container_status_t get_status(void)
@@ -672,8 +693,10 @@ static void handle_request(struct client *client, const struct ocre_ipc_message 
 			handle_remove(&error);
 			break;
 		case OCRE_IPC_KILL:
-			handle_kill(&error);
-			wait_for_end(client, request, &error);
+			if (is_wait_valid(request, &error)) {
+				handle_kill(&error);
+				wait_for_end(client, request, &error);
+			}
 			break;
 		case OCRE_IPC_PAUSE:
 			handle_pause(&error);
@@ -682,8 +705,10 @@ static void handle_request(struct client *client, const struct ocre_ipc_message 
 			handle_unpause(&error);
 			break;
 		case OCRE_IPC_STOP:
-			handle_stop(&error);
-			wait_for_end(client, request, &error);
+			if (is_wait_valid(request, &error)) {
+				handle_stop(&error);
+				wait_for_end(client, request, &error);
+			}
 			break;
 		default:
 			answer.error = OCRE_IPC_ERROR_UNKNOWN_REQUEST;
@@ -735,10 +760,12 @@ static void end_container(void)
 		ending = true;
 		kill_time = ocred_server_now() + OCRE_SUPERVISOR_STOP_TIMEOUT_MS;
 
-		/* If the user has already stopped it, it got the signal then */
+		/* If the user has already stopped it, it got the signal then. It could be paused since. */
 
 		if (!stopped) {
 			send_stop_signal(NULL);
+		} else if (paused) {
+			handle_unpause(NULL);
 		}
 	}
 
@@ -870,7 +897,7 @@ static int run(int client, bool boot)
 	}
 
 	if (server.listener >= 0) {
-		finish();
+		finish(NULL);
 	}
 
 	ocred_server_drain(&server);

@@ -38,6 +38,16 @@ struct passwd *__wrap_getpwuid(uid_t uid)
 
 static char *result;
 
+/* Instead of the one in /proc. Check CMakeLists.txt. */
+static void write_map(const char *text)
+{
+	FILE *file = fopen(UID_MAP_FILE, "w");
+
+	TEST_ASSERT_NOT_NULL(file);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fputs(text, file));
+	TEST_ASSERT_EQUAL_INT(0, fclose(file));
+}
+
 void setUp(void)
 {
 	tmp_dir_create();
@@ -46,6 +56,16 @@ void setUp(void)
 	unsetenv("XDG_DATA_HOME");
 	database_home = NULL;
 	result = NULL;
+
+	/* The one of these tests can be another one, for example in a container of Podman without root */
+
+	char map[256] = "";
+	FILE *file = fopen("/proc/self/uid_map", "r");
+
+	TEST_ASSERT_NOT_NULL(file);
+	map[fread(map, 1, sizeof(map) - 1, file)] = '\0';
+	fclose(file);
+	write_map(map);
 }
 
 void tearDown(void)
@@ -150,10 +170,61 @@ static void test_root_with_the_environment_of_another_user(void)
 	unsetenv("XDG_DATA_HOME");
 	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("user")));
 
+	/* The home belongs to root, as for a user of SFTP, but what is in it does not */
+
+	tmp_mkdir("user");
+	tmp_mkdir("user/.local");
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("user/.local"), OTHER_USER, OTHER_USER));
+	assert_created("root/.local/share/ocre");
+	tmp_mkdir("user/.local/share");
+	tmp_mkdir("user/.local/share/ocre");
+	assert_created("root/.local/share/ocre");
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("user/.local"), 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("user/.local/share/ocre"), OTHER_USER, OTHER_USER));
+	assert_created("root/.local/share/ocre");
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("user/.local/share/ocre")));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("user/.local/share")));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("user/.local")));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("user")));
+
 	/* The home of somebody who is not there anymore */
 
 	assert_created("root/.local/share/ocre");
 	TEST_ASSERT_FALSE(tmp_exists("user"));
+}
+
+/* The user is root in "podman unshare", but the directories above the home belong to the real root, who has no name
+ * there */
+static void test_root_of_a_namespace(void)
+{
+	char home[256];
+
+	if (geteuid() != 0) {
+		TEST_IGNORE_MESSAGE("This is only for root");
+	}
+
+	snprintf(home, sizeof(home), "%s", tmp_path("root"));
+	tmp_mkdir("root");
+	tmp_mkdir("home");
+	tmp_mkdir("home/user");
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), 65534, 65534));
+	database_home = home;
+	setenv("HOME", tmp_path("home/user"), 1);
+
+	/* This number can also be an ordinary user, who could replace the directory */
+
+	write_map("         0          0 4294967295\n");
+	assert_created("root/.local/share/ocre");
+	write_map("         0       1000          1\n         1     100000      65536\n");
+	assert_created("home/user/.local/share/ocre");
+
+	/* The home of another user is still not ours, and neither is one of the real root */
+
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), OTHER_USER, OTHER_USER));
+	assert_created("root/.local/share/ocre");
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), 65534, 65534));
+	setenv("XDG_DATA_HOME", tmp_path("home"), 1);
+	assert_created("home/user/.local/share/ocre");
 }
 
 /* As with "su -p" to a user who is not root */
@@ -220,6 +291,7 @@ int main(void)
 	RUN_TEST(test_data_home);
 	RUN_TEST(test_password_database);
 	RUN_TEST(test_root_with_the_environment_of_another_user);
+	RUN_TEST(test_root_of_a_namespace);
 	RUN_TEST(test_user_with_the_environment_of_root);
 	RUN_TEST(test_no_home);
 	return UNITY_END();

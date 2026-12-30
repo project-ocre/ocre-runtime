@@ -10,6 +10,8 @@
 
 #include <stdbool.h>
 
+#include <ocre/error.h>
+
 #include "../../ocre/container_config.h"
 
 /**
@@ -115,8 +117,10 @@ bool ocre_store_get_restart(const struct store_entry *entry);
 /**
  * @brief Remove a container and all its files. The caller must have the exclusive lock.
  *
+ * @param[out] error Why it failed, or NULL
+ *
  * @return As ocre_container_directory_remove()
  */
-int ocre_store_remove(const char *containers_dir, const char *id);
+int ocre_store_remove(const char *containers_dir, const char *id, struct ocre_error *error);
 
 #endif /* OCRE_STORE_H */

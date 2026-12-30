@@ -448,8 +448,9 @@ static void notify_ready(void)
 static void stop_containers(struct local *local, struct helpers *helpers)
 {
 	const int helpers_end = HELPERS_TIMEOUT_MS / KILL_RETRY_MS;
+	int failures = 0;
 
-	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS; i++) {
+	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS && failures < OCRE_SHUTDOWN_FAILURES; i++) {
 		/* A helper could be about to start one, but do not wait long for a client that sends nothing. This ends
 		 * its helper, so it cannot start one after us. The others ignore the signal.
 		 */
@@ -458,9 +459,13 @@ static void stop_containers(struct local *local, struct helpers *helpers)
 			kill(helpers->items[k].pid, SIGTERM);
 		}
 
-		if (!ocre_local_shut_down(local, false) && (!helpers->count || i > helpers_end)) {
+		const int running = ocre_local_shut_down(local, false);
+
+		if (!running && (!helpers->count || i > helpers_end)) {
 			return;
 		}
+
+		failures += running < 0;
 
 		usleep(KILL_RETRY_MS * 1000);
 		collect_children(helpers);

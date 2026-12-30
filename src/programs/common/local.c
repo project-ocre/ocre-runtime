@@ -471,7 +471,7 @@ static bool remove_abandoned(const struct local *local, const char *id, const st
 	}
 
 	if (!ocre_store_read_config(entry, &config) && config.auto_remove && !ocre_store_lock(entry, true)) {
-		removed = ocre_store_remove(local->containers_dir, id) >= 0;
+		removed = ocre_store_remove(local->containers_dir, id, NULL) >= 0;
 	}
 
 	ocre_container_config_clear(&config);
@@ -1150,6 +1150,29 @@ int ocre_local_boot(struct local *local)
 	return ret;
 }
 
+/* With "--rm", a container is also removed if it could not start. There was no supervisor to do it. */
+static void remove_not_started(const struct local *local, const char *id)
+{
+	struct store_entry entry;
+	struct store_status status;
+	struct ocre_container_config config;
+
+	if (ocre_store_open(local->containers_dir, id, &entry)) {
+		return;
+	}
+
+	if (!ocre_store_lock(&entry, true)) {
+		if (!ocre_store_read_config(&entry, &config) && config.auto_remove &&
+		    ocre_store_read_status(&entry, &status)) {
+			ocre_store_remove(local->containers_dir, id, NULL);
+		}
+
+		ocre_container_config_clear(&config);
+	}
+
+	ocre_store_close(&entry);
+}
+
 /* Serve a request for a container that is not running */
 static int serve(const struct local *local, const struct store_entry *entry, enum ocre_ipc_request request,
 		 const char *id, struct ocre_ipc_message *answer, struct ocre_error *error)
@@ -1173,18 +1196,7 @@ static int serve(const struct local *local, const struct store_entry *entry, enu
 
 			return answer->fields ? 0 : -1;
 		case OCRE_IPC_REMOVE:
-			switch (ocre_store_remove(local->containers_dir, id)) {
-				case 0:
-					return 0;
-				case 1:
-					ocre_error_set(error, OCRE_ERROR_FAILED,
-						       "Container '%s' was removed, but not all of its files", id);
-					return -1;
-				default:
-					ocre_error_set(error, OCRE_ERROR_FAILED,
-						       "Failed to remove the files of container '%s'", id);
-					return -1;
-			}
+			return ocre_store_remove(local->containers_dir, id, error) ? -1 : 0;
 		case OCRE_IPC_WAIT:
 			if (!started) {
 				ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' has not started", id);
@@ -1231,6 +1243,7 @@ static int call_container(const struct local *local, const struct ocre_ipc_messa
 		if (s < 0 && start) {
 			s = start_supervisor(local, id, &entry, false, error);
 			if (s < 0) {
+				remove_not_started(local, id);
 				return -1;
 			}
 
@@ -1390,6 +1403,7 @@ static int write_all(const struct attached *attached, int fd, const char *data, 
 		pthread_sigmask(SIG_SETMASK, &blocked, NULL);
 
 		if (signal_arrived || (written < 0 && error != EINTR && error != EAGAIN)) {
+			errno = error;
 			return -1;
 		}
 
@@ -1414,7 +1428,13 @@ static int copy_output(struct attached *attached, int i)
 		return CONTINUE;
 	}
 
-	return write_all(attached, attached->user[i], data, len) ? -1 : CONTINUE;
+	if (!write_all(attached, attached->user[i], data, len)) {
+		return CONTINUE;
+	}
+
+	/* If nobody reads the output anymore, this is the same as if the user leaves */
+
+	return !signal_arrived && errno == EPIPE ? 1 : -1;
 }
 
 /* The user has typed Ctrl-C. If this fails, the container has already ended. */
@@ -1756,9 +1776,19 @@ static bool shut_down(const struct local *local, const char *id, bool force)
 int ocre_local_shut_down(struct local *local, bool force)
 {
 	int running = 0;
-	char **ids = get_ids(local, NULL);
 
-	for (char **id = ids; id && *id; id++) {
+	/* If somebody has removed the directory, there is no way to find the containers anymore */
+
+	if (access(local->containers_dir, F_OK) && errno == ENOENT) {
+		return 0;
+	}
+
+	char **ids = get_ids(local, NULL);
+	if (!ids) {
+		return -1;
+	}
+
+	for (char **id = ids; *id; id++) {
 		if (shut_down(local, *id, force)) {
 			running++;
 		}

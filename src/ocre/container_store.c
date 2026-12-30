@@ -206,7 +206,6 @@ int ocre_container_store_list(const char *containers_dir, char ***ids)
 	int rc = 0;
 	int count = 0;
 	struct listed *list = NULL;
-	const struct dirent *entry;
 
 	*ids = NULL;
 
@@ -215,10 +214,23 @@ int ocre_container_store_list(const char *containers_dir, char ***ids)
 		return -1;
 	}
 
-	while (rc >= 0 && (entry = readdir(dir))) {
+	while (rc >= 0) {
+		errno = 0;
+
+		const struct dirent *entry = readdir(dir);
+
+		if (!entry) {
+			/* If a part of them is missing, somebody could remove what these use */
+
+			rc = errno ? -1 : 0;
+			break;
+		}
+
 		rc = add(&list, count, containers_dir, entry->d_name);
 		count += rc == 0;
 	}
+
+	const int saved_errno = errno;
 
 	closedir(dir);
 
@@ -241,7 +253,7 @@ int ocre_container_store_list(const char *containers_dir, char ***ids)
 	free(list);
 
 	if (!*ids) {
-		errno = ENOMEM;
+		errno = rc < 0 && saved_errno ? saved_errno : ENOMEM;
 		return -1;
 	}
 

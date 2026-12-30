@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -92,6 +93,41 @@ static void close_context(void)
 	ocre_deinitialize();
 }
 
+static bool is_kept(int fd, const int *keep, int count)
+{
+	bool found = fd <= STDERR_FILENO;
+
+	for (int i = 0; i < count; i++) {
+		found = found || keep[i] == fd;
+	}
+
+	return found;
+}
+
+/* The limit can be more than a million, so only look at the ones that are open. Returns false if this is not possible.
+ */
+static bool close_listed(const int *keep, int count)
+{
+	const struct dirent *entry;
+
+	DIR *dir = opendir("/proc/self/fd");
+	if (!dir) {
+		return false;
+	}
+
+	while ((entry = readdir(dir))) {
+		const int fd = atoi(entry->d_name);
+
+		if (fd != dirfd(dir) && !is_kept(fd, keep, count)) {
+			close(fd);
+		}
+	}
+
+	closedir(dir);
+
+	return true;
+}
+
 /* Close everything that was inherited, except for the standard streams and the ones in the list. This could keep other
  * things open for as long as the container runs.
  */
@@ -104,20 +140,14 @@ static void close_others(const int *keep, int count)
 	}
 
 	for (int fd = STDERR_FILENO + 1; fd < last; fd++) {
-		bool found = false;
-
-		for (int i = 0; i < count; i++) {
-			found = found || keep[i] == fd;
-		}
-
-		if (!found) {
+		if (!is_kept(fd, keep, count)) {
 			close(fd);
 		}
 	}
 
 	/* Not all the C libraries have a function for this. If it fails, the kernel is too old. */
 
-	if (syscall(SYS_close_range, last + 1, ~0U, 0)) {
+	if (syscall(SYS_close_range, last + 1, ~0U, 0) && !close_listed(keep, count)) {
 		for (int fd = last + 1; fd < sysconf(_SC_OPEN_MAX); fd++) {
 			close(fd);
 		}
@@ -337,6 +367,12 @@ pid_t ocre_process_fork(const int *keep, int count)
 		/* The signals of the terminal are for who started us */
 
 		setsid();
+
+		/* The user can remove or unmount the directory where the command was typed */
+
+		if (chdir("/")) {
+			perror("chdir");
+		}
 	}
 
 	return pid;

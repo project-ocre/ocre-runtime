@@ -7,6 +7,7 @@
 
 /* The containers that are kept in the working directory */
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -36,6 +37,22 @@ static int synced_directories;
 
 int __real_fsync(int fd);
 int __real_rename(const char *old, const char *new);
+struct dirent *__real_readdir(DIR *dir);
+
+/* The next calls work, and then the disk has an error. Negative if it has none. */
+static int entries_before_error = -1;
+
+struct dirent *__wrap_readdir(DIR *dir)
+{
+	if (!entries_before_error) {
+		errno = EIO;
+		return NULL;
+	}
+
+	entries_before_error -= entries_before_error > 0;
+
+	return __real_readdir(dir);
+}
 
 int __wrap_fsync(int fd)
 {
@@ -279,6 +296,26 @@ static void test_list_without_times(void)
 	TEST_ASSERT_EQUAL_STRING_ARRAY(sorted, ids, 4);
 }
 
+/* A part of the list would look as if the other containers did not exist. Then what they use could be removed. */
+static void test_list_with_a_read_error(void)
+{
+	static const char *const names[] = {"m", "z", "a", "k"};
+
+	create_containers(names, 0);
+
+	for (int i = 0; i < 6; i++) {
+		entries_before_error = i;
+
+		const int count = ocre_container_store_list(tmp_dir, &ids);
+		const int error = errno;
+
+		entries_before_error = -1;
+		TEST_ASSERT_EQUAL_INT(-1, count);
+		TEST_ASSERT_EQUAL_INT(EIO, error);
+		TEST_ASSERT_NULL(ids);
+	}
+}
+
 static void test_list_of_nothing(void)
 {
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_store_list(tmp_path("missing"), &ids));
@@ -377,6 +414,7 @@ int main(void)
 	RUN_TEST(test_list);
 	RUN_TEST(test_list_with_unreadable);
 	RUN_TEST(test_list_without_times);
+	RUN_TEST(test_list_with_a_read_error);
 	RUN_TEST(test_list_of_nothing);
 	RUN_TEST(test_restart);
 	RUN_TEST(test_no_memory);
