@@ -139,6 +139,8 @@ They are options of the compiler, which look for errors while the tests run. Add
 | `-DSANITIZER=ON` | Memory errors, leaks and undefined behavior. The unit tests always have it |
 | `-DSANITIZER=thread` | Data races: two threads use the same memory at the same time, without a lock. For the unit tests, and the system tests of the library |
 
+An error in any process fails the test, also in the processes of the containers, in their supervisors and in the ones of the daemon. In the system tests, the reports are in the file [`test_*.sanitizer`](SystemTests.md#build-and-run).
+
 The runtime engine is not checked for undefined behavior, because it is not our code.
 
 ## Formatting and licenses

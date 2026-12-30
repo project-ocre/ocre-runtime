@@ -80,6 +80,7 @@ function(ocre_add_unit_test name)
         COMMAND sh ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../run_test.sh test_${name} . ./test_${name}
         DEPENDS
             test_${name}
+            ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../run_test.sh
         VERBATIM
     )
 

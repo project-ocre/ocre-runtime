@@ -13,12 +13,30 @@
 #include <unity.h>
 
 #include "../remove_all.h"
+#include "../shared_heap.h"
 
-#define CONTAINERS_DIR "./src/ocre/var/lib/ocre/containers"
+#define WORKDIR	       "./src/ocre/var/lib/ocre"
+#define CONTAINERS_DIR WORKDIR "/containers"
 
 /* The tests are compiled with setUp and tearDown renamed to these */
 extern void test_setUp(void);
 extern void test_tearDown(void);
+
+/* Some tests use Ocre in several threads. The process of a supervisor or of a container is then a copy of only one of
+ * them, with the memory of all the others, and nobody there uses it anymore. The sanitizer for leaks reports this
+ * memory. The program ocre has only one thread, so it does not have this. These are the threads of context.c, with all
+ * that they have allocated.
+ */
+const char *__lsan_default_suppressions(void)
+{
+	return "leak:^stress_thread$\nleak:^wait_thread$\nleak:^kill_thread$\n";
+}
+
+/* Do not write which of them were used, because every message of a sanitizer is a failure */
+const char *__lsan_default_options(void)
+{
+	return "print_suppressions=0";
+}
 
 static int count_files(void)
 {
@@ -61,6 +79,8 @@ void tearDown(void)
 	for (int i = 0; i < 100 && count_files(); i++) {
 		usleep(20000);
 	}
+
+	remove_shared_heap(WORKDIR);
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, count_files(), "There are files left from the containers");
 }

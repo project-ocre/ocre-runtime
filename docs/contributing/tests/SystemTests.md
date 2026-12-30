@@ -56,9 +56,14 @@ If a test fails, its output is printed and the command fails. For each test prog
 
 - `test_*.log`: results of the tests, and the output of the containers
 - `test_*.err`: messages from Ocre
+- `test_*.sanitizer`: with a [sanitizer](README.md#sanitizers), its reports from all the processes of the test. Only if there are any, and then the test fails
 - `test_*.testpass` or `test_*.testfail`: copy of the results, depending on the result. These are used for the summary.
 
-A test program that does not finish in 300 seconds fails. Set the `OCRE_TEST_TIMEOUT` environment variable to change this.
+A test program also fails if one of its processes is still there 30 seconds after its end, for example a daemon. Then this process is killed, so that the next test can start.
+
+A test program that does not finish in 300 seconds fails. The [end-to-end tests](EndToEndTests.md) have 660 seconds, and 960 seconds over the network. Only `test_cli_connection`, which is a small part of them, has 300 too. Set the `OCRE_TEST_TIMEOUT` environment variable to change all of these limits. With 0, there is no limit, for example for a debugger.
+
+`make` runs a test program again if its program, its script or a page that it reads has changed.
 
 The test programs share the same Ocre working directory, so `make` never runs two of them at the same time.
 

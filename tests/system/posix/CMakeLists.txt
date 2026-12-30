@@ -77,6 +77,7 @@ foreach(test ${OCRE_TESTS})
         COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
         DEPENDS
             test_${test}
+            ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
         VERBATIM
     )
 endforeach()
@@ -135,6 +136,8 @@ add_executable(docs_driver
 
 target_link_libraries(docs_driver PRIVATE OcreCore OcreVfs)
 
+include(../cli/files.cmake)
+
 add_custom_command(
     OUTPUT test_docs.testpass
     COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_docs ocre
@@ -142,6 +145,8 @@ add_custom_command(
     DEPENDS
         docs_library
         docs_driver
+        ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
+        ${OCRE_PYTHON_TEST_FILES}
     VERBATIM
 )
 
@@ -168,6 +173,7 @@ add_custom_command(
         OcrePull
         OcrePlatformDownload
         vmlib
+        ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
     VERBATIM
 )
 
@@ -179,6 +185,7 @@ add_custom_command(
         ocre_demo
         ocre_custom_runtime
         samples.sh
+        ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
     VERBATIM
 )
 

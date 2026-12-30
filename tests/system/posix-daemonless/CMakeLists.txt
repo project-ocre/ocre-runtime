@@ -71,9 +71,6 @@ foreach(source ${OCRE_TESTS})
         Unity
     )
 
-    # The processes of the containers are forks, so the PID (%p) would not make the name of the profile unique.
-    # With %m, all the processes of a program merge their profiles into one file. The path is absolute, because a
-    # test also runs the command from another directory.
     add_custom_command(
         OUTPUT test_${test}.testpass
         COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
@@ -82,6 +79,7 @@ foreach(source ${OCRE_TESTS})
             ocred
             ocre_cli
             ocre
+            ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
         VERBATIM
     )
 endforeach()
@@ -89,17 +87,21 @@ endforeach()
 # A test stops the clock that decides when a container starts again
 target_link_options(test_daemonless PRIVATE -Wl,--wrap=ocred_server_now)
 
+include(../cli/files.cmake)
+
 # The command line, with the same test as the firmware for Zephyr
 add_custom_command(
     OUTPUT test_cli.testpass
     # It has many cases, and most of them have to wait for something. So it needs more time than the other tests.
-    COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_TIMEOUT=600
+    COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_DEFAULT_TIMEOUT=660
         sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli ocre
         python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py daemonless $<TARGET_FILE:ocre>
     DEPENDS
         ocred
         ocre_cli
         ocre
+        ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
+        ${OCRE_PYTHON_TEST_FILES}
     VERBATIM
 )
 
