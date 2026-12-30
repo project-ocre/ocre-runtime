@@ -139,6 +139,14 @@ static const char *compare_path(const char *device, const char *path, bool *abov
 /* If a directory of the host is above the path, the file can be there. Nobody can know this now. */
 static bool has_path(const struct check *check, const char *path, bool of_host)
 {
+#ifdef CONFIG_OCRE_VFS_NET
+	/* The short form of "-D /net=net" */
+
+	if (!strcmp(path, "/net") && find(check->given->capabilities, "networking")) {
+		return true;
+	}
+#endif
+
 	for (const char *const *device = check->given->devices; device && *device; device++) {
 		bool above = false;
 		const char *driver = compare_path(*device, path, &above);

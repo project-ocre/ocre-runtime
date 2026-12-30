@@ -143,7 +143,8 @@ static int put(struct ocre_oci_files *files, struct ocre_oci_file *file, struct 
 }
 
 /* Adds the missing directories of a path, beginning with the deepest one. The path is cut for this. If a directory is
- * there, somebody else cares about the ones above it. */
+ * there, somebody else cares about the ones above it. It belongs to this layer now, so this layer cannot remove it
+ * anymore. */
 
 static int add_parents(struct ocre_oci_files *files, char *path, unsigned int layer, struct ocre_error *error)
 {
@@ -152,7 +153,10 @@ static int add_parents(struct ocre_oci_files *files, char *path, unsigned int la
 	while ((slash = strrchr(path, '/'))) {
 		*slash = '\0';
 
-		if (lookup(files, path, strlen(path))) {
+		struct ocre_oci_file *old = lookup(files, path, strlen(path));
+
+		if (old) {
+			old->added = old->type == OCRE_OCI_DIRECTORY ? layer : old->added;
 			return 0;
 		}
 

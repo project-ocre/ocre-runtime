@@ -134,6 +134,15 @@ static void test_others(void)
 
 	given.environment = LIST("TOKEN=");
 	ASSERT_FINE("token=env=TOKEN", "sockets=capability=networking");
+
+	/* It is also the short form of a device */
+
+	ASSERT_FINE("net=/net=network");
+	given.capabilities = LIST("filesystem");
+	ASSERT_MISSING(MORE "  net   /net   network\n"
+			    "For example:\n"
+			    "  ocre run -D /net=net ghcr.io/user/hello:1.0",
+		       "net=/net=network");
 }
 
 static void test_version(void)

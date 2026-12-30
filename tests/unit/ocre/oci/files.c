@@ -184,6 +184,27 @@ static void test_empty_directories(void)
 	check_missing("all");
 }
 
+/* A layer that removes a file from a directory has this directory, in any order */
+static void test_empty_directory_of_opaque_layer(void)
+{
+	static const char *const orders[][2] = {{"d/s/.wh.old", ".wh..wh..opq"}, {".wh..wh..opq", "d/s/.wh.old"}};
+
+	for (size_t i = 0; i < 2; i++) {
+		ocre_oci_files_free(&files);
+		ASSERT_WORKS(add_directory(0, "d"));
+		ASSERT_WORKS(add_directory(0, "d/s"));
+		ASSERT_WORKS(add_file(0, "d/s/old", 1));
+		ASSERT_WORKS(add_file(0, "other", 2));
+		ASSERT_WORKS(add_file(1, orders[i][0], 0));
+		ASSERT_WORKS(add_file(1, orders[i][1], 0));
+		ASSERT_WORKS(check_error(ocre_oci_files_complete(&files, NULL), &(struct ocre_error){0}));
+		TEST_ASSERT_NOT_NULL(ocre_oci_files_find(&files, "d"));
+		TEST_ASSERT_NOT_NULL(ocre_oci_files_find(&files, "d/s"));
+		check_missing("d/s/old");
+		check_missing("other");
+	}
+}
+
 static void test_whiteouts(void)
 {
 	ASSERT_WORKS(add_file(0, "a", 1));
@@ -505,6 +526,7 @@ int main(void)
 	RUN_TEST(test_layers);
 	RUN_TEST(test_not_a_directory);
 	RUN_TEST(test_empty_directories);
+	RUN_TEST(test_empty_directory_of_opaque_layer);
 	RUN_TEST(test_whiteouts);
 	RUN_TEST(test_hard_links);
 	RUN_TEST(test_links);

@@ -945,10 +945,10 @@ static int find_program(const struct ocre_oci_load *load, struct image *image, s
 		return -1;
 	}
 
-	/* What another runtime engine runs can be anything */
+	/* What another runtime engine runs can be anything, but it has to be there */
 
 	if (strncmp(info->platform, DEFAULT_SYSTEM, strlen(DEFAULT_SYSTEM))) {
-		return 0;
+		return size ? 0 : invalid(error, "its program is empty");
 	}
 
 	return ocre_oci_program_check(image->config.program ? image->config.program : "", head, (size_t)count,
