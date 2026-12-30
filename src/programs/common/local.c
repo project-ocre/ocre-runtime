@@ -627,7 +627,7 @@ static int remove_volume(const struct local *local, const char *name, struct ocr
 	return rc;
 }
 
-/* Only one process at a time can change the images */
+/* Only one process at a time can change the images, or the logins for the registries */
 static int lock_images(const struct local *local, struct ocre_error *error)
 {
 	return lock_directory(local->layers_dir, LOCK_EX, error);
@@ -936,7 +936,19 @@ static int log_in(const struct local *local, const struct ocre_ipc_message *requ
 		return -1;
 	}
 
-	const int ret = ocre_image_login(local->workdir, ocre_ipc_get(request, "registry"), login, error);
+	int ret = -1;
+	const char *registry = ocre_ipc_get(request, "registry");
+
+	/* The answer of the registry can take a while, so nobody waits for it */
+
+	if (!ocre_image_check_login(local->workdir, registry, login, error)) {
+		const int lock = lock_images(local, error);
+
+		if (lock >= 0) {
+			ret = ocre_registry_login_save(local->workdir, registry, login, error);
+			close(lock);
+		}
+	}
 
 	free(login);
 

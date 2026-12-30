@@ -8,6 +8,8 @@
 #ifndef OCRE_OCI_REFERENCE_H
 #define OCRE_OCI_REFERENCE_H
 
+#include <stdbool.h>
+
 struct ocre_error;
 
 /** The name of an image: [HOST[:PORT]/]PATH[:TAG][\@DIGEST] */
@@ -41,6 +43,13 @@ int ocre_oci_reference_parse(const char *text, struct ocre_oci_reference *refere
  * @return The name, to be freed by the caller, or NULL on failure
  */
 char *ocre_oci_reference_get_name(const char *text, struct ocre_error *error);
+
+/**
+ * @brief Check if this can be the start of a full name: a registry, and maybe a part of the path
+ *
+ * For example, `ghcr.io` and `localhost:5000/hub`. A '/' at the end is not allowed.
+ */
+bool ocre_oci_reference_is_start(const char *text);
 
 /** @brief Free the memory of a name */
 void ocre_oci_reference_free(struct ocre_oci_reference *reference);

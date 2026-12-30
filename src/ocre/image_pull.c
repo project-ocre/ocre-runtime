@@ -17,9 +17,7 @@
 #include "oci/load.h"
 #include "oci/reference.h"
 #include "registry/client.h"
-#include "registry/login.h"
 #include "util/config_directory.h"
-#include "util/directory.h"
 
 struct ocre_image_pull {
 	struct ocre_oci_reference reference;
@@ -154,38 +152,19 @@ void ocre_image_pull_end(struct ocre_image_pull *pull)
 	ocre_registry_close(registry);
 }
 
-int ocre_image_login(const char *workdir, const char *registry, const char *login, struct ocre_error *error)
+int ocre_image_check_login(const char *workdir, const char *registry, const char *login, struct ocre_error *error)
 {
-	struct ocre_oci_reference reference;
 	const struct ocre_registry_options options = {
 		.workdir = workdir,
 		.config_dir = ocre_util_get_config_directory(workdir),
 		.messages = -1,
 	};
-	char *name = ocre_util_path("%s/a/a", registry);
 
-	if (!name) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		return -1;
-	}
-
-	/* The name of a registry is only a part of the one of an image, so check it there */
-
-	const bool valid = !ocre_oci_reference_parse(name, &reference, NULL) && reference.host &&
-			   !strcmp(reference.host, registry);
-
-	free(name);
-
-	if (!valid) {
+	if (strchr(registry, '/') || !ocre_oci_reference_is_start(registry)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' is not the name of a registry, such as ghcr.io",
 			       registry);
-	}
-
-	ocre_oci_reference_free(&reference);
-
-	if (!valid || (login && ocre_registry_check_login(registry, login, &options, error))) {
 		return -1;
 	}
 
-	return ocre_registry_login_save(workdir, registry, login, error);
+	return login ? ocre_registry_check_login(registry, login, &options, error) : 0;
 }

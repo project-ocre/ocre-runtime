@@ -46,11 +46,11 @@ static void respond(const char *status, const char *header, const char *data, si
 	answer_size = len + size;
 }
 
-/* Find a file in the tar file */
-static const char *find(const struct fake_registry *registry, const char *name, size_t *size)
+/* Find a file in a tar file */
+static const char *find_in(const char *data, size_t data_size, const char *name, size_t *size)
 {
-	for (size_t i = 0; i + 512 <= registry->size && registry->data[i];) {
-		const char *header = registry->data + i;
+	for (size_t i = 0; i + 512 <= data_size && data[i];) {
+		const char *header = data + i;
 
 		*size = strtoul(header + 124, NULL, 8);
 
@@ -62,6 +62,13 @@ static const char *find(const struct fake_registry *registry, const char *name, 
 	}
 
 	return NULL;
+}
+
+static const char *find(const struct fake_registry *registry, const char *name, size_t *size)
+{
+	const char *file = find_in(registry->data, registry->size, name, size);
+
+	return file || !registry->more ? file : find_in(registry->more, registry->more_size, name, size);
 }
 
 /* Copy a header, or an empty text */
@@ -134,7 +141,8 @@ static bool is_part(const char *hex, const char *digits)
 	return digits && !strncmp(hex, digits, strlen(digits));
 }
 
-static void send_part(struct fake_registry *registry, const char *hex, bool is_blob, const char *range)
+static void send_part(struct fake_registry *registry, const char *hex, bool is_blob, const char *range,
+		      const char *path)
 {
 	char name[128];
 	size_t size;
@@ -153,13 +161,24 @@ static void send_part(struct fake_registry *registry, const char *hex, bool is_b
 		sscanf(range, "bytes=%zu-", &start);
 	}
 
+	if (is_part(hex, registry->cut) && registry->hang_ups) {
+		registry->hang_ups--;
+		return;
+	}
+
+	if (start >= size) {
+		respond("416 Range Not Satisfiable", "", "{}", 2, 2);
+		return;
+	}
+
 	const bool cut = is_part(hex, registry->cut) && registry->cuts && size - start > registry->cut_size;
 
 	registry->cuts -= cut ? 1 : 0;
 	respond(start ? "206 Partial Content" : "200 OK", !is_blob && registry->header ? registry->header : "",
-		data + start, cut ? registry->cut_size : size - start, size - start);
+		data + start, cut ? registry->cut_size : size - start,
+		size - start + (is_part(hex, registry->no_end) ? 1 : 0));
 
-	if (is_part(hex, registry->damaged)) {
+	if (is_part(hex, registry->damaged) && (!registry->damaged_path || strstr(path, registry->damaged_path))) {
 		answer[answer_size - 1] ^= 1;
 	}
 }
@@ -172,6 +191,40 @@ static const char *get_root(const struct fake_registry *registry)
 	const char *digest = memmem(index, size, "\"sha256:", strlen("\"sha256:"));
 
 	return digest + strlen("\"sha256:");
+}
+
+/* index.json has the signatures. The image is there too, but nobody has to care. */
+static void send_referrers(const struct fake_registry *registry, bool second)
+{
+	char link[512] = "";
+	size_t size;
+	size_t start_size;
+	const char *index = second ? find_in(registry->more, registry->more_size, "index.json", &size)
+				   : find(registry, "index.json", &size);
+	const char *entries = memchr(index, '[', size) + 1;
+	char *others = calloc(1, 256 * (size_t)registry->others + 1);
+
+	for (int i = 0; i < registry->others; i++) {
+		sprintf(others + strlen(others),
+			"{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"sha256:%064x\","
+			"\"size\":2,\"artifactType\":\"text/x-list-of-parts\"},",
+			i);
+	}
+
+	start_size = (size_t)(entries - index);
+
+	char *text = NULL;
+	const int len =
+		asprintf(&text, "%.*s%s%.*s", (int)start_size, index, others, (int)(size - start_size), entries);
+
+	if (registry->more && !second) {
+		snprintf(link, sizeof(link), "Link: %s\r\n",
+			 registry->link ? registry->link : "</v2/user/hello/page-2>; rel=\"next\"");
+	}
+
+	respond("200 OK", link, text, (size_t)len, (size_t)len);
+	free(text);
+	free(others);
 }
 
 /* Only 4 digits of a digest */
@@ -219,29 +272,34 @@ static char *handle(void *arg, const char *request, size_t *size)
 
 	answer = NULL;
 
-	if (!strncmp(path, "/token", strlen("/token"))) {
+	if (!strncmp(path, "/token", strlen("/token")) || !strncmp(path, "/stolen", strlen("/stolen"))) {
 		give_token(registry, authorization);
+	} else if (!strncmp(path, "/cdn/", strlen("/cdn/")) && registry->cdn_header) {
+		respond("401 Unauthorized", registry->cdn_header, "{}", 2, 2);
 	} else if (!strncmp(path, "/cdn/", strlen("/cdn/"))) {
 		/* As the storage of the large providers: it has its own way to know who is allowed */
 
 		if (*authorization) {
 			respond("400 Bad Request", "", "", 0, 0);
 		} else {
-			send_part(registry, blob + strlen("/blobs/sha256:"), true, range);
+			send_part(registry, blob + strlen("/blobs/sha256:"), true, range, path);
 		}
 	} else if (!is_allowed(registry, authorization)) {
 		refuse(registry);
 	} else if (registry->without_path && strstr(path, registry->without_path)) {
 		respond("404 Not Found", "", "{}", 2, 2);
+	} else if (registry->web_page && strstr(path, registry->web_page)) {
+		respond("200 OK", "", "<html></html>", 13, 13);
+	} else if (strstr(path, "/page-2")) {
+		send_referrers(registry, true);
 	} else if (strstr(path, "/referrers/") || strstr(path, "/manifests/sha256-")) {
-		/* index.json has the signatures. The image is there too, but nobody has to care. */
-
 		size_t length;
 		const char *index = find(registry, "index.json", &length);
 
 		if (!strstr(path, "/referrers/") == registry->has_no_referrers && memmem(index, length, "bundle", 6)) {
-			respond("200 OK", "", index, length, length);
-		} else if (strstr(path, "/referrers/") && !registry->has_no_referrers) {
+			send_referrers(registry, false);
+		} else if (strstr(path, "/referrers/") &&
+			   (!registry->has_no_referrers || registry->answers_referrers)) {
 			respond("200 OK", "", "{\"manifests\":[]}", 16, 16);
 		} else {
 			respond("404 Not Found", "", "{}", 2, 2);
@@ -251,7 +309,7 @@ static char *handle(void *arg, const char *request, size_t *size)
 	} else if (manifest) {
 		const char *name = manifest + strlen("/manifests/");
 
-		send_part(registry, strncmp(name, "sha256:", 7) ? get_root(registry) : name + 7, false, "");
+		send_part(registry, strncmp(name, "sha256:", 7) ? get_root(registry) : name + 7, false, "", path);
 	} else if (blob && registry->redirection) {
 		char header[512];
 
@@ -259,7 +317,12 @@ static char *handle(void *arg, const char *request, size_t *size)
 			 blob);
 		respond("307 Temporary Redirect", header, "", 0, 0);
 	} else if (blob) {
-		send_part(registry, blob + strlen("/blobs/sha256:"), true, range);
+		send_part(registry, blob + strlen("/blobs/sha256:"), true, range, path);
+	} else if (registry->login_size) {
+		char *text = calloc(1, registry->login_size);
+
+		respond("200 OK", "", text, registry->login_size, registry->login_size);
+		free(text);
 	} else {
 		respond("200 OK", "", "{}", 2, 2);
 	}

@@ -1593,6 +1593,36 @@ void test_volume_lock(void)
 	}
 }
 
+/* All the logins are in one file, so each change needs the one before it */
+void test_login_lock(void)
+{
+	static const char file[] = WORKDIR "/auth.json";
+	static const char logins[] = "{\"auths\":{\"a.io\":{\"auth\":\"YTpi\"},\"b.io\":{\"auth\":\"Yzpk\"}}}";
+	char output[1024];
+	char text[1024];
+	FILE *f = fopen(file, "w");
+
+	TEST_ASSERT_NOT_NULL(f);
+	TEST_ASSERT_GREATER_THAN_INT(0, fputs(logins, f));
+	TEST_ASSERT_EQUAL_INT(0, fclose(f));
+
+	/* As another process that changes them. It has read the file already. */
+
+	int fd = open(WORKDIR "/images/layers", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	TEST_ASSERT_EQUAL_INT(0, flock(fd, LOCK_EX));
+	TEST_ASSERT_EQUAL_INT(124, run("timeout 1 " OCRE_PATH " logout a.io 2>&1", output, sizeof(output)));
+	read_file(file, text, sizeof(text));
+	TEST_ASSERT_EQUAL_STRING(logins, text);
+	close(fd);
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(TIMEOUT OCRE_PATH " logout a.io 2>&1", output, sizeof(output)), output);
+	read_file(file, text, sizeof(text));
+	TEST_ASSERT_NULL_MESSAGE(strstr(text, "a.io"), text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "b.io"), text);
+	TEST_ASSERT_EQUAL_INT(0, unlink(file));
+}
+
 #ifdef __linux__
 
 /* As if the container had been created with this device */
@@ -1754,6 +1784,7 @@ int main(void)
 	RUN_TEST(test_auto_remove_short_containers);
 	RUN_TEST(test_auto_remove_failures);
 	RUN_TEST(test_volume_lock);
+	RUN_TEST(test_login_lock);
 #ifdef __linux__
 	RUN_TEST(test_devices_of_stopped_container);
 #endif

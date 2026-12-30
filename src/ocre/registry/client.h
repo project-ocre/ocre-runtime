@@ -83,7 +83,7 @@ int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t 
 /**
  * @brief Write a part of the image to a file
  *
- * If the connection is lost, it goes on where it was, up to 5 times.
+ * If the connection is lost, it goes on where it was, up to 5 times. If the server is too slow, it does not try again.
  *
  * @return 0 on success, negative on failure
  */

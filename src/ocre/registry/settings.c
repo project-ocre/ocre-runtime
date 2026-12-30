@@ -11,6 +11,7 @@
 
 #include <ocre/error.h>
 
+#include "../oci/reference.h"
 #include "../oci/text.h"
 #include "../util/directory.h"
 #include "../util/file.h"
@@ -71,7 +72,7 @@ static int read_options(char *text, struct ocre_registry_settings *settings, str
 
 		if (!strcmp(name, "ca") && value && *value) {
 			ret = settings ? add_certificates(settings, value, error) : 0;
-		} else if (!strcmp(name, "mirror") && value && *value && *value != '/') {
+		} else if (!strcmp(name, "mirror") && value && ocre_oci_reference_is_start(value)) {
 			ret = settings ? set_mirror(settings, value, error) : 0;
 		} else if (!strcmp(name, "plain-http") && !value) {
 			if (settings) {
@@ -90,7 +91,11 @@ static int read_line(char *line, const char *host, struct ocre_registry_settings
 	char delimiter;
 	const char *name = ocre_oci_cut(&line, "=", &delimiter);
 
-	return *name && line ? read_options(line, strcmp(name, host) ? NULL : settings, error) : 1;
+	if (!line || strchr(name, '/') || !ocre_oci_reference_is_start(name)) {
+		return 1;
+	}
+
+	return read_options(line, strcmp(name, host) ? NULL : settings, error);
 }
 
 static int read_lines(char *text, const char *path, const char *host, struct ocre_registry_settings *settings,

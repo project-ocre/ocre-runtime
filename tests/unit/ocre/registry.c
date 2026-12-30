@@ -9,6 +9,10 @@
  * part is tested in platform/download.c.
  */
 
+#define _GNU_SOURCE
+
+#include <pthread.h>
+#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +23,7 @@
 
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
+#include <ocre/platform/download.h>
 
 #include "registry/login.h"
 #include "registry/settings.h"
@@ -41,10 +46,11 @@
 
 static int port;
 static struct bytes tar;
+static struct bytes more; /* Another file of the registry */
 static struct ocre_error error;
 static struct fake_registry registry;
-static char name[128];	 /* Of the image, in the registry */
-static char stored[512]; /* What the library has told */
+static char name[128];	  /* Of the image, in the registry */
+static char stored[4096]; /* What the library has told */
 static char old_directory[512];
 static int pauses;
 
@@ -54,6 +60,64 @@ unsigned int __wrap_sleep(unsigned int seconds)
 	pauses += (int)seconds;
 
 	return 0;
+}
+
+/* What is in the URL of the download for which the server is too slow, and how often it was tried. The test does not
+ * wait for that.
+ */
+static const char *slow_url;
+static int slow_downloads;
+
+int __real_ocre_platform_download(struct ocre_platform_downloads *downloads,
+				  const struct ocre_platform_request *request, struct ocre_error *problem);
+
+int __wrap_ocre_platform_download(struct ocre_platform_downloads *downloads,
+				  const struct ocre_platform_request *request, struct ocre_error *problem)
+{
+	if (!slow_url || !strstr(request->url, slow_url)) {
+		return __real_ocre_platform_download(downloads, request, problem);
+	}
+
+	slow_downloads++;
+	ocre_error_set(problem, OCRE_ERROR_FAILED, "too slow");
+
+	return OCRE_PLATFORM_DOWNLOAD_TOO_SLOW;
+}
+
+/* Two threads change the logins: the second one comes when the first one is about to write. Then it has to wait, or it
+ * is already done.
+ */
+static __thread bool is_second;
+static bool second_is_waiting;
+static sem_t second_arrived;
+static pthread_t second;
+static void *(*second_function)(void *arg);
+
+int __real_pthread_mutex_lock(pthread_mutex_t *mutex);
+
+int __wrap_pthread_mutex_lock(pthread_mutex_t *mutex)
+{
+	if (is_second && !second_is_waiting) {
+		second_is_waiting = true;
+		sem_post(&second_arrived);
+	}
+
+	return __real_pthread_mutex_lock(mutex);
+}
+
+int __real_fsync(int fd);
+
+int __wrap_fsync(int fd)
+{
+	if (second_function) {
+		void *(*function)(void *arg) = second_function;
+
+		second_function = NULL;
+		TEST_ASSERT_EQUAL_INT(0, pthread_create(&second, NULL, function, NULL));
+		sem_wait(&second_arrived);
+	}
+
+	return __real_fsync(fd);
 }
 
 static void write_settings(const char *format)
@@ -86,6 +150,8 @@ void setUp(void)
 
 	stored[0] = '\0';
 	pauses = 0;
+	slow_url = NULL;
+	slow_downloads = 0;
 	tar = read_archive("ocre-image.tar.gz");
 	registry = (struct fake_registry){.data = (const char *)tar.data, .size = tar.size, .login = USER_LOGIN};
 	port = fake_registry_start(&registry);
@@ -97,6 +163,7 @@ void tearDown(void)
 	fail_alloc_stop();
 	fake_registry_stop();
 	bytes_free(&tar);
+	bytes_free(&more);
 	ocre_error_clear(&error);
 	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
 	ocre_fixture_tear_down();
@@ -378,6 +445,32 @@ static void test_redirection(void)
 		   "localhost/cdn/blobs/a67f\n");
 }
 
+/* The storage says where to send the password. Nobody does that, or every server to which a registry redirects could
+ * get it.
+ */
+static void test_storage_wants_password(void)
+{
+	char address[64];
+	char bearer[128];
+
+	snprintf(address, sizeof(address), "http://localhost:%d/cdn", port);
+	snprintf(bearer, sizeof(bearer), "WWW-Authenticate: Bearer realm=\"http://localhost:%d/stolen\"\r\n", port);
+	registry.access = FAKE_LOGIN;
+	registry.redirection = address;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, log_in("user", "pass"), error.text);
+
+	for (int i = 0; i < 2; i++) {
+		registry.cdn_header = i ? "WWW-Authenticate: Basic realm=\"x\"\r\n" : bearer;
+		registry.log[0] = '\0';
+		ASSERT_REFUSED("The server answered with the status 401", name);
+		assert_log("/v2/user/hello/manifests/1.0\n"
+			   "/token?service=the%20registry&scope=repository:user/hello:pull (Basic " USER_LOGIN ")\n"
+			   "/v2/user/hello/manifests/1.0 (Bearer good-token)\n"
+			   "/v2/user/hello/blobs/8ef1 (Bearer good-token)\n"
+			   "localhost/cdn/blobs/8ef1\n");
+	}
+}
+
 /* A redirection to the same server still needs the token. This one never ends. */
 static void test_redirection_loop(void)
 {
@@ -420,11 +513,99 @@ static void test_connection_is_always_lost(void)
 	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, " bytes=600-\n"), registry.log);
 	TEST_ASSERT_FALSE(has_image(name));
 
-	/* If nothing at all has arrived, it is not this problem */
+	/* The same if nothing of this part has arrived */
 
 	registry.cut_size = 0;
 	TEST_ASSERT_LESS_THAN_INT(0, pull(name));
-	TEST_ASSERT_EQUAL_INT(5, pauses);
+	TEST_ASSERT_EQUAL_INT(10, pauses);
+}
+
+/* Each part is a new request, so the connection can also be lost before its first byte, or before any answer */
+static void test_lost_before_the_first_byte(void)
+{
+	registry.cut = "a67f";
+	registry.cuts = 1;
+	registry.hang_ups = 2;
+	ASSERT_PULLED(name);
+	TEST_ASSERT_EQUAL_INT(3, pauses);
+	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "bytes="), registry.log);
+}
+
+/* All of the data is here, so it does not matter how the connection has ended */
+static void test_lost_after_the_last_byte(void)
+{
+	registry.no_end = "a67f";
+	ASSERT_PULLED(name);
+	assert_log(ALL_PARTS);
+	TEST_ASSERT_EQUAL_INT(0, pauses);
+
+	/* But the digest has to be right */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+	registry.damaged = "a67f";
+	ASSERT_REFUSED("The data does not match its digest", name);
+}
+
+/* The server had enough time already */
+static void test_too_slow(void)
+{
+	slow_url = "a67f";
+	ASSERT_REFUSED("too slow", name);
+	TEST_ASSERT_EQUAL_INT(1, slow_downloads);
+	TEST_ASSERT_EQUAL_INT(0, pauses);
+}
+
+static void test_wrong_size(void)
+{
+	/* The size of the layer in the manifest is one byte more than it has */
+
+	char *manifest = memmem(tar.data, tar.size, "\"layers\"", strlen("\"layers\""));
+
+	TEST_ASSERT_NOT_NULL(manifest);
+
+	char *size = strstr(manifest, "\"size\"");
+
+	TEST_ASSERT_NOT_NULL(size);
+	size += strcspn(size, "0123456789");
+	size += strspn(size, "0123456789") - 1;
+	TEST_ASSERT_NOT_EQUAL('9', *size);
+	++*size;
+	ASSERT_REFUSED("The registry has another size for a part of the image than its manifest", name);
+	TEST_ASSERT_EQUAL_INT(1, pauses);
+}
+
+/* It is refused before there is a file for it, and before the registry is asked for it */
+static void test_huge_layer(void)
+{
+	static const char media[] = "\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",";
+	char *manifest = memmem(tar.data, tar.size, "{\"config\"", strlen("{\"config\""));
+
+	TEST_ASSERT_NOT_NULL(manifest);
+
+	/* The type is not necessary. Its place is for a longer number, and for spaces. */
+
+	char *end = strstr(manifest, "}],") + strlen("}],");
+	char *unused = strstr(end, media);
+	const size_t rest = strlen(unused) - strlen(media);
+	char text[128];
+
+	TEST_ASSERT_EQUAL_PTR(end, unused);
+	snprintf(text, sizeof(text), "%.*s%*s", (int)rest, unused + strlen(media), 64, "");
+	memmove(strstr(manifest, "2048}],"), "1073741825}],", strlen("1073741825}],"));
+	memcpy(end + 6, text, strlen(media) - 6 + rest);
+	ASSERT_REFUSED("The image is not valid: layer 1 is larger than 1073741824 bytes", name);
+	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "a67f"), registry.log);
+}
+
+/* The memory of a small device can be in many pieces. None of the documents needs a large one, only because it could be
+ * large.
+ */
+static void test_small_memory(void)
+{
+	registry.access = FAKE_TOKEN;
+	fail_alloc_above(8192);
+	ASSERT_PULLED(name);
+	TEST_ASSERT_FALSE(fail_alloc_stop());
 }
 
 static void test_status(void)
@@ -438,8 +619,16 @@ static void test_status(void)
 	registry.header = "Retry-After: 60\r\n";
 	ASSERT_REFUSED("The registry allows no more downloads now. Try again in 60 seconds", name);
 
-	registry.header = "Retry-After: Fri, 31 Dec 1999 23:59:59 GMT\r\n";
-	ASSERT_REFUSED("The registry allows no more downloads now. Try again later", name);
+	static const char *const others[] = {"Fri, 31 Dec 1999 23:59:59 GMT", "-1", "", "86401",
+					     "99999999999999999999999"};
+
+	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+		char header[80];
+
+		snprintf(header, sizeof(header), "Retry-After: %s\r\n", others[i]);
+		registry.header = header;
+		ASSERT_REFUSED("The registry allows no more downloads now. Try again later", name);
+	}
 
 	registry.status = NULL;
 	registry.header = NULL;
@@ -472,6 +661,36 @@ static void test_warning(void)
 			  "Warning: 299 - \"\x1b[31mred\"\r\n";
 	ASSERT_PULLED(name);
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, strncmp(stored, "Warning: This \"image\" is old\n127.0.0.1:", 39), stored);
+}
+
+/* A registry sends the same one with each answer, and it can send as many as it wants */
+static void test_many_warnings(void)
+{
+	char header[1600] = "Warning: 299 - \"";
+	size_t count = 0;
+
+	/* The 512th byte is in the middle of a character */
+
+	for (int i = 0; i < 300; i++) {
+		strcat(header, i ? "\xc3\xa9" : "x");
+	}
+
+	strcat(header, "\"\r\n");
+
+	for (int i = 0; i < 20; i++) {
+		sprintf(header + strlen(header), "Warning: 299 - \"%d\"\r\n", i / 2);
+	}
+
+	registry.header = header;
+	ASSERT_PULLED(name);
+
+	for (const char *next = stored; (next = strstr(next, "Warning: ")); next++) {
+		count++;
+	}
+
+	TEST_ASSERT_EQUAL_size_t(8, count);
+	TEST_ASSERT_EQUAL_size_t(strlen("Warning: ") + 511, strcspn(stored, "\n"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(stored, "\nWarning: 0\nWarning: 1\n"), stored);
 }
 
 static void test_mirror(void)
@@ -511,6 +730,52 @@ static void test_mirror_fails(void)
 
 	registry.status = "500 Error";
 	ASSERT_REFUSED("The server answered with the status 500", name);
+}
+
+/* The mirror has the image, but it is damaged, or something else answers for it. Then the real one starts again. */
+static void test_damaged_mirror(void)
+{
+	static const char *const parts[] = {"8ef1", "a67f"};
+
+	write_settings("127.0.0.1:%d=mirror=localhost:%d/hub\n");
+	registry.web_page = "/hub/user/hello/manifests/1.0";
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/manifests/1.0\n"), registry.log);
+	registry.web_page = NULL;
+
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		char expected[64];
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+		registry.damaged = parts[i];
+		registry.damaged_path = "/hub/";
+		registry.log[0] = '\0';
+		ASSERT_PULLED(name);
+		snprintf(expected, sizeof(expected), "\n/v2/user/hello/blobs/%s\n", parts[i]);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, expected), registry.log);
+	}
+
+	/* It loses the connection each time, so the first part of it is here. The real one sends all of it. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+	registry.damaged = NULL;
+	registry.cut = "a67f";
+	registry.cuts = 6;
+	registry.cut_size = 100;
+	registry.log[0] = '\0';
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "a67f bytes=500-\n/v2/user/hello/blobs/a67f\n"),
+				     registry.log);
+
+	/* If both are wrong, the user hears about the real one */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+	registry.damaged = "a67f";
+	registry.damaged_path = NULL;
+	ASSERT_REFUSED("The data does not match its digest", name);
+	registry.web_page = "/manifests/1.0";
+	TEST_ASSERT_LESS_THAN_INT(0, pull(name));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "is not JSON"), error.text);
 }
 
 /* Sign the image, and trust this key. "trusted.pem" is the right one. */
@@ -556,6 +821,69 @@ static void test_signature_of_old_registry(void)
 {
 	use_signed_image("trusted.pem");
 	registry.has_no_referrers = true;
+	ASSERT_PULLED(name);
+	assert_log("/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/blobs/8ef1\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/manifests/tag-3834\n"
+		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/blobs/" BUNDLE "\n"
+		   "/v2/user/hello/blobs/a67f\n");
+}
+
+/* A registry can send all that belongs to the image, and in several pages */
+static void test_many_referrers(void)
+{
+	static const char *const others[] = {
+		"<http://localhost:1/x>; rel=\"next\"",
+		"<//localhost/x>; rel=\"next\"",
+		"</v2/x>; rel=\"last\"",
+		"</v2/x",
+		"nothing",
+	};
+	char complete[128];
+
+	/* The key is the one of the second page */
+
+	use_signed_image("other.pem");
+	more = read_archive("cosign.tar.gz");
+	registry.more = (const char *)more.data;
+	registry.more_size = more.size;
+	registry.others = 100;
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/page-2\n"), registry.log);
+
+	/* The one of the first page was kept too, and is enough when it takes the place of the other one */
+
+	use_signed_image("trusted.pem");
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(), error.text);
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+
+	/* Only another page of the same registry is asked for */
+
+	use_signed_image("other.pem");
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
+
+	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+		registry.link = others[i];
+		registry.log[0] = '\0';
+		ASSERT_REFUSED("The image is signed with a key that this Ocre does not trust", name);
+		TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "/x"), registry.log);
+	}
+
+	snprintf(complete, sizeof(complete), "</first>; rel=first, <http://127.0.0.1:%d/v2/user/hello/page-2>;rel=next",
+		 port);
+	registry.link = complete;
+	ASSERT_PULLED(name);
+}
+
+/* The registry answers the question now, but it was older when the image was signed */
+static void test_signature_only_has_tag(void)
+{
+	use_signed_image("trusted.pem");
+	registry.has_no_referrers = true;
+	registry.answers_referrers = true;
 	ASSERT_PULLED(name);
 	assert_log("/v2/user/hello/manifests/1.0\n"
 		   "/v2/user/hello/blobs/8ef1\n"
@@ -663,6 +991,13 @@ static void test_settings(void)
 		"docker.io=other",
 		"docker.io=plain-http,",
 		"docker.io=mirror=/x",
+		"docker.io=mirror=http://a.b",
+		"docker.io=mirror=../../x",
+		"docker.io=mirror=a.b/X",
+		"docker.io=mirror=a.b/",
+		"ghcr.io/user=plain-http",
+		"https://ghcr.io=plain-http",
+		"\xef\xbb\xbfghcr.io=plain-http",
 	};
 	char text[256];
 	struct ocre_registry_settings settings;
@@ -727,7 +1062,7 @@ static void test_login_files(void)
 	setenv("XDG_RUNTIME_DIR", tmp_path("run"), 1);
 
 	for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
-		char *login = ocre_registry_login_find(tmp_dir, expected[i].host);
+		char *login = ocre_registry_login_find(tmp_dir, expected[i].host, NULL);
 
 		if (expected[i].login) {
 			TEST_ASSERT_EQUAL_STRING_MESSAGE(expected[i].login, login, expected[i].host);
@@ -746,16 +1081,122 @@ static void test_login_files(void)
 	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("auth.json"), &st));
 	TEST_ASSERT_EQUAL_INT(0600, st.st_mode & 0777);
 
-	char *login = ocre_registry_login_find(tmp_dir, "both.io");
+	char *login = ocre_registry_login_find(tmp_dir, "both.io", NULL);
 
 	TEST_ASSERT_EQUAL_STRING("Zzpo", login);
 	free(login);
 
-	/* A damaged file is not replaced, because somebody could have written it */
+	/* A damaged file is not replaced, because somebody could have written it. The others can still have a login. */
 
 	tmp_write("auth.json", "{\"auths\":[]}", 12);
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_registry_login_save(tmp_dir, "a.io", "ZTpm", &error));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "Failed to read '"), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "/auth.json': it is not valid"), error.text);
+	ocre_error_clear(&error);
+	login = ocre_registry_login_find(tmp_dir, "both.io", &error);
+	TEST_ASSERT_EQUAL_STRING("Yzpk", login);
+	free(login);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "/auth.json' are not used: it is not valid"), error.text);
+
+	/* A directory that is not there is not a problem */
+
+	ocre_error_clear(&error);
+	tmp_write("auth.json", "{}", 2);
+	setenv("HOME", "/dev/null", 1);
+	TEST_ASSERT_NULL(ocre_registry_login_find(tmp_dir, "other.io", &error));
+	TEST_ASSERT_NULL(error.text);
+}
+
+/* Without this, the registry only tells that there is no such image */
+static void test_damaged_logins(void)
+{
+	registry.access = FAKE_LOGIN;
+	tmp_write("auth.json", "{", 1);
+	TEST_ASSERT_LESS_THAN_INT(0, pull(name));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "does not exist, or it is private"), error.text);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, strncmp(stored, "Warning: The logins in '", 24), stored);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(stored, "/auth.json' are not used: it is not valid\n"), stored);
+}
+
+/* The answer does not matter, but it must not go on forever */
+static void test_long_answer_to_login(void)
+{
+	registry.login_size = 64 * 1024;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, log_in("user", "pass"), error.text);
+	registry.login_size++;
+	TEST_ASSERT_LESS_THAN_INT(0, log_in("user", "pass"));
+	TEST_ASSERT_EQUAL_STRING("The registry sends more data than it should", error.text);
+}
+
+static void *log_out(void *arg)
+{
+	(void)arg;
+	is_second = true;
+
+	const int rc = ocre_context_login(context, "a.io", NULL, NULL, NULL);
+
+	if (!second_is_waiting) {
+		sem_post(&second_arrived);
+	}
+
+	return rc ? (void *)1 : NULL;
+}
+
+/* The file has the logins of all the registries, so each change needs the one before it */
+static void test_two_logins(void)
+{
+	void *result;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "a.io", "ZTpm", &error));
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&second_arrived, 0, 0));
+	second_function = log_out;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, log_in("user", "pass"), error.text);
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(second, &result));
+	TEST_ASSERT_NULL(result);
+	TEST_ASSERT_TRUE(second_is_waiting);
+	TEST_ASSERT_EQUAL_INT(0, sem_destroy(&second_arrived));
+
+	/* The first one did not bring back what the second one has removed */
+
+	TEST_ASSERT_NULL(ocre_registry_login_find(tmp_dir, "a.io", NULL));
+	snprintf(name, sizeof(name), "127.0.0.1:%d", port);
+
+	char *login = ocre_registry_login_find(tmp_dir, name, NULL);
+
+	TEST_ASSERT_EQUAL_STRING(USER_LOGIN, login);
+	free(login);
+}
+
+/* A name can begin as an address of this computer. Without https, others could read the password. */
+static void test_local_names(void)
+{
+	static const struct {
+		const char *host;
+		bool http;
+	} hosts[] = {
+		{"127.0.0.1:%d", true}, {"localhost:%d", true},		  {"127.1.2.3:%d", true},
+		{"[::1]:%d", true},	{"127.example.com", false},	  {"127.0.0.1.example.com:%d", false},
+		{"[::2]:%d", false},	{"localhost.example.com", false},
+	};
+	char proxy[64];
+	char host[64];
+	char image[128];
+
+	/* The proxy sees the complete address with http, and nothing of this with https */
+
+	snprintf(proxy, sizeof(proxy), "http://127.0.0.1:%d", port);
+	setenv("http_proxy", proxy, 1);
+	setenv("https_proxy", "http://127.0.0.1:1", 1);
+	setenv("no_proxy", "", 1);
+
+	for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++) {
+		snprintf(host, sizeof(host), hosts[i].host, port);
+		snprintf(image, sizeof(image), "%s/user/hello", host);
+		registry.log[0] = '\0';
+		TEST_ASSERT_EQUAL_INT_MESSAGE(hosts[i].http ? 0 : -1, pull(image) ? -1 : 0, image);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(!hosts[i].http, !registry.log[0], registry.log);
+	}
+
+	unsetenv("https_proxy");
 }
 
 static void test_login_arguments(void)
@@ -854,23 +1295,38 @@ int main(void)
 	RUN_TEST(test_private_with_token);
 	RUN_TEST(test_private_with_password);
 	RUN_TEST(test_redirection);
+	RUN_TEST(test_storage_wants_password);
 	RUN_TEST(test_redirection_loop);
 	RUN_TEST(test_lost_connection);
 	RUN_TEST(test_lost_connection_without_range);
 	RUN_TEST(test_connection_is_always_lost);
+	RUN_TEST(test_lost_before_the_first_byte);
+	RUN_TEST(test_lost_after_the_last_byte);
+	RUN_TEST(test_too_slow);
+	RUN_TEST(test_wrong_size);
+	RUN_TEST(test_huge_layer);
+	RUN_TEST(test_small_memory);
 	RUN_TEST(test_status);
 	RUN_TEST(test_wrong_data);
 	RUN_TEST(test_warning);
+	RUN_TEST(test_many_warnings);
 	RUN_TEST(test_mirror);
 	RUN_TEST(test_mirror_fails);
+	RUN_TEST(test_damaged_mirror);
 	RUN_TEST(test_signature);
 	RUN_TEST(test_signature_of_old_registry);
+	RUN_TEST(test_many_referrers);
+	RUN_TEST(test_signature_only_has_tag);
 	RUN_TEST(test_wrong_signature);
 	RUN_TEST(test_later_signature);
 	RUN_TEST(test_signature_not_in_mirror);
 	RUN_TEST(test_signature_without_memory);
 	RUN_TEST(test_settings);
 	RUN_TEST(test_login_files);
+	RUN_TEST(test_damaged_logins);
+	RUN_TEST(test_long_answer_to_login);
+	RUN_TEST(test_two_logins);
+	RUN_TEST(test_local_names);
 	RUN_TEST(test_login_arguments);
 	RUN_TEST(test_base64);
 	RUN_TEST(test_without_memory);
