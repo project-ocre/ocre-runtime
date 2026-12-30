@@ -2630,6 +2630,77 @@ void test_mmio_one_owner(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
 	}
 }
+
+/* A container writes without waiting, as here. If there is only place for one byte, the line end must not get a second
+ * CR later, and if nobody can read anymore, the container has to know it.
+ */
+void test_full_terminal(void)
+{
+	static char buffer[8192];
+	struct termios settings;
+	size_t size = 0;
+	int line_ends = 0;
+	ssize_t n;
+
+	int master = posix_openpt(O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
+	TEST_ASSERT_EQUAL_INT(0, fcntl(master, F_SETFL, O_NONBLOCK));
+	TEST_ASSERT_EQUAL_INT(0, grantpt(master));
+	TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
+
+	struct pollfd pfd = {.fd = master, .events = POLLIN};
+	int slave = open(ptsname(master), O_RDWR | O_NOCTTY | O_NONBLOCK);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, slave);
+	TEST_ASSERT_EQUAL_INT(0, tcgetattr(slave, &settings));
+	settings.c_oflag |= OPOST | ONLCR;
+	TEST_ASSERT_EQUAL_INT(0, tcsetattr(slave, TCSANOW, &settings));
+
+	while (write(slave, "x", 1) == 1) {
+	}
+
+	TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+
+	/* One byte after the other, until the line end has place */
+
+	while ((n = write(slave, "\n", 1)) != 1) {
+		TEST_ASSERT_EQUAL_INT(-1, n);
+		TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+		TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 10000));
+		TEST_ASSERT_EQUAL_INT(1, read(master, buffer, 1));
+		TEST_ASSERT_EQUAL_INT('x', buffer[0]);
+	}
+
+	/* On Linux, what was written arrives a bit later, and it can be a lot */
+
+	char last[3] = "xx";
+
+	while (strcmp(last, "\r\n")) {
+		TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 10000));
+		n = read(master, buffer, sizeof(buffer));
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		size += (size_t)n;
+
+		for (ssize_t i = 0; i < n; i++) {
+			line_ends += buffer[i] != 'x';
+			last[0] = last[1];
+			last[1] = buffer[i];
+		}
+	}
+
+	TEST_ASSERT_GREATER_THAN(2, size);
+	TEST_ASSERT_EQUAL_INT(2, line_ends);
+
+	/* It is full again when the other side goes away */
+
+	while (write(slave, "x", 1) == 1) {
+	}
+
+	TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+	close(master);
+	TEST_ASSERT_EQUAL_INT(-1, write(slave, "\n", 1));
+	TEST_ASSERT_EQUAL_INT(EIO, errno);
+	close(slave);
+}
 #endif
 
 int main(void)
@@ -2736,6 +2807,7 @@ int main(void)
 	RUN_TEST(test_end_waiting_to_send);
 #ifndef __ZEPHYR__
 	RUN_TEST(test_bind_device);
+	RUN_TEST(test_full_terminal);
 	RUN_TEST(test_tcp_client_half_close);
 #endif
 #ifdef CONFIG_OCRE_VFS_MMIO
