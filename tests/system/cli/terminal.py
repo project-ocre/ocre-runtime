@@ -70,6 +70,10 @@ class Terminal:
     def type(self, text):
         self.write(text.encode())
 
+    def paste(self, text):
+        """The same as type(), but faster if the terminal can stop the writer until there is space"""
+        self.type(text)
+
     def expect(self, text, timeout=TIMEOUT_S):
         """Wait until this appears. Returns what was before it, and forgets all of it."""
         deadline = time.monotonic() + timeout
@@ -234,6 +238,11 @@ class LinuxTerminal(ProcessTerminal):
         self.type("echo REA''DY\r")
         self.expect("READY\n")
         self.expect(self.prompt)
+
+    def paste(self, text):
+        data = text.encode()
+        while data:
+            data = data[os.write(self.fd, data[:4096]):]
 
 
 class ZephyrShell:

@@ -1365,6 +1365,21 @@ static int list(const struct local *local, int client, struct ocre_ipc_message *
 	return 0;
 }
 
+#define CHUNK_SIZE     4096
+#define PENDING_SIZE   (16 * CHUNK_SIZE)
+
+/* While the container does not take the input, how long to wait before the rest is lost */
+#define STUCK_AFTER_MS 1000
+
+/* The terminal of the container has space for 4095 characters of a line, and forgets the others */
+#define LINE_MAX_LEN   1024
+
+/* In a terminal: end the program, end the input, and do not look for a special meaning in the next character */
+#define CTRL_C	       0x03
+#define CTRL_D	       0x04
+#define CTRL_V	       0x16
+#define DELETE	       0x7f
+
 /* Somebody who is attached to a container. The first file of each three is the input. */
 struct attached {
 	const struct local *local;
@@ -1375,13 +1390,17 @@ struct attached {
 	struct ocre_detach_keys keys;
 	bool terminal;	/* The input is typed by a user, so the keys and Ctrl-C are special */
 	bool has_input; /* The container wants the input */
+	bool input_open;
+
+	/* What the container did not take yet */
+	char pending[PENDING_SIZE];
+	size_t pending_len;
+	int64_t taken_ms; /* When it has taken something, or when the first one of these arrived */
+	size_t line_len;  /* Since the terminal of the container has the last complete line. Only without a terminal. */
 };
 
 /* What to do after copying some data, besides leaving (1) and failing (-1) */
-#define CONTINUE   2
-
-#define CHUNK_SIZE 4096
-#define CTRL_C	   0x03
+#define CONTINUE 2
 
 /* A signal can arrive during a write that has already taken a part of the data. Then the write does not fail. */
 static volatile sig_atomic_t signal_arrived;
@@ -1401,10 +1420,14 @@ static void close_end(int *fd)
 	}
 }
 
-/* Returns 1 if there is something to do, 0 to try again, and negative if a signal has ended this */
-static int wait_for(const struct attached *attached, struct pollfd *pfds, nfds_t count)
+/* The timeout is in milliseconds, or negative to wait forever. Returns 1 if there is something to do or the time is
+ * over, 0 to try again, and negative if a signal has ended this.
+ */
+static int wait_for(const struct attached *attached, struct pollfd *pfds, nfds_t count, int64_t timeout)
 {
-	if (ppoll(pfds, count, NULL, attached->wait_mask) >= 0) {
+	const struct timespec ts = {.tv_sec = timeout / 1000, .tv_nsec = timeout % 1000 * 1000000};
+
+	if (ppoll(pfds, count, timeout < 0 ? NULL : &ts, attached->wait_mask) >= 0) {
 		return 1;
 	}
 
@@ -1419,15 +1442,13 @@ static int wait_for(const struct attached *attached, struct pollfd *pfds, nfds_t
 
 static int write_all(const struct attached *attached, int fd, const char *data, size_t len)
 {
-	/* Who reads this can have stopped, for example a container that never reads its input. The user must still be
-	 * able to leave.
-	 */
+	/* Who reads this can have stopped. The user must still be able to leave. */
 
 	while (len) {
 		sigset_t blocked;
 		struct pollfd pfd = {.fd = fd, .events = POLLOUT};
 
-		if (wait_for(attached, &pfd, 1) < 0) {
+		if (wait_for(attached, &pfd, 1, -1) < 0) {
 			return -1;
 		}
 
@@ -1489,13 +1510,73 @@ static void interrupt(const struct attached *attached)
 	ocre_ipc_clear(&request);
 }
 
-static int copy_input(struct attached *attached, bool *open)
+/* The input of the container is a terminal, but this one does not come from a keyboard. So the characters must not do
+ * anything there. A part of a long line is sent with Ctrl-D, which only ends the input at the start of a line.
+ */
+static size_t escape_input(struct attached *attached, const char *data, size_t len, char *out)
+{
+	const char *start = out;
+
+	for (size_t i = 0; i < len; i++) {
+		const unsigned char c = data[i];
+
+		if ((c < ' ' && c != '\n' && c != '\t') || c == DELETE) {
+			*out++ = CTRL_V;
+		}
+
+		*out++ = data[i];
+		attached->line_len = c == '\n' ? 0 : attached->line_len + 1;
+
+		if (attached->line_len == LINE_MAX_LEN) {
+			*out++ = CTRL_D;
+			attached->line_len = 0;
+		}
+	}
+
+	return out - start;
+}
+
+/* If the user has typed or pasted more than what fits, how long the container still has time to take some of it before
+ * the rest is lost. Zero if the time is over, and negative if there is enough space.
+ */
+static int64_t get_time_left(const struct attached *attached)
+{
+	if (sizeof(attached->pending) - attached->pending_len >= CHUNK_SIZE + OCRE_DETACH_KEYS_MAX) {
+		return -1;
+	}
+
+	const int64_t left = attached->taken_ms + STUCK_AFTER_MS - ocre_now_ms();
+
+	return left > 0 ? left : 0;
+}
+
+/* This never waits, because the user must still be able to leave, and there can be output in the meantime */
+static void send_pending(struct attached *attached)
+{
+	const ssize_t written = write(attached->container[0], attached->pending, attached->pending_len);
+
+	if (written > 0) {
+		attached->pending_len -= written;
+		attached->taken_ms = ocre_now_ms();
+		memmove(attached->pending, attached->pending + written, attached->pending_len);
+	} else if (errno != EAGAIN && errno != EINTR) {
+		close_end(&attached->container[0]);
+		attached->pending_len = 0;
+	}
+}
+
+static int copy_input(struct attached *attached)
 {
 	size_t len;
 	char typed[CHUNK_SIZE];
-	char data[CHUNK_SIZE + OCRE_DETACH_KEYS_MAX];
+
+	/* Without a terminal, each character can need two more */
+
+	char data[3 * CHUNK_SIZE];
 	const char *ctrl_c = NULL;
 	bool left = false;
+
+	_Static_assert(sizeof(data) >= sizeof(typed) + OCRE_DETACH_KEYS_MAX, "The keys to leave do not fit");
 
 	ssize_t count = read(attached->user[0], typed, sizeof(typed));
 	if (count < 0) {
@@ -1503,10 +1584,13 @@ static int copy_input(struct attached *attached, bool *open)
 	}
 
 	if (count == 0) {
-		/* We can still show the output */
+		/* We can still show the output. The container also gets the last line if it has no end. */
 
-		*open = false;
-		close_end(&attached->container[0]);
+		if (attached->line_len) {
+			attached->pending[attached->pending_len++] = CTRL_D;
+		}
+
+		attached->input_open = false;
 		return CONTINUE;
 	}
 
@@ -1515,13 +1599,23 @@ static int copy_input(struct attached *attached, bool *open)
 		ctrl_c = len ? memchr(data, CTRL_C, len) : NULL;
 		len = ctrl_c ? (size_t)(ctrl_c - data) : len;
 	} else {
-		memcpy(data, typed, count);
-		len = count;
+		len = escape_input(attached, typed, count, data);
 	}
 
-	if (attached->has_input && attached->container[0] >= 0 &&
-	    write_all(attached, attached->container[0], data, len)) {
-		close_end(&attached->container[0]);
+	if (attached->has_input && attached->container[0] >= 0) {
+		/* If the container does not read what is typed, the rest is lost, as in every terminal. Without a
+		 * terminal, there is always enough space.
+		 */
+
+		const size_t space = sizeof(attached->pending) - attached->pending_len;
+
+		if (!attached->pending_len) {
+			attached->taken_ms = ocre_now_ms();
+		}
+
+		len = len < space ? len : space;
+		memcpy(attached->pending + attached->pending_len, data, len);
+		attached->pending_len += len;
 	}
 
 	if (ctrl_c) {
@@ -1536,16 +1630,26 @@ static int copy_input(struct attached *attached, bool *open)
  */
 static int copy(struct attached *attached)
 {
-	bool input_open = attached->terminal || attached->has_input;
+	attached->input_open = attached->terminal || attached->has_input;
 
 	while (!signal_arrived && (attached->container[1] >= 0 || attached->container[2] >= 0)) {
+		/* Only if there is space. But if the container takes nothing, read the keys of a terminal anyway. */
+
+		const bool pending = attached->pending_len > 0;
+		const int64_t left = attached->input_open && attached->terminal ? get_time_left(attached) : -1;
+		const bool reads = attached->input_open && (attached->terminal ? left <= 0 : !pending);
 		struct pollfd pfds[] = {
-			{.fd = input_open ? attached->user[0] : -1, .events = POLLIN},
+			{.fd = reads ? attached->user[0] : -1, .events = POLLIN},
 			{.fd = attached->container[1], .events = POLLIN},
 			{.fd = attached->container[2], .events = POLLIN},
+			{.fd = pending ? attached->container[0] : -1, .events = POLLOUT},
 		};
 
-		int rc = wait_for(attached, pfds, OCRE_IPC_STDIO_COUNT);
+		if (!pending && !attached->input_open) {
+			close_end(&attached->container[0]);
+		}
+
+		int rc = wait_for(attached, pfds, sizeof(pfds) / sizeof(pfds[0]), reads ? -1 : left);
 		if (rc < 0) {
 			return -1;
 		}
@@ -1563,11 +1667,21 @@ static int copy(struct attached *attached)
 		}
 
 		if (rc == CONTINUE && pfds[0].revents) {
-			rc = copy_input(attached, &input_open);
+			rc = copy_input(attached);
+		}
+
+		if (rc == 1 && attached->pending_len) {
+			/* What was typed just before the keys to leave is also for the container */
+
+			send_pending(attached);
 		}
 
 		if (rc != CONTINUE) {
 			return rc;
+		}
+
+		if (pfds[OCRE_IPC_STDIO_COUNT].revents) {
+			send_pending(attached);
 		}
 	}
 
@@ -1640,6 +1754,11 @@ static int attach(const struct local *local, const struct ocre_ipc_message *requ
 
 		attached.container[i] = ends[i == 0 ? 1 : 0];
 		theirs[i] = ends[i == 0 ? 0 : 1];
+	}
+
+	if (fcntl(attached.container[0], F_SETFL, O_WRONLY | O_NONBLOCK)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to prepare the input: %s", strerror(errno));
+		goto finish;
 	}
 
 	if (start_watching(client, &thread, error)) {
@@ -1805,15 +1924,18 @@ static const struct ending *find_ending(const struct local *local, const char *i
 /* If there is no memory, it is only told again to end */
 static void add_ending(struct local *local, const char *id, pid_t pid)
 {
-	char *copy = strdup(id);
 	struct ending *ending = realloc(local->ending, (local->ending_count + 1) * sizeof(*ending));
 
-	local->ending = ending ? ending : local->ending;
+	if (!ending) {
+		return;
+	}
 
-	if (copy && ending) {
-		ending[local->ending_count++] = (struct ending){copy, pid};
-	} else {
-		free(copy);
+	local->ending = ending;
+	ending[local->ending_count].id = strdup(id);
+	ending[local->ending_count].pid = pid;
+
+	if (ending[local->ending_count].id) {
+		local->ending_count++;
 	}
 }
 
