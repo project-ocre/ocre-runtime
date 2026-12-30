@@ -258,7 +258,9 @@ ExecStart=
 ExecStart=/usr/bin/ocred -G ocre --only-signed-images
 ```
 
-After `sudo systemctl restart ocred.service`, the daemon refuses all the other images. The containers that already exist still start, and nobody has checked their images: look at `sudo ocre ps`, and remove the ones that you do not trust. If something is wrong with the keys, `sudo journalctl -u ocred.service` tells it.
+Nobody checks the images of the containers that already exist, and the ones with a restart policy start again with the daemon. So look at them now, with `sudo ocre ps`, and [remove](cli/ocre.md#ocre-container-rm) the ones that you do not trust.
+
+After `sudo systemctl restart ocred.service`, the daemon refuses all the other images. Look at `sudo ocre ps` again, because somebody could have created a container in the meantime. If something is wrong with the keys, `sudo journalctl -u ocred.service` tells it.
 
 ## Files
 

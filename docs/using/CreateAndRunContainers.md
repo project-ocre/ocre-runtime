@@ -94,7 +94,13 @@ The image keeps its long name with the build. To use the short one of this page,
 
 ### From a registry
 
-This is the usual way for many devices, and for updates. The name of the image must begin with your registry. [Push it](../containers/BuildingImages.md#push-it-to-a-registry), and then each device can download it:
+This is the usual way for many devices, and for updates. The name of the image must begin with your registry. [Log in](../containers/BuildingImages.md#push-it-to-a-registry), and push it with your own name instead of the one in the file:
+
+```sh
+ocre-image push filesystem.tar ghcr.io/user/filesystem:1.0
+```
+
+Then each device can download it. If the image is private, use [`ocre login`](cli/ocre.md#ocre-login) there first:
 
 ```sh
 ocre pull ghcr.io/user/filesystem:1.0
