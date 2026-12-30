@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -124,6 +125,10 @@ int main(int argc, char *argv[])
 	const char *workdir = NULL;
 
 	argv = ocre_platform_keep_arguments(argc, argv);
+
+	/* Whoever has started us can ignore it, and then we could not wait for our processes */
+
+	signal(SIGCHLD, SIG_DFL);
 
 	/* The shell does not know about these options, because it uses an existing context */
 

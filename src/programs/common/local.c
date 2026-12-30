@@ -19,6 +19,7 @@
 #include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -66,13 +67,21 @@
 /* The image of a container that cannot be read, or that does not answer. The Ocre Library uses the same one. */
 #define UNKNOWN_IMAGE	   "unknown"
 
+struct ending {
+	char *id;
+	pid_t pid; /* Zero if it is not visible here */
+};
+
 struct local {
 	char *workdir;
 	char *containers_dir;
 	char *images_dir;
 	char *layers_dir;
 	int lock;
-	bool shutting_down; /* What cannot be stopped was already told */
+
+	/* The supervisors that were told to end */
+	struct ending *ending;
+	size_t ending_count;
 };
 
 struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_error *error)
@@ -159,6 +168,12 @@ void ocre_local_unlock(struct local *local)
 void ocre_local_close(struct local *local)
 {
 	ocre_local_unlock(local);
+
+	while (local->ending_count) {
+		free(local->ending[--local->ending_count].id);
+	}
+
+	free(local->ending);
 	free(local->containers_dir);
 	free(local->images_dir);
 	free(local->layers_dir);
@@ -282,6 +297,22 @@ static int save(const char *dir, const struct ocre_container_config *config, str
 static char **get_ids(const struct local *local, struct ocre_error *error);
 static void set_open_error(struct ocre_error *error, const char *id);
 
+/* Remove what is left from the processes that were ended while they created or removed a container. This is not possible
+ * while another one creates a container, and then the next command does it.
+ */
+static void clean_containers(const struct local *local)
+{
+	const int lock = lock_directory(local->containers_dir, LOCK_EX | LOCK_NB, NULL);
+
+	if (lock >= 0) {
+		/* If this fails, everything can still be used */
+
+		ocre_delete_container_workdirs(local->workdir);
+		ocre_volume_clean(local->workdir);
+		close(lock);
+	}
+}
+
 /* The next functions return zero on success. After a failure, the reason is in the error. */
 
 /* Some devices, such as a pin, belong to one container until it is removed. While it runs, the kernel can prevent that
@@ -373,6 +404,8 @@ static int create_container(const struct local *local, const char *chosen_id, st
 			       "Only a detached container that is not automatically removed can have a restart policy");
 		return -1;
 	}
+
+	clean_containers(local);
 
 	/* If two of them were created at the same time, none of them would find the settings of the other one */
 
@@ -684,14 +717,7 @@ static int clean_images(const struct local *local, bool keep, struct ocre_error 
 		close(lock);
 	}
 
-	/* The same for the copies of files in volumes. Whoever creates a container has this lock. */
-
-	lock = lock_directory(local->containers_dir, LOCK_EX | LOCK_NB, NULL);
-
-	if (lock >= 0) {
-		ocre_volume_clean(local->workdir);
-		close(lock);
-	}
+	clean_containers(local);
 
 	return keep ? lock_directory(local->workdir, LOCK_SH, error) : 0;
 }
@@ -1116,6 +1142,8 @@ static bool should_boot(const struct store_entry *entry)
 int ocre_local_boot(struct local *local)
 {
 	int ret = 0;
+
+	clean_containers(local);
 
 	char **ids = get_ids(local, NULL);
 	if (!ids) {
@@ -1738,12 +1766,61 @@ void ocre_local_call(struct local *local, const struct ocre_ipc_message *request
 	ocre_error_clear(&error);
 }
 
-/* Returns true if there was still a supervisor */
-static bool shut_down(const struct local *local, const char *id, bool force)
+/* Get the process of a supervisor. Returns zero if it is not visible here, for example if the daemon is in a container of
+ * Docker and the supervisor is not. Returns negative if it does not accept connections. It can be suspended, and then
+ * this must not wait for it.
+ */
+static pid_t get_supervisor(const struct store_entry *entry)
 {
+	pid_t pid = -1;
 	struct ucred peer;
-	struct store_entry entry;
 	socklen_t len = sizeof(peer);
+	struct sockaddr_un address = {.sun_family = AF_UNIX};
+	const int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+
+	snprintf(address.sun_path, sizeof(address.sun_path), "/proc/self/fd/%d/" STORE_CONTROL_FILE, entry->dir);
+
+	if (s >= 0 && !connect(s, (const struct sockaddr *)&address, sizeof(address))) {
+		pid = !getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len) && peer.pid > 0 ? peer.pid : 0;
+	}
+
+	if (s >= 0) {
+		close(s);
+	}
+
+	return pid;
+}
+
+static const struct ending *find_ending(const struct local *local, const char *id)
+{
+	for (size_t i = 0; i < local->ending_count; i++) {
+		if (!strcmp(local->ending[i].id, id)) {
+			return &local->ending[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* If there is no memory, it is only told again to end */
+static void add_ending(struct local *local, const char *id, pid_t pid)
+{
+	char *copy = strdup(id);
+	struct ending *ending = realloc(local->ending, (local->ending_count + 1) * sizeof(*ending));
+
+	local->ending = ending ? ending : local->ending;
+
+	if (copy && ending) {
+		ending[local->ending_count++] = (struct ending){copy, pid};
+	} else {
+		free(copy);
+	}
+}
+
+/* Returns true if there was still a supervisor */
+static bool shut_down(struct local *local, const char *id, bool force)
+{
+	struct store_entry entry;
 
 	if (ocre_store_open(local->containers_dir, id, &entry)) {
 		return false;
@@ -1752,33 +1829,45 @@ static bool shut_down(const struct local *local, const char *id, bool force)
 	/* This also finds a supervisor that is not ready for requests yet */
 
 	bool running = ocre_store_lock(&entry, false);
+	const struct ending *ending = find_ending(local, id);
+	pid_t pid = ending ? ending->pid : -1;
 
-	int s = running ? connect_supervisor(&entry) : -1;
-	if (s >= 0) {
-		const bool known = !getsockopt(s, SOL_SOCKET, SO_PEERCRED, &peer, &len) && peer.pid > 0;
+	/* Only once. If it does not react, there would soon be too many connections, and nobody could get in. */
 
-		if (known) {
-			kill(peer.pid, force ? SIGKILL : SIGTERM);
-		} else {
-			/* The kernel gives 0 for a process that this one cannot see, for example if the daemon is in a
-			 * container of Docker and the supervisor is not. A signal to 0 would be for ourselves.
-			 */
+	if (running && !ending) {
+		pid = get_supervisor(&entry);
 
-			if (!local->shutting_down) {
-				fprintf(stderr,
-					"Container '%s' keeps running, because its supervisor is not visible here\n",
-					id);
-			}
-
-			running = false;
+		if (pid > 0) {
+			kill(pid, SIGTERM);
+		} else if (!pid) {
+			fprintf(stderr, "Container '%s' keeps running, because its supervisor is not visible here\n",
+				id);
 		}
 
-		close(s);
+		if (pid >= 0) {
+			add_ending(local, id, pid);
+		}
+	}
+
+	if (running && force) {
+		/* Somebody could have started the container again. If this one does not accept a connection, it is still
+		 * the one from before.
+		 */
+
+		const pid_t current = get_supervisor(&entry);
+
+		pid = current >= 0 ? current : pid;
+
+		/* A signal to 0 would be for ourselves */
+
+		if (pid > 0) {
+			kill(pid, SIGKILL);
+		}
 	}
 
 	ocre_store_close(&entry);
 
-	return running;
+	return running && pid;
 }
 
 int ocre_local_shut_down(struct local *local, bool force)
@@ -1802,7 +1891,6 @@ int ocre_local_shut_down(struct local *local, bool force)
 		}
 	}
 
-	local->shutting_down = true;
 	ocre_util_string_array_free(ids);
 
 	return running;

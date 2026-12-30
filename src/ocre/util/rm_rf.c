@@ -261,6 +261,12 @@ int ocre_util_rm_rf(const char *path)
 
 	free(removal.kept);
 
+	/* Another process can have done it at the same time */
+
+	if (rc && ocre_platform_lstat(path, &st) && errno == ENOENT) {
+		return 0;
+	}
+
 	if (rc) {
 		errno = removal.error;
 	}

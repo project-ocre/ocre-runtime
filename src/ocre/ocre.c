@@ -102,7 +102,7 @@ static bool is_saved_container(const char *path)
 {
 	struct stat st;
 	char *config = ocre_util_path("%s/" OCRE_CONTAINER_CONFIG_FILE, path);
-	const bool saved = !config || !stat(config, &st);
+	const bool saved = !config || !stat(config, &st) || (errno != ENOENT && errno != ENOTDIR);
 
 	free(config);
 
