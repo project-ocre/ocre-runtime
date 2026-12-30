@@ -46,8 +46,15 @@ rm /source.tar
 # The files belong to another user
 git config --global --add safe.directory '*'
 
+# Only the commit of a release has its version in the changelog. The others are before it, also for apt and dnf.
+VERSION=$(sed -n 's/.*OCRE_VERSION_STRING "\(.*\)"/\1/p' /source/src/common/version.h)
+if ! grep -qF "## [$VERSION]" /source/CHANGELOG.md; then
+    VERSION="$VERSION~git$(TZ=UTC git -C /source log -1 --date=format-local:%Y%m%d%H%M --format=%cd).$(
+        git -C /source rev-parse --short HEAD)"
+fi
+
 cmake -S /source -B /build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DOCRE_SYSTEM_PATHS=ON \
-    -DOCRE_SBOM=ON -DOCRE_MAN_DIR=/man
+    -DOCRE_SBOM=ON -DOCRE_MAN_DIR=/man "-DOCRE_PACKAGE_VERSION=$VERSION"
 CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" cmake --build /build --target ocred ocre_cli ocre
 
 cd /build
