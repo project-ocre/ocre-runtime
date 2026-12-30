@@ -44,3 +44,16 @@ jobs:
 
       - name: Test
         run: tests/packages/test_packages.py ${{ matrix.format }}
+
+      # The older image store of Docker refuses images that are not for Linux or Windows
+      - name: Use the image store of containerd in Docker
+        if: matrix.format == 'rpm'
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json > daemon.json
+          sudo mv daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+
+      - name: Exchange images with other tools
+        if: matrix.format == 'rpm'
+        run: tests/packages/test_compatibility.py

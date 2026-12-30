@@ -253,6 +253,8 @@ With the [remote control](RemoteControl.md#images), the file is on your computer
 - If the image had several platforms, only the one that is here is in the file. The list in the file still has the others, so some tools refuse it. The same is true for the signatures of an image, which are also in the file. For Podman, use `podman pull oci-archive:hello.tar:1.0`, with the tag at the end, and not `podman load`.
 - If the image was compressed, Linux keeps the compressed file for this. A board has no space for it, and refuses: `The layers were compressed. Build the image with 'compression=uncompressed' to save it`.
 
+**Docker needs the [containerd image store](https://docs.docker.com/engine/storage/containerd/)** for images with WebAssembly. A new installation of Docker 29 uses it. The older image store refuses all images that are not for Linux or Windows.
+
 **Docker only finds an image whose name has a registry.** It loads one with the name `hello:1.0`, but `docker run hello:1.0` then does not find it. So use a full name if the file is for Docker. Podman finds both.
 
 To send it to a registry, use [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `skopeo copy oci-archive:hello.tar:1.0 docker://ghcr.io/user/hello:1.0`. Ocre itself has no `push`.
