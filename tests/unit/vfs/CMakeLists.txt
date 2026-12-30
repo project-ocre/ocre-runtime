@@ -117,7 +117,7 @@ target_compile_definitions(test_vfs_stream_memory PRIVATE
 ocre_add_unit_test(vfs_pipe
     SOURCES pipe.c
     LIBRARIES OcreTestVfs OcrePlatform
-    WRAP fchmod
+    WRAP fchmod poll
 )
 
 ocre_add_unit_test(vfs_pipe_memory
