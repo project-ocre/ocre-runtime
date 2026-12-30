@@ -37,6 +37,14 @@ if [ "$COMMAND" != "check" ]; then
     shift
 fi
 
+# Before the work, and not after it
+for TOOL in gcovr $([ "$COMMAND" = collect ] || echo jq); do
+    command -v "$TOOL" > /dev/null || {
+        echo "This needs $TOOL"
+        exit 1
+    }
+done
+
 TEMPORARY="$(mktemp -d)"
 trap 'rm -rf "$TEMPORARY"' EXIT
 
@@ -66,10 +74,12 @@ collect_one() {
         done
     fi
 
-    # Only the code of Ocre. A function in a header is there once for each file that includes it.
+    # Only the code of Ocre. A function in a header is there once for each file that includes it. A function that has a
+    # version for each system, with #ifdef, stays separate for each line where it starts. Otherwise, nobody sees that one
+    # of the versions is never executed.
     (cd "$SOURCES" && gcovr -r . --filter "${PREFIX}src/" --exclude "${PREFIX}src/uthash/" \
         --exclude "${PREFIX}src/core_json/" --exclude "${PREFIX}src/miniz/" --exclude "${PREFIX}src/p256-m/" \
-        --merge-mode-functions merge-use-line-min -j "$(nproc)" --json "$TEMPORARY/one.json" "$OBJECTS")
+        --merge-mode-functions separate -j "$(nproc)" --json "$TEMPORARY/one.json" "$OBJECTS")
 
     # A file has the same name on all the systems, which is also the one in the repository. A function has the one in the
     # source: src/programs/common/CMakeLists.txt and nuttx/ocre/Makefile build some of them again with other names.
@@ -92,7 +102,7 @@ merge() {
     done
 
     # shellcheck disable=SC2086
-    gcovr -r "$ROOT" --merge-mode-functions merge-use-line-min $FILES "$@"
+    gcovr -r "$ROOT" --merge-mode-functions separate $FILES "$@"
 }
 
 COUNT=0
