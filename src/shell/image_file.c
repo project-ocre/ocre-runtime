@@ -69,7 +69,7 @@ int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc
 		} else if (opt == 'p') {
 			options.platform = optarg;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv);
+			ocre_shell_invalid_option(session, opt, argv, long_options);
 			return usage_load(session);
 		}
 	}
@@ -176,7 +176,7 @@ int ocre_shell_cmd_image_save(const struct ocre_shell_session *session, int argc
 
 	while ((opt = getopt(argc, argv, "+:o:")) != -1) {
 		if (opt != 'o') {
-			ocre_shell_invalid_option(session, opt, argv);
+			ocre_shell_invalid_option(session, opt, argv, NULL);
 			return usage_save(session);
 		}
 

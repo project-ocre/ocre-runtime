@@ -251,7 +251,7 @@ static int cmd_ls(const struct ocre_shell_session *session, int argc, char **arg
 		} else if (opt == 'd') {
 			listing.full_digests = true;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv);
+			ocre_shell_invalid_option(session, opt, argv, long_options);
 			return usage_ls(session);
 		}
 	}
@@ -298,7 +298,7 @@ static int cmd_inspect(const struct ocre_shell_session *session, int argc, char 
 		if (valid) {
 			inspection.field = optarg;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv);
+			ocre_shell_invalid_option(session, opt, argv, NULL);
 		}
 	}
 
@@ -387,7 +387,7 @@ static int cmd_prune(const struct ocre_shell_session *session, int argc, char **
 		valid = opt == 'a' || opt == 'n';
 
 		if (!valid) {
-			ocre_shell_invalid_option(session, opt, argv);
+			ocre_shell_invalid_option(session, opt, argv, NULL);
 		}
 	}
 

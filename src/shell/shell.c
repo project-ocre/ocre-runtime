@@ -7,6 +7,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <getopt.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdbool.h>
@@ -142,7 +143,23 @@ bool ocre_shell_check_name(const struct ocre_shell_session *session, const char 
 	return false;
 }
 
-void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv)
+/* An argument such as --all=yes, if the option has no value */
+static bool has_unwanted_value(const char *argument, const struct option *long_options)
+{
+	const char *name = argument + strlen("--");
+	const size_t len = strcspn(name, "=");
+
+	for (; name[len] && long_options && long_options->name; long_options++) {
+		if (long_options->has_arg == no_argument && !strncmp(long_options->name, name, len)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv,
+			       const struct option *long_options)
 {
 	/* A long option has a value from another command, or none */
 
@@ -154,7 +171,8 @@ void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt
 	const char *next = argv[optind];
 	const char *option = optopt > 0 && next && next[0] == '-' && next[1] != '-' ? strchr(next, optopt) : NULL;
 	const bool is_inside = option && option[1];
-	const bool is_long = optopt <= 0 || (!is_inside && !strncmp(last, "--", 2));
+	const bool is_long = optopt <= 0 || (!strncmp(last, "--", strlen("--")) &&
+					     (!is_inside || has_unwanted_value(last, long_options)));
 
 	ocre_shell_message(session, opt == ':' ? "Option '%s' needs a value\n\n" : "Invalid option '%s'\n\n",
 			   is_long ? last : short_form);
