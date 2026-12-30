@@ -148,7 +148,8 @@ static int check_key_file(struct ocre_error *error)
 
 #endif
 
-static void accept_client(struct client *client)
+/* Returns false if we have to wait before the next try */
+static bool accept_client(struct client *client)
 {
 	struct sockaddr_storage address;
 	socklen_t len = sizeof(address);
@@ -156,7 +157,7 @@ static void accept_client(struct client *client)
 
 	const int s = accept(listener, (struct sockaddr *)&address, &len);
 	if (s < 0) {
-		return;
+		return errno == EAGAIN || errno == EINTR || errno == ECONNABORTED;
 	}
 
 	const void *number = address.ss_family == AF_INET6 ? (void *)&((struct sockaddr_in6 *)&address)->sin6_addr
@@ -187,6 +188,8 @@ static void accept_client(struct client *client)
 		LOG_ERR("Not enough memory for a client from %s", client->address);
 		close(s);
 	}
+
+	return true;
 }
 
 /* Wait until something happens, and take care of it. Returns false when there is nothing more to do. */
@@ -249,8 +252,10 @@ static bool process(void)
 		ocre_platform_event_drain(wake);
 	}
 
-	if (pfds[0].revents) {
-		accept_client(free_place);
+	/* Without memory, the listener stays ready, and nothing else would run */
+
+	if (pfds[0].revents && !accept_client(free_place)) {
+		usleep(RETRY_DELAY_US);
 	}
 
 	return true;

@@ -2417,6 +2417,10 @@ static int start_container(struct ocre_container *container, const struct ocre_c
 		container->input_owner = files;
 	}
 
+	if (files && files->reserved) {
+		files->reserved(files->arg);
+	}
+
 	/* Before it runs, because it could reset the device */
 
 	const int started_at_boot = container->starts_at_boot;
@@ -2956,7 +2960,7 @@ static int write_all(int fd, const char *data, size_t len, struct ocre_error *er
 {
 	while (len) {
 		ssize_t written = write(fd, data, len);
-		if (written < 0 && errno == EAGAIN && wait_for_reader(fd, NULL)) {
+		if (written < 0 && (errno == EINTR || (errno == EAGAIN && wait_for_reader(fd, NULL)))) {
 			continue;
 		}
 

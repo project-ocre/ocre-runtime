@@ -59,4 +59,12 @@ void ocred_server_close(void);
  */
 int ocred_create_thread(pthread_t *thread, void *(*run)(void *arg), void *arg);
 
+/**
+ * @brief Interrupt a write() of a thread, because nobody reads what it writes anymore
+ *
+ * Each system has its own one. It does nothing where such a write() returns by itself. The thread can also be somewhere
+ * else, so call it again until the thread has finished.
+ */
+void ocred_interrupt_thread(pthread_t thread);
+
 #endif /* OCRED_SERVER_H */

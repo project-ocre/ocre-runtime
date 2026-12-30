@@ -20,6 +20,11 @@ BUILD_ASSERT(CONFIG_ZVFS_POLL_MAX >= 2 + 6 * CONFIG_OCRE_REMOTE_MAX_CLIENTS,
 	     "Set CONFIG_ZVFS_POLL_MAX to at least 2 + 6 * CONFIG_OCRE_REMOTE_MAX_CLIENTS");
 #endif
 
+/* The server waits for a new command, for the end of one, and for each one that runs. With less, poll() always fails.
+ */
+BUILD_ASSERT(CONFIG_ZVFS_POLL_MAX >= 2 + CONFIG_OCRE_MAX_COMMANDS,
+	     "Set CONFIG_ZVFS_POLL_MAX to at least 2 + CONFIG_OCRE_MAX_COMMANDS");
+
 /* The generator of native_sim always gives the same numbers, as for the downloads with https */
 
 #if defined(CONFIG_OCRE_REMOTE_TLS) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM) &&                                        \
@@ -42,6 +47,13 @@ void ocre_shell_zephyr_serve(struct ocre_context *context)
 #endif
 
 	ocred_server_run(context);
+}
+
+void ocred_interrupt_thread(pthread_t thread)
+{
+	/* The write() to a client that is gone returns by itself */
+
+	ARG_UNUSED(thread);
 }
 
 int ocred_create_thread(pthread_t *thread, void *(*run)(void *arg), void *arg)
