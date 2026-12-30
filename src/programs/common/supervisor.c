@@ -355,16 +355,22 @@ static void save_status(void)
 }
 
 /* We are about to end. The next clients wait until then, and find the result in the files. */
-static int finish(struct ocre_error *error)
+static int finish(bool wait_for_readers, struct ocre_error *error)
 {
 	int rc = 0;
 
 	close(server.listener);
 	server.listener = -1;
 	unlinkat(entry.dir, STORE_CONTROL_FILE, 0);
+	ocre_output_process(output);
+	ocre_output_end(output);
 
 	if (config.auto_remove) {
 		char *containers_dir = ocre_store_path(workdir, "containers");
+
+		if (wait_for_readers) {
+			ocre_output_wait_for_readers(output);
+		}
 
 		if (containers_dir) {
 			rc = ocre_store_remove(containers_dir, container_id, error);
@@ -409,6 +415,16 @@ static void container_ended(void)
 
 	save_status();
 
+	if (!started) {
+		get_failure(&error);
+
+		if (!started_by_user) {
+			/* Nobody has asked for it, so it is only in the log, before the end */
+
+			fprintf(stderr, "Failed to start container '%s': %s\n", container_id, error.text);
+		}
+	}
+
 	/* If it cannot be started, there is only another try if it has already run, and if the user does not know about
 	 * the failure
 	 */
@@ -425,20 +441,10 @@ static void container_ended(void)
 			ocre_store_set_restart(&entry, false);
 		}
 
-		finish(NULL);
+		finish(true, NULL);
 	}
 
 	/* Who still waits has started a container that is not detached, or one that did not start */
-
-	if (!started) {
-		get_failure(&error);
-
-		if (!started_by_user) {
-			/* Nobody has asked for it, so it is only in the log */
-
-			fprintf(stderr, "Failed to start container '%s': %s\n", container_id, error.text);
-		}
-	}
 
 	respond_waiting(OCRE_IPC_START, &error, config.detached ? NULL : &exit_status);
 	respond_waiting(OCRE_IPC_WAIT, &error, &exit_status);
@@ -650,16 +656,25 @@ static void handle_attach(const struct client *client, struct ocre_ipc_message *
 	}
 }
 
-static void handle_remove(struct ocre_error *error)
+static void handle_remove(struct client *client, struct ocre_error *error)
 {
 	if (running) {
 		set_running(error, "running");
 		return;
 	}
 
+	if (server.listener < 0) {
+		/* We are about to end, and the directory could already belong to a new container with the same name.
+		 * Check handle_start().
+		 */
+
+		client->state = CLIENT_CLOSED;
+		return;
+	}
+
 	stop();
 	config.auto_remove = true;
-	finish(error);
+	finish(false, error);
 }
 
 static ocre_container_status_t get_status(void)
@@ -690,7 +705,7 @@ static void handle_request(struct client *client, const struct ocre_ipc_message 
 			ocre_answer_add_container(&answer, container_id, config.image, get_status(), config.detached);
 			break;
 		case OCRE_IPC_REMOVE:
-			handle_remove(&error);
+			handle_remove(client, &error);
 			break;
 		case OCRE_IPC_KILL:
 			if (is_wait_valid(request, &error)) {
@@ -897,7 +912,7 @@ static int run(int client, bool boot)
 	}
 
 	if (server.listener >= 0) {
-		finish(NULL);
+		finish(true, NULL);
 	}
 
 	ocred_server_drain(&server);

@@ -333,7 +333,7 @@ Usage: `ocre container logs [-f] CONTAINER`
 
 Options:
 
-- `-f`: Also shows the new output, until the container stops. It continues if the container starts again because of its `--restart` policy.
+- `-f`: Also shows the new output, until the container stops. It continues if the container starts again because of its `--restart` policy. Without this option, the command only shows what is there when it begins.
 
 These are the last lines that the container wrote since the user last started it, up to a maximum size. The standard output and the standard error are separate, so for example `ocre logs web 2> /dev/null` does not show the errors. On Linux, the order between the two is not exact: lines that were written to both at nearly the same time can be in another order, here and on the terminal.
 

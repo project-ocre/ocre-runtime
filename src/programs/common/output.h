@@ -24,7 +24,8 @@
  *
  * The log is in the files "log" and, when this one is full, "log.old". So it keeps the end of the output, up to
  * CONFIG_OCRE_CONTAINER_LOG_SIZE. It has a sequence of records: the number of the stream (1 or 2) and the length of the
- * data, both as 32-bit integers in the byte order of the host, and then the data.
+ * data, both as 32-bit integers in the byte order of the host, and then the data. With the number 3, there is no data:
+ * the container has ended, and does not start again by itself.
  */
 
 /* Values for the targets, besides a file descriptor */
@@ -142,6 +143,20 @@ void ocre_output_get_pfds(const struct ocre_output *output, struct pollfd pfds[O
 void ocre_output_process(struct ocre_output *output);
 
 /**
+ * @brief Write to the log that there is nothing more
+ *
+ * After this, who follows the log ends, also if the supervisor is still there.
+ */
+void ocre_output_end(struct ocre_output *output);
+
+/**
+ * @brief Wait for the processes that follow the log, before its files are removed
+ *
+ * Call ocre_output_end() before this. It only waits for some seconds, because a terminal could never take the rest.
+ */
+void ocre_output_wait_for_readers(const struct ocre_output *output);
+
+/**
  * @brief Detach the clients, close everything, and free the structure
  *
  * What was not copied yet is lost, so call ocre_output_process() before.
@@ -154,11 +169,13 @@ void ocre_output_close(struct ocre_output *output);
  * Any number of processes can do it at the same time.
  *
  * @param dir Directory of the log
- * @param follow Also write the new output, until the container has no supervisor
+ * @param follow Also write the new output, until the container has no supervisor. Otherwise, this only writes what is
+ * there when it begins.
  * @param stdout_fd Where to write what came from stdout
  * @param stderr_fd Where to write what came from stderr
  *
- * @return Zero on success, also if there is no log, or if nobody reads it anymore
+ * @return Zero on success, also if there is no log, or if nobody reads it anymore. With follow, it fails if the
+ * container was removed before everything was read.
  */
 int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd);
 
