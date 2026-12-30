@@ -35,7 +35,8 @@ struct ocre_oci_wanted {
 	size_t documents; /**< The ones that name more parts, and have not arrived yet */
 };
 
-/** @brief Add a part. One that is there already stays as it is. Returns 0 on success, negative if there is no memory. */
+/** @brief Add a part. One that is there already stays as it is. Returns 0 on success, negative if there is no memory.
+ */
 int ocre_oci_wanted_add(struct ocre_oci_wanted *wanted, const struct ocre_oci_descriptor *descriptor);
 
 /** @brief Find a part. Returns NULL if it is not needed, or not known yet. The next one that is added can move it. */

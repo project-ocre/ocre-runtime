@@ -26,6 +26,7 @@
 #define O_CLOEXEC 0
 #endif
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static void print_loaded(void *arg, const char *name)
 {
 	ocre_shell_print(arg, "Loaded %s\n", name);

@@ -1825,7 +1825,6 @@ static const char *server_protocol(void *mnt)
 
 static const char *const net_protocols[] = {"network", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *net_protocol(void *mnt)
 {
 	static const char *const names[] = {

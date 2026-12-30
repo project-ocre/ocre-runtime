@@ -341,7 +341,6 @@ static int messages_readdir(void *mnt, const char *path, unsigned int index, cha
 
 static const char *const messages_protocols[] = {"topic", "topics", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *messages_protocol(void *mnt)
 {
 	const struct messages_mount *mount = mnt;

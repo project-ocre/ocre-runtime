@@ -596,6 +596,7 @@ static bool uses_image(const struct ocre_container_config *config, const char *d
 	return config->image_digest && !strcmp(config->image_digest, digest);
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int find_image_user(void *arg, const char *digest, char **id, struct ocre_error *error)
 {
 	return find_user(arg, uses_image, digest, id, error);

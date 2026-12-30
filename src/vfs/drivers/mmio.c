@@ -292,7 +292,6 @@ static int mmio_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 
 static const char *const mmio_protocols[] = {"registers", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *mmio_protocol(void *mnt)
 {
 	const struct mmio_mount *mount = mnt;

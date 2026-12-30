@@ -122,7 +122,11 @@ static void test_download_wrong_file(void)
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "not complete"), error.text);
 	ocre_error_clear(&error);
 
+	/* It could still be sending the data */
+
+	http_server_stop();
 	memset(tar.data, 'x', tar.size);
+	serve(tar.size / 2);
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_download_image(context, url, "a", -1, NULL, &error));
 	TEST_ASSERT_NULL_MESSAGE(strstr(error.text, "could not be stored"), error.text);
 	TEST_ASSERT_FALSE(has_image("a"));

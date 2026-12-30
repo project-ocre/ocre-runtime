@@ -121,7 +121,8 @@ class Examples:
             # If it is the same, do not build again what depends on it
             if not path.exists() or path.read_text(encoding="utf-8") != text:
                 path.write_text(text, encoding="utf-8")
-        environment = {**os.environ, "PATH": f"{TOOLS}{os.pathsep}{os.environ['PATH']}"}
+        environment = {**os.environ,
+                       "PATH": f"{TOOLS}{os.pathsep}{os.environ['PATH']}"}
         for command in self.builds:
             # Without the digest that ocre-image prints
             subprocess.run(command, shell=True, check=True, cwd=directory, env=environment,

@@ -99,8 +99,10 @@ class ImageTest(unittest.TestCase):
     def load(self, file):
         """Give a file to "ocre load", as the first example of the page"""
         with open(f"{directory}/{file}", "rb") as stdin:
-            output = docker("exec", "-i", self.name, "ocre", "load", stdin=stdin).stdout
-        self.assertTrue(output.endswith(f"Loaded {file.removesuffix('.tar')}:latest\n"), output)
+            output = docker("exec", "-i", self.name, "ocre",
+                            "load", stdin=stdin).stdout
+        self.assertTrue(output.endswith(
+            f"Loaded {file.removesuffix('.tar')}:latest\n"), output)
 
     def start_container(self, name, *options, commands=("wait",)):
         """Start a container of Ocre, and wait until it runs"""
@@ -366,7 +368,8 @@ def main():
 
     with tempfile.TemporaryDirectory() as directory:
         for name in ("cli", "server"):
-            pathlib.Path(directory, f"{name}.tar").write_bytes(make_image(name, read_app(name)))
+            pathlib.Path(directory, f"{name}.tar").write_bytes(
+                make_image(name, read_app(name)))
         url = start_server()
         test = unittest.main(argv=[sys.argv[0], *others],
                              verbosity=2, exit=False)

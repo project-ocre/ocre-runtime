@@ -446,7 +446,6 @@ static int find_name(const char *images_dir, const char *name, uint8_t *digest)
 static int find_other_names(const char *images_dir, const char *name, uint8_t *digest, char **found,
 			    struct ocre_error *error)
 {
-	uint8_t other_digest[OCRE_OCI_DIGEST_SIZE];
 	char *docker = ocre_util_path("docker.io/library/%s", name);
 	char *podman = ocre_util_path("localhost/%s", name);
 	int ret = -1;
@@ -454,6 +453,7 @@ static int find_other_names(const char *images_dir, const char *name, uint8_t *d
 	if (!docker || !podman) {
 		no_memory(error);
 	} else {
+		uint8_t other_digest[OCRE_OCI_DIGEST_SIZE];
 		const int has_docker = find_name(images_dir, docker, digest);
 		const int has_podman = has_docker < 0 ? -1 : find_name(images_dir, podman, other_digest);
 
