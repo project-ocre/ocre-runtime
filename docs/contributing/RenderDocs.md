@@ -71,10 +71,10 @@ The [packages for Linux](../using/Packages.md) have manual pages, such as `man o
 
 ```sh
 docs/build_man.sh build/man
-man build/man/daemon/ocre.1
+man build/man/client/ocre.1
 ```
 
-There is one directory for each package, because the pages are not the same. [Text for some readers](#text-for-some-readers) explains how this is written.
+There is one directory for each package, because `ocre-client` and `ocre-daemonless` have different pages with the same name. [Text for some readers](#text-for-some-readers) explains how this is written.
 
 | Manual page | Made from |
 |-------------|-----------|
@@ -95,12 +95,12 @@ There is one directory for each package, because the pages are not the same. [Te
 
 ## Text for some readers
 
-The pages for users are for Linux, NuttX and Zephyr, but a manual page is only for one package of Linux. So a comment says for whom a text is. GitHub and the website show all of it, and do not show the comment. So the text itself must also say it, such as "Only daemonless".
+The pages for users are for Linux, NuttX and Zephyr, but a manual page is only for one [mode](../using/Packages.md#daemon-or-daemonless) on Linux. So a comment says for whom a text is. GitHub and the website show all of it, and do not show the comment. So the text itself must also say it, such as "Only daemonless".
 
 | Name | Who reads it |
 |------|--------------|
-| `daemon` | The manual pages of the package with the daemon |
-| `daemonless` | The manual pages of the package without a daemon |
+| `daemon` | The manual pages of the packages with the daemon, `ocre-client` and `ocre-server` |
+| `daemonless` | The manual pages of the package without a daemon, `ocre-daemonless` |
 | `nuttx`, `zephyr` | Nobody on Linux |
 | `website` | Nobody on Linux. For what only makes sense if all the systems are together |
 

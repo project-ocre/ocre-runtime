@@ -16,7 +16,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 ### Added
 
 - **Linux programs:** the `ocred` daemon with its `ocre` command line, and an `ocre` command line that needs no daemon. Each container has its own process, so a crash does not affect the others.
-- **[Packages](docs/using/Packages.md)** for Debian, Ubuntu, Raspberry Pi OS and Fedora, with services for systemd. The daemon runs as its own user, and without the daemon, each user has their own containers.
+- **[Packages](docs/using/Packages.md)** for Debian, Ubuntu, Raspberry Pi OS and Fedora, with services for systemd. `ocre-server` has the daemon, which runs as its own user, and `ocre-client` has the command for it. Install only `ocre-client` to control another computer or a device. With `ocre-daemonless`, there is no daemon, and each user has their own containers.
 - **[Images](docs/using/Images.md) are OCI images,** the format of Docker and Podman, on all the systems. [Differences from Podman and Docker](docs/using/DifferencesFromPodman.md) has the details.
 - **An image can say what it [needs](docs/using/Images.md#what-an-image-needs),** such as a connection to a server or a pin, and what is optional. If something is missing, the container is not created, and the message says what to add. `--no-need` switches this off.
 - **[Protocols](docs/using/vfs/protocols/README.md)** say what a program can do with a virtual file. An image names one of them, and the user chooses a driver that serves it.

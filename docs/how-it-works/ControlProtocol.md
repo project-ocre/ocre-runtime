@@ -279,7 +279,7 @@ If the request takes longer than 10 seconds to arrive, the daemon closes the con
 
 ## How it can grow
 
-A new request, a new field and a new reason do not change the version. An old daemon refuses what it does not know, and says its name. A client must ignore the fields of an answer that it does not know. The version only changes if something that exists gets another meaning.
+A new request, a new field and a new reason do not change the version. An old daemon refuses what it does not know, and says its name. Only a capability that does not exist is ignored. A client must ignore the fields of an answer that it does not know. The version only changes if something that exists gets another meaning.
 
 A new request or a new field can also change what follows on the connection, as [`streams=inside`](#streams-inside-the-connection) does. Send such data only after the answer `ok`: an older daemon refuses the request, and says why.
 

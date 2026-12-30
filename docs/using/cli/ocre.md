@@ -911,6 +911,7 @@ ocre rm mycontainer
 - [Images](../Images.md), with their names, their needs, and the messages if one is refused
 - [Using virtual files](../vfs/README.md), with the option `-D`
 - [Install on Linux](../Packages.md), for the services, the users and the security
+- [Remote control](../RemoteControl.md), for the daemon of another computer <!-- only: daemon -->
 - [Daemon](../modes/daemon.md), for how it works <!-- only: daemon -->
 - [Daemonless](../modes/daemonless.md), for how it works <!-- only: daemonless -->
 - [Monolithic](../modes/monolithic.md), for how it works on NuttX and Zephyr, and the differences <!-- only: nuttx, zephyr -->

@@ -12,11 +12,30 @@ There are packages of Ocre for x86-64 and 64-bit Arm:
 | Debian 12 or newer, Ubuntu 22.04 or newer, Raspberry Pi OS (64-bit) based on Debian 12 or newer | `.deb` |
 | Fedora 44 or newer | `.rpm` |
 
-There are two packages, `ocre-daemonless` and `ocre-daemon`. They are two different ways to use Ocre, so choose one. Both have the `ocre` command, so only one of them can be installed.
+There are three packages:
+
+| Package | What it has |
+|---------|-------------|
+| `ocre-daemonless` | The `ocre` command, which runs the containers itself |
+| `ocre-server` | The `ocred` daemon, which runs the containers, and its service |
+| `ocre-client` | The `ocre` command that controls a daemon, on this computer or on another one |
+
+## Which packages to install
+
+| What you want | Install |
+|---------------|---------|
+| Run containers on this computer, without a daemon | [`ocre-daemonless`](#without-a-daemon) |
+| Run containers on this computer, with the daemon | [`ocre-server` and `ocre-client`](#with-the-daemon) |
+| Only control another computer, or a device with NuttX or Zephyr | [`ocre-client`](#only-the-command) |
+| Run containers on a device that you only control from another computer | [`ocre-server`](#only-the-daemon) |
+
+If you do not know which one, use `ocre-daemonless`: it is ready after it is installed, and each user is separate from the others.
+
+`ocre-daemonless` and `ocre-client` cannot be installed together, because both have the `ocre` command. `ocre-server` can be installed with each of them. Next to `ocre-daemonless`, it has its own containers, and the `ocre` command of this computer does not control them.
 
 ## Daemon or daemonless
 
-| | `ocre-daemonless` | `ocre-daemon` |
+| | `ocre-daemonless` | `ocre-server` and `ocre-client` |
 |---|---|---|
 | Whose containers are they | Each user has their own, also root | There is one set of containers for the whole computer |
 | Who can use them | Only this user | Root, and the members of the group `ocre` |
@@ -27,13 +46,13 @@ There are two packages, `ocre-daemonless` and `ocre-daemon`. They are two differ
 | To use another one | `ocre -w WORKDIR` or `OCRE_WORKDIR` | `ocre -H ADDRESS` or `OCRE_SOCKET`, for another daemon |
 | Start with the system | For the users that the administrator [chooses](#start-with-the-system) | Always, unless the service is disabled |
 
-If you do not know which one, use `ocre-daemonless`: it is ready after it is installed, and each user is separate from the others. The daemon is better for a device where several people or programs control the same containers.
+The daemon is better for a device where several people or programs control the same containers, or that is controlled from another computer.
 
 The commands are the same in both. Check [daemonless](modes/daemonless.md) and [daemon](modes/daemon.md) for how they work.
 
 ## Install
 
-Download the package for your distribution and processor from the [last release](https://github.com/project-ocre/ocre-runtime/releases/latest), or [build it](#build-the-packages). They are not in the repositories of the distributions. Then go to the directory where it is.
+Download the packages for your distribution and processor from the [last release](https://github.com/project-ocre/ocre-runtime/releases/latest), or [build them](#build-the-packages). They are not in the repositories of the distributions. Then go to the directory where they are.
 
 ### Without a daemon
 
@@ -57,16 +76,16 @@ ocre ps
 
 ### With the daemon
 
-1. Install the package. In Debian, Ubuntu and Raspberry Pi OS, this also starts the daemon:
+1. Install the two packages. In Debian, Ubuntu and Raspberry Pi OS, this also starts the daemon:
 
    ```sh
-   sudo apt install ./ocre-daemon_*.deb
+   sudo apt install ./ocre-server_*.deb ./ocre-client_*.deb
    ```
 
    In Fedora, a service is not started when it is installed, so also enable it:
 
    ```sh
-   sudo dnf install ./ocre-daemon-*.rpm
+   sudo dnf install ./ocre-server-*.rpm ./ocre-client-*.rpm
    sudo systemctl enable --now ocred.service
    ```
 
@@ -85,6 +104,47 @@ ocre ps
    ```sh
    ocre ps
    ```
+
+### Only the command
+
+This is to control the containers of another computer or of a device. No daemon is installed on your computer, and there is no new user or group.
+
+In Debian, Ubuntu and Raspberry Pi OS:
+
+```sh
+sudo apt install ./ocre-client_*.deb
+```
+
+In Fedora:
+
+```sh
+sudo dnf install ./ocre-client-*.rpm
+```
+
+Then tell `ocre` where the daemon is. [Remote control](RemoteControl.md) shows how to do this over SSH or with a key. Without an address, `ocre` looks for a daemon on your computer, and there is none. For example, `ocre ps` then says:
+
+```text
+Failed to list containers: Failed to connect to the daemon at '/run/ocre/ocre.sock': No such file or directory. Is it running?
+```
+
+### Only the daemon
+
+This is for a device that you only control from another computer. In Debian, Ubuntu and Raspberry Pi OS, it also starts the daemon:
+
+```sh
+sudo apt install ./ocre-server_*.deb
+```
+
+In Fedora:
+
+```sh
+sudo dnf install ./ocre-server-*.rpm
+sudo systemctl enable --now ocred.service
+```
+
+Nobody can connect to it over the network yet. Choose one of the ways in [Remote control](RemoteControl.md): with SSH, add your user on the device to the group `ocre`, as [above](#with-the-daemon), or [give a key to the service](RemoteControl.md#with-the-service-of-the-package).
+
+The device has no `ocre` command then. To also have it there, install `ocre-client` later.
 
 ## Use
 
@@ -106,7 +166,7 @@ The packages have these manual pages. They are made from this documentation, so 
 | Page | What it is |
 |------|------------|
 | `man ocre` | [The command line](cli/ocre.md), with what this package has |
-| `man ocred` | [The daemon](cli/ocred.md). Only in `ocre-daemon` |
+| `man ocred` | [The daemon](cli/ocred.md). Only in `ocre-server`, which does not have the other pages |
 | `man ocre-vfs` | [Using virtual files](vfs/README.md), with the option `-D` |
 | `man ocre-vfs-mounting` | [How to write the option `-D`](vfs/Mounting.md) |
 | `man ocre-vfs-timer`, and so on | One page for each [driver](vfs/README.md#the-drivers) that works on Linux |
@@ -115,7 +175,7 @@ The packages have these manual pages. They are made from this documentation, so 
 
 With `--restart always` or `--restart unless-stopped`, a container also [starts when the system starts](cli/ocre.md#start-at-boot).
 
-With `ocre-daemon`, there is nothing else to do. With `ocre-daemonless`, the administrator chooses for which users this is, for example for Alice and for root:
+With `ocre-server`, there is nothing else to do. With `ocre-daemonless`, the administrator chooses for which users this is, for example for Alice and for root:
 
 ```sh
 sudo systemctl enable --now ocre@alice.service
@@ -139,7 +199,7 @@ A container only has the permissions of the user that runs it. If this user cann
 The user 'ocre' cannot read '/home/alice/data'
 ```
 
-With `ocre-daemonless`, this is your own user. With `ocre-daemon`, it is always `ocre`, and not the one who types the command. The home directories are usually closed for it. There are two solutions:
+With `ocre-daemonless`, this is your own user. With the daemon, it is always `ocre`, and not the one who types the command. The home directories are usually closed for it. There are two solutions:
 
 - Use a directory outside of the home directories, which belongs to `ocre`. The container can also write there:
 
@@ -193,8 +253,8 @@ The daemon downloads the images of `ocre load URL`. If it needs a proxy, add it 
 | Path | What it is |
 |------|------------|
 | `~/.local/share/ocre` | With `ocre-daemonless`: [images, containers and volumes](../how-it-works/StateInformation.md) of the user, who is the only one who can see them. It is `$XDG_DATA_HOME/ocre` if this variable is set. It is created when it is needed |
-| `/var/lib/ocre` | With `ocre-daemon`: the same, for the daemon. Only the user `ocre` and root can see it |
-| `/run/ocre/ocre.sock` | With `ocre-daemon`: control socket, for the group `ocre` |
+| `/var/lib/ocre` | With `ocre-server`: the same, for the daemon. Only the user `ocre` and root can see it |
+| `/run/ocre/ocre.sock` | With `ocre-server`: control socket, for the group `ocre` |
 
 With `sudo`, some configurations keep the environment of the user who types the command, for example with `sudo -E`. `ocre` notices if the directory belongs to somebody else, and then uses the home directory of root. So it never leaves files of root in your home directory.
 
@@ -206,25 +266,35 @@ An update is like a restart of the system for the containers that belong to a se
 
 The other containers of `ocre-daemonless` are not touched. They continue with the old version until they are stopped, and it is possible that the new `ocre` command cannot control them. To stop them before the update, use `ocre shutdown`. After it, `ocre boot` starts them again.
 
-## Change to the other package
+An update of `ocre-client` does not touch any container. If `ocre-server` is on the same computer, update both together. If it is on another one, [the versions can be different](RemoteControl.md#different-versions).
 
-Install it, and the first one is removed. In Fedora, add the option `--allowerasing`.
+## Change between daemon and daemonless
 
-The two packages do not share anything. The images, the containers and the volumes of the first one stay where they are, but the second one does not use them, so create the containers again. If you go back to the first package, everything is still there. Enable its service again.
+**From daemonless to the daemon:** install `ocre-server` and `ocre-client`, as [above](#with-the-daemon). This removes `ocre-daemonless`. If you have containers that do not belong to a service, run `ocre shutdown` before this. Otherwise they continue, and no command controls them anymore.
+
+**From the daemon to daemonless:** install `ocre-daemonless`, as [above](#without-a-daemon). This removes `ocre-client`, but the daemon and its containers continue. If you do not need them, [remove](#remove) `ocre-server` too.
+
+In Fedora, add the option `--allowerasing` to the command that installs the packages.
+
+The two do not share anything. The images, the containers and the volumes of the first one stay where they are, but the second one does not use them, so create the containers again. If you go back, everything is still there. Enable the service again.
 
 ## Remove
 
+Give the names of the packages that you have, for example with the daemon:
+
 ```sh
-sudo apt remove ocre-daemonless
+sudo apt remove ocre-server ocre-client
 ```
 
 or, in Fedora:
 
 ```sh
-sudo dnf remove ocre-daemonless
+sudo dnf remove ocre-server ocre-client
 ```
 
 This stops the containers that belong to a service. With `ocre-daemonless`, run `ocre shutdown` before this if you have others.
+
+You can also remove only one of these two. Without `ocre-client`, the daemon and its containers continue. Without `ocre-server`, the command still controls other computers.
 
 The files are never removed, also not with `apt purge`, because the volumes can have your data. If you do not need them anymore, remove `~/.local/share/ocre` or `/var/lib/ocre`. The user and the group `ocre` also stay, so nobody else can get their files by accident.
 
@@ -251,13 +321,14 @@ It is also possible to install the programs from a build:
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DOCRE_SYSTEM_PATHS=ON
 cmake --build build
-sudo cmake --install build --component daemon
+sudo cmake --install build --component server
+sudo cmake --install build --component client
 sudo systemd-sysusers
 sudo systemctl enable --now ocred.service
 ```
 
-`systemd-sysusers` creates the user and the group `ocre`. Then [add yourself to the group](#with-the-daemon). The component `daemonless` does not need this, and has the service [`ocre@.service`](#start-with-the-system).
+`systemd-sysusers` creates the user and the group `ocre`. Then [add yourself to the group](#with-the-daemon). The components `client` and `daemonless` do not need this, and `daemonless` has the service [`ocre@.service`](#start-with-the-system).
 
 This does not install the manual pages, because the build of Ocre does not need the tools that make them. To have them, [make them first](../contributing/RenderDocs.md#manual-pages), and add `-DOCRE_MAN_DIR=$PWD/build/man` to the first command.
 
-The components are `daemon` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread`. [Linux application](../building/application/CustomLinuxApplication.md) shows the other way, which builds the library together with the application.
+The components have the names of the packages: `server`, `client` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread`. [Linux application](../building/application/CustomLinuxApplication.md) shows the other way, which builds the library together with the application.

@@ -40,7 +40,7 @@ cmake -B build -DOCRE_SBOM=ON
 cmake --build build --target sbom
 ```
 
-This writes `build/sbom/ocre-daemon.spdx.json` and `build/sbom/ocre-daemonless.spdx.json`, and checks the licenses. With the option, the programs have debug information, which has the names of the source files. Remove it with `strip`. The code is the same.
+This writes `ocre-client.spdx.json`, `ocre-server.spdx.json` and `ocre-daemonless.spdx.json` in `build/sbom`, and checks the licenses. With the option, the programs have debug information, which has the names of the source files. Remove it with `strip`. The code is the same.
 
 For other programs in the same build, such as your own application, use `scripts/sbom/linux.py` directly. Its option `--help` shows how.
 
@@ -117,7 +117,7 @@ The accepted licenses are permissive, so Ocre can be a part of a product that is
 1. Look for its license, and check that it is accepted.
 2. Do not remove its copyright and license.
 3. Put it in its own directory with its `LICENSE` file, or add it as a submodule.
-4. Add a `[component ...]` to `licenses.conf`. If the code is in the programs for Linux, also add the license with `ocre_add_license()` in `cmake/install.cmake`, because it has to be in the packages.
+4. Add a `[component ...]` to `licenses.conf`. If the code is in the programs for Linux, also add the license with `ocre_add_license()` in `cmake/install.cmake`, because it has to be in the packages. `ocre-client` only has a small part of the code, so the file says there which licenses are for it.
 5. Create the SBOM.
 
 If you update code that was copied to the repository, also change its `version` in `licenses.conf`.

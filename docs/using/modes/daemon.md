@@ -13,10 +13,11 @@ NuttX also has a program with the name `ocred`, but there, the containers are it
 
 - On a device where several people or programs control the same containers.
 - If the containers should start together with the system.
+- On a device that you control [from another computer](../RemoteControl.md).
 
 [Daemonless](daemonless.md) is the other mode with this command. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them.
 
-To get it, install the [`ocre-daemon` package](../Packages.md), or run [Ocre in Docker or Podman](../OciImage.md).
+To get it, install the packages [`ocre-server` and `ocre-client`](../Packages.md#with-the-daemon), or run [Ocre in Docker or Podman](../OciImage.md).
 
 ## How it works
 

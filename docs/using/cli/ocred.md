@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # ocred
 
-The Ocre daemon for Linux, in the package `ocre-daemon`. This page is also its manual: `man ocred`.
+The Ocre daemon for Linux, in the package `ocre-server`. This page is also its manual: `man ocred`.
 
 NuttX has another program with this name, for the [monolithic mode](../modes/monolithic.md#ocred). <!-- only: website -->
 

@@ -89,7 +89,7 @@ If you interrupt a `docker exec` without `-t`, the command continues inside. Use
 
 On Linux, the `ocre` command of your computer can also control the daemon in the OCI container, through its [control socket](modes/daemon.md#the-control-socket). Then pipes, files and the terminal work as if Ocre was installed there. This does not work with Docker Desktop on macOS and Windows, because the socket cannot leave its virtual machine.
 
-You need `ocre` in the same version as the image. It is in the [`ocre-daemon` package](Packages.md), or [build it](modes/daemon.md#build-it-from-the-source). The package also starts a daemon on your computer. This is another one, with other containers.
+You need `ocre`: install [only the package `ocre-client`](Packages.md#only-the-command), or [build it](modes/daemon.md#build-it-from-the-source). Its version [can be different](RemoteControl.md#different-versions) from the one of the image.
 
 Start Ocre with three directories of your computer: one for the socket, one for its state, and one for the files that the containers of Ocre can use:
 
