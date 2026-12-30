@@ -136,10 +136,24 @@ class Sbom:
             package["comment"] = values["comment"]
         return package
 
+    @staticmethod
+    def _read_version(path, values):
+        """From a header, which has it as a string in a macro"""
+        text = (path / values["version_file"]
+                ).read_text(encoding="utf-8", errors="replace")
+        found = re.search(
+            rf'^#define\s+{values["version_macro"]}\s+"([^"]+)"', text, re.MULTILINE)
+        if not found:
+            raise SbomError(
+                f"There is no {values['version_macro']} in {path / values['version_file']}")
+        return found[1]
+
     def _find_version(self, name, path, values):
         """The commit that was used, for the components in a repository"""
         url = values["url"]
         version = values.get("version")
+        if "version_file" in values:
+            version = self._read_version(path, values)
         commit = git(path, "rev-parse", "HEAD")
         result = {"downloadLocation": url}
         if commit:
@@ -158,8 +172,11 @@ class Sbom:
         repository = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)", url)
         if repository:
             purl = f"pkg:github/{repository[1].lower()}"
-            if commit or version:
-                purl += f"@{commit or version}"
+            # Something that exists there, so that others can find the version: a commit or a tag
+            tag = values.get("tag", "{version}").replace(
+                "{version}", version) if version else None
+            if commit or tag:
+                purl += f"@{commit or tag}"
             result["externalRefs"] = [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
                                        "referenceLocator": purl}]
         return result
@@ -182,8 +199,19 @@ class Sbom:
     def find_component(self, path):
         for component in self.components:
             if component.path in path.parents:
-                return component
+                return None if self._is_of_others(component, path) else component
         return None
+
+    def _is_of_others(self, component, path):
+        """A file of another project, which has no section yet. It must not look as if it was from us."""
+        if component.name == "generated":
+            downloads = pathlib.Path(self.cache.get(
+                "FETCHCONTENT_BASE_DIR") or self.build / "_deps").resolve()
+            return downloads in path.parents
+        if component.path != self.source:
+            return False
+        return any(any(directory.glob("LICENSE*")) or any(directory.glob("COPYING*"))
+                   for directory in path.parents if self.source in directory.parents)
 
     def _add_file(self, path, license):
         """The ID of a file in the SBOM"""

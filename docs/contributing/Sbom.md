@@ -58,7 +58,7 @@ The script reads the map that the linker writes, and the files `Make.dep` of Nut
 
 The SSH server needs the crypto of NuttX, which also has DES. Its license wants an acknowledgement in all advertising of the product, so `ssh.conf` leaves it out with `CONFIG_CRYPTO_SW_DES`. If your program needs DES, the check fails.
 
-The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. If there is a security problem in Mbed TLS, check both.
+The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. The cryptography of the second one is another project, `esp-tf-psa-crypto`. If there is a security problem in Mbed TLS or TF-PSA-Crypto, check all of them.
 
 ## Create it for a firmware with Zephyr
 
@@ -93,7 +93,7 @@ Everything that we know about licenses is in `scripts/sbom/licenses.conf`:
 | Section | Content |
 |---------|---------|
 | `[accepted]` | The accepted licenses, and why |
-| `[component NAME]` | Other projects in the repository, or that the build downloads. The modules of Zephyr are not necessary here |
+| `[component NAME]` | Other projects in the repository, or that the build downloads. The modules of Zephyr are not necessary here. `tag` tells how the tags of the project are named, such as `v{version}`, because tools use it to look for known security problems |
 | `[library NAME]` | Shared libraries, and parts of the compiler |
 | `[file PATH]` | The license of files that have no line with `SPDX-License-Identifier`, and how we know it. If the line is wrong, `instead_of` has what it says. If the script does not find the copyright of the file, it is in `copyright` |
 | `[exception PATH]` | Files with a license that is only accepted for them, and why |
@@ -110,7 +110,7 @@ The accepted licenses are permissive, so Ocre can be a part of a product that is
 
 `There is no text of ...`: add the text of the license to `scripts/sbom/texts`. For the ones of SPDX, take it from [its list](https://github.com/spdx/license-list-data/tree/main/text), without the line for the copyright, because this comes from the files.
 
-`does not belong to any component` and `is not in licenses.conf`: there is a new project or library. Add its section.
+`does not belong to any component` and `is not in licenses.conf`: there is a new project or library. Add its section. The check knows that a file is from another project if the build has downloaded it, or if there is a `LICENSE` or `COPYING` file in its directory or in one above it.
 
 ## Add code from another project
 
@@ -120,7 +120,7 @@ The accepted licenses are permissive, so Ocre can be a part of a product that is
 4. Add a `[component ...]` to `licenses.conf`. If the code is in the programs for Linux, also add the license with `ocre_add_license()` in `cmake/install.cmake`, because it has to be in the packages. `ocre-client` only has a small part of the code, so the file says there which licenses are for it.
 5. Create the SBOM.
 
-If you update code that was copied to the repository, also change its `version` in `licenses.conf`.
+If you update code that was copied to the repository, also change its `version` in `licenses.conf`, and check that the tag still has the form of `tag`.
 
 ## Tests
 
