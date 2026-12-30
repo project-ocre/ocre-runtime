@@ -36,7 +36,7 @@ int ocre_ipc_address_parse(const char *text, struct ocre_ipc_address *address, s
 /**
  * @brief Check if nobody else can listen to what goes to this TCP address, because it does not leave the system
  *
- * This is only true for 127.0.0.1 and ::1. The meaning of a name can change.
+ * Check ocre_is_local_host().
  */
 bool ocre_ipc_address_is_loopback(const struct ocre_ipc_address *address);
 

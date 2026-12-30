@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 #include <netinet/in.h>
 #include <unistd.h>
 
+#include <ocre/local_host.h>
 #include <ocre/platform/local.h>
 
 #include "bridge.h"
@@ -194,6 +196,7 @@ static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ip
 /* Returns true if somebody else in the network could read what comes. The connection can also be a local one. */
 static bool is_public(const struct ocre_ipc_channel *channel)
 {
+	char address[INET6_ADDRSTRLEN];
 	struct sockaddr_storage peer = {.ss_family = AF_UNSPEC};
 	socklen_t len = sizeof(peer);
 
@@ -201,11 +204,16 @@ static bool is_public(const struct ocre_ipc_channel *channel)
 		return !channel->tls;
 	}
 
-	if (peer.ss_family == AF_INET) {
-		return ntohl(((const struct sockaddr_in *)&peer)->sin_addr.s_addr) >> 24 != 127;
+	if (peer.ss_family == AF_UNIX) {
+		return false;
 	}
 
-	return peer.ss_family != AF_UNIX;
+	const void *number = peer.ss_family == AF_INET6 ? (const void *)&((const struct sockaddr_in6 *)&peer)->sin6_addr
+							: (const void *)&((const struct sockaddr_in *)&peer)->sin_addr;
+
+	/* The client uses the same rule for the name or the address of the server */
+
+	return !inet_ntop(peer.ss_family, number, address, sizeof(address)) || !ocre_is_local_host(address);
 }
 
 static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *request, int64_t now)
