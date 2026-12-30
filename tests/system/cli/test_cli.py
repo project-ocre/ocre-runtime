@@ -2395,6 +2395,25 @@ class Containers(TestCase):
         self.ok("ocre start c")
         self.assertStatus("RUNNING", "c")
 
+    @needs("can_change_files")
+    @needs("can_signal_processes")
+    def test_failed_restart_in_log(self):
+        # The last try fails too. The reason has to be before the end of the log, or who follows it could miss it.
+        layers = os.path.join(target.workdir, "images", "layers")
+        moved = os.path.join(target.workdir, "layers")
+        self.ok("ocre run -d -n c --restart on-failure:1 cli wait")
+        processes = target.container_processes()
+        os.rename(layers, moved)
+        try:
+            for process in processes:
+                os.kill(process, signal.SIGKILL)
+            self.assertIn("Failed to start container 'c': ",
+                          self.ok("ocre logs -f c 2>&1", timeout=30))
+        finally:
+            os.rename(moved, layers)
+        with open(os.path.join(target.workdir, "containers", "c", "log"), "rb") as f:
+            self.assertEqual(b"\3" + bytes(7), f.read()[-8:])
+
     @needs("can_signal_processes")
     def test_current_directory(self):
         # The user can unmount or remove the directory where the command was typed

@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -25,25 +26,32 @@
 
 #include "output.h"
 
-#define LOG_FILE	   "log"
-#define OLD_LOG_FILE	   "log.old"
-#define FILE_MAX	   (CONFIG_OCRE_CONTAINER_LOG_SIZE / 2)
+#define LOG_FILE	    "log"
+#define OLD_LOG_FILE	    "log.old"
+#define FILE_MAX	    (CONFIG_OCRE_CONTAINER_LOG_SIZE / 2)
 
-#define FOLLOW_INTERVAL_MS 100
+#define FOLLOW_INTERVAL_MS  100
+
+/* How long the log of a container that is removed waits for who is following it, and how often to look */
+#define READERS_TIMEOUT_MS  3000
+#define READERS_INTERVAL_MS 10
 
 /* If poll() says that a pipe is writable, then this much does not block, unless somebody else also writes to it */
-#define CHUNK_SIZE	   4096
+#define CHUNK_SIZE	    4096
 
 /* How long to wait for a target that blocks anyway */
-#define WRITE_TIMEOUT_US   10000
+#define WRITE_TIMEOUT_US    10000
 
 /* A container can write all the time, but the supervisor also has to do other things */
-#define CHUNKS_PER_ROUND   16
+#define CHUNKS_PER_ROUND    16
 
 /* The streams of the container, and the messages, which are in the log as if they were from stderr */
-#define STREAM_COUNT	   2
-#define MESSAGES	   2
-#define INPUT_COUNT	   3
+#define STREAM_COUNT	    2
+#define MESSAGES	    2
+#define INPUT_COUNT	    3
+
+/* The last record, without data. Then the container does not start again by itself. */
+#define RECORD_END	    (STREAM_COUNT + 1)
 
 struct record {
 	uint32_t stream;
@@ -70,7 +78,8 @@ struct ocre_output {
 	const char *dir;
 	int log;
 	size_t log_size;
-	int messages; /* The end to write to */
+	bool incomplete; /* The last output is not in the log */
+	int messages;	 /* The end to write to */
 	bool do_not_wait;
 	struct input inputs[INPUT_COUNT];
 
@@ -100,66 +109,127 @@ static void close_fd(int *fd)
 	}
 }
 
+static bool is_valid(const struct record *record)
+{
+	return record->stream >= 1 && record->stream <= RECORD_END && record->len <= CHUNK_SIZE;
+}
+
+/* After a loss of power, the file can end with a part of a record, or with zeros. Returns where the last complete one
+ * ends, or negative if the file cannot be read.
+ */
+static off_t get_valid_size(int fd, off_t size)
+{
+	ssize_t len;
+	off_t offset = 0;
+	struct record record;
+
+	while ((len = pread(fd, &record, sizeof(record), offset)) == sizeof(record) && is_valid(&record) &&
+	       offset + (off_t)sizeof(record) + record.len <= size) {
+		offset += sizeof(record) + record.len;
+	}
+
+	return len < 0 ? -1 : offset;
+}
+
 static void open_log(struct ocre_output *output)
 {
 	struct stat st;
 	char *path = FILE_MAX > 0 ? log_path(output->dir, LOG_FILE) : NULL;
 
 	if (path) {
-		output->log = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-		output->log_size = output->log >= 0 && !fstat(output->log, &st) ? st.st_size : 0;
+		output->log = open(path, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	}
 
-		if (output->log < 0) {
-			perror("Failed to open the log of the container");
+	if (output->log >= 0 && fstat(output->log, &st)) {
+		close_fd(&output->log);
+	}
+
+	if (output->log >= 0) {
+		const off_t size = get_valid_size(output->log, st.st_size);
+
+		/* Otherwise, nobody could read what comes after it */
+
+		if (size < 0 || (size != st.st_size && ftruncate(output->log, size))) {
+			close_fd(&output->log);
 		}
+
+		output->log_size = size < 0 ? 0 : size;
+	}
+
+	/* Only once. This is also a message, so it comes back to the log. */
+
+	if (path && output->log < 0 && !output->incomplete) {
+		perror("Failed to open the log of the container");
+		output->incomplete = true;
 	}
 
 	free(path);
 }
 
 /* The current file becomes the old one. Who is reading them can continue. */
-static void rotate_log(struct ocre_output *output)
+static int rotate_log(struct ocre_output *output)
 {
 	char *path = log_path(output->dir, LOG_FILE);
 	char *old_path = log_path(output->dir, OLD_LOG_FILE);
+	const int rc = path && old_path ? rename(path, old_path) : -1;
 
-	close_fd(&output->log);
-
-	if (path && old_path && !rename(path, old_path)) {
+	if (!rc) {
+		close_fd(&output->log);
 		open_log(output);
 	}
 
 	free(path);
 	free(old_path);
+
+	return rc;
 }
 
-static void write_log(struct ocre_output *output, int input, const char *data, size_t len)
+static int append_record(struct ocre_output *output, int stream, const char *data, size_t len)
 {
-	struct record record = {.stream = input == 0 ? 1 : 2, .len = len};
+	struct record record = {.stream = stream, .len = len};
 	struct iovec iov[] = {{&record, sizeof(record)}, {(char *)data, len}};
 	const ssize_t size = sizeof(record) + len;
 
-	if (output->log >= 0 && output->log_size && output->log_size + size > FILE_MAX) {
-		rotate_log(output);
-	}
-
 	if (output->log < 0) {
-		return;
+		open_log(output);
 	}
 
-	/* If the disk is full, do not leave a partial record. The container goes on without a log. */
+	if (output->log < 0 || (output->log_size && output->log_size + size > FILE_MAX && rotate_log(output)) ||
+	    output->log < 0) {
+		return -1;
+	}
 
-	ssize_t written = writev(output->log, iov, 2);
+	const ssize_t written = writev(output->log, iov, 2);
 	if (written == size) {
 		output->log_size += size;
-		return;
+		return 0;
 	}
+
+	/* If the disk is full, do not leave a part of a record. If this fails, the next open_log() removes it. */
 
 	if (written > 0 && ftruncate(output->log, output->log_size)) {
-		perror("ftruncate");
+		close_fd(&output->log);
 	}
 
-	close_fd(&output->log);
+	return -1;
+}
+
+/* Say that something is missing, if this is so. Returns false if not even this can be written. */
+static bool complete_log(struct ocre_output *output)
+{
+	static const char text[] = "Some output of the container is missing here: the log could not be written\n";
+
+	output->incomplete = output->incomplete && append_record(output, 2, text, strlen(text));
+
+	return !output->incomplete;
+}
+
+/* If this fails, for example because the disk is full, the container goes on, and the log too as soon as possible */
+static void write_log(struct ocre_output *output, int input, const char *data, size_t len)
+{
+	if (FILE_MAX > 0 && complete_log(output)) {
+		output->incomplete = append_record(output, input == 0 ? 1 : 2, data, len) != 0;
+	}
 }
 
 static bool is_ready(int fd, short events)
@@ -434,6 +504,12 @@ struct ocre_output *ocre_output_open(const char *dir)
 
 	open_log(output);
 
+	/* At boot, the log goes on. Then whoever follows it must not take the end of the last run for the end. */
+
+	if (output->log_size) {
+		append_record(output, 1, NULL, 0);
+	}
+
 	return output;
 }
 
@@ -456,6 +532,10 @@ void ocre_output_reset(struct ocre_output *output)
 
 	free(path);
 	free(old_path);
+
+	/* What is missing was in the previous log */
+
+	output->incomplete = false;
 	open_log(output);
 }
 
@@ -613,6 +693,28 @@ void ocre_output_process(struct ocre_output *output)
 	process_terminal(output);
 }
 
+void ocre_output_end(struct ocre_output *output)
+{
+	if (FILE_MAX > 0) {
+		complete_log(output);
+		append_record(output, RECORD_END, NULL, 0);
+	}
+}
+
+void ocre_output_wait_for_readers(const struct ocre_output *output)
+{
+	const int fd = open(output->dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+	for (int ms = 0; fd >= 0 && ms < READERS_TIMEOUT_MS && flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK;
+	     ms += READERS_INTERVAL_MS) {
+		usleep(READERS_INTERVAL_MS * 1000);
+	}
+
+	if (fd >= 0) {
+		close(fd);
+	}
+}
+
 void ocre_output_close(struct ocre_output *output)
 {
 	for (int i = 0; i < INPUT_COUNT; i++) {
@@ -633,10 +735,23 @@ void ocre_output_close(struct ocre_output *output)
 
 struct reader {
 	int fd;
-	bool unread; /* Nobody reads the targets anymore */
+	bool unread;  /* Nobody reads the targets anymore */
+	bool ended;   /* The last record says that there is no other one */
+	bool invalid; /* The user knows that there is a damaged part */
 	off_t offset;
+	off_t end; /* Only the records before this */
 	int targets[STREAM_COUNT];
 };
+
+/* Read a file from its beginning */
+static void set_file(struct reader *reader, int fd, off_t end)
+{
+	close_fd(&reader->fd);
+	reader->fd = fd;
+	reader->invalid = false;
+	reader->offset = 0;
+	reader->end = end;
+}
 
 /* Print the complete records. Returns how many, or negative on failure. */
 static int print_records(struct reader *reader)
@@ -645,10 +760,25 @@ static int print_records(struct reader *reader)
 	struct record record;
 	char buffer[CHUNK_SIZE];
 
-	while (pread(reader->fd, &record, sizeof(record), reader->offset) == sizeof(record)) {
-		if (record.stream < 1 || record.stream > STREAM_COUNT || record.len > sizeof(buffer)) {
-			fprintf(stderr, "Invalid container log\n");
-			return -1;
+	while (reader->offset < reader->end &&
+	       pread(reader->fd, &record, sizeof(record), reader->offset) == sizeof(record)) {
+		if (!is_valid(&record)) {
+			/* There can still be another file. If the container starts again, this end is removed, and the
+			 * log goes on at the same place.
+			 */
+
+			if (!reader->invalid) {
+				fprintf(stderr, "A part of the container log is damaged\n");
+			}
+
+			reader->invalid = true;
+			break;
+		}
+
+		if (record.len > (uint64_t)(reader->end - reader->offset) - sizeof(record)) {
+			/* It was not complete when we started */
+
+			break;
 		}
 
 		if (pread(reader->fd, buffer, record.len, reader->offset + sizeof(record)) != (ssize_t)record.len) {
@@ -658,7 +788,7 @@ static int print_records(struct reader *reader)
 		}
 
 		for (size_t done = 0; done < record.len;) {
-			struct pollfd pfd = {.fd = reader->targets[record.stream - 1], .events = POLLOUT};
+			struct pollfd pfd = {.fd = reader->targets[record.stream == 1 ? 0 : 1], .events = POLLOUT};
 
 			/* The user can have set it to not block */
 
@@ -678,6 +808,7 @@ static int print_records(struct reader *reader)
 			done += written > 0 ? written : 0;
 		}
 
+		reader->ended = record.stream == RECORD_END;
 		reader->offset += sizeof(record) + record.len;
 		count++;
 	}
@@ -737,6 +868,83 @@ static bool has_supervisor(const char *dir)
 	return locked;
 }
 
+/* Print what is there now. A container can write faster than somebody reads it, so do not look for more. */
+static int print_until_now(struct reader *reader, const char *path, const char *old_path)
+{
+	int rc = 0;
+	int fds[2];
+	struct stat st[2] = {0};
+
+	/* In this order, as in open_next(). If both are the same file, the older one is gone. */
+
+	fds[1] = open(path, O_RDONLY | O_CLOEXEC);
+	fds[0] = open(old_path, O_RDONLY | O_CLOEXEC);
+
+	if (fds[0] >= 0 && fds[1] >= 0 && same_file(fds[0], fds[1])) {
+		close_fd(&fds[0]);
+	}
+
+	for (int i = 0; i < 2; i++) {
+		rc = fds[i] >= 0 && fstat(fds[i], &st[i]) ? -1 : rc;
+	}
+
+	for (int i = 0; i < 2; i++) {
+		if (rc || fds[i] < 0) {
+			close_fd(&fds[i]);
+			continue;
+		}
+
+		set_file(reader, fds[i], st[i].st_size);
+		rc = print_records(reader) < 0 ? -1 : 0;
+	}
+
+	return rc;
+}
+
+static bool is_removed(const char *dir)
+{
+	struct stat st;
+
+	return stat(dir, &st) && errno == ENOENT;
+}
+
+/* Print also what comes later, until the container does not start again */
+static int print_all(struct reader *reader, const char *dir, const char *path, const char *old_path)
+{
+	for (;;) {
+		/* Ask this first, because there can be more output until it stops */
+
+		const bool running = has_supervisor(dir);
+
+		int next = open_next(reader, path, old_path);
+
+		/* If there is a next file, then the current one does not grow anymore, and this gets the rest of it */
+
+		const int count = reader->fd >= 0 ? print_records(reader) : 0;
+		if (count < 0) {
+			close_fd(&next);
+			return -1;
+		}
+
+		if (next >= 0) {
+			set_file(reader, next, INT64_MAX);
+		} else if (!count && (!running || reader->ended)) {
+			break;
+		} else if (!count) {
+			usleep(FOLLOW_INTERVAL_MS * 1000);
+		}
+	}
+
+	/* If somebody has removed it before we have opened the last file, its end is missing */
+
+	if (reader->fd >= 0 && !reader->ended && is_removed(dir)) {
+		fprintf(stderr, "The container was removed before the end of its log was read\n");
+		return -1;
+	}
+
+	return 0;
+}
+
 int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd)
 {
 	int ret = -1;
@@ -744,40 +952,27 @@ int ocre_output_print(const char *dir, bool follow, int stdout_fd, int stderr_fd
 	char *path = log_path(dir, LOG_FILE);
 	char *old_path = log_path(dir, OLD_LOG_FILE);
 
-	if (!path || !old_path) {
-		goto finish;
+	/* As long as we have this lock, the supervisor does not remove the files. Check ocre_output_wait_for_readers().
+	 */
+
+	const int dir_fd = follow ? open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+
+	if (dir_fd >= 0) {
+		flock(dir_fd, LOCK_SH | LOCK_NB);
 	}
 
-	for (;;) {
-		/* Ask this first, because there can be more output until it stops */
-
-		bool running = follow && has_supervisor(dir);
-
-		int next = open_next(&reader, path, old_path);
-
-		/* If there is a next file, then the current one does not grow anymore, and this gets the rest of it */
-
-		int count = reader.fd >= 0 ? print_records(&reader) : 0;
-		if (count < 0) {
-			ret = reader.unread ? 0 : -1;
-			close_fd(&next);
-			goto finish;
-		}
-
-		if (next >= 0) {
-			close_fd(&reader.fd);
-			reader.fd = next;
-			reader.offset = 0;
-		} else if (!count && !running) {
-			break;
-		} else if (!count) {
-			usleep(FOLLOW_INTERVAL_MS * 1000);
-		}
+	if (path && old_path) {
+		ret = follow ? print_all(&reader, dir, path, old_path) : print_until_now(&reader, path, old_path);
 	}
 
-	ret = 0;
+	/* Then who has asked for it does not want more */
 
-finish:
+	ret = reader.unread ? 0 : ret;
+
+	if (dir_fd >= 0) {
+		close(dir_fd);
+	}
+
 	close_fd(&reader.fd);
 	free(path);
 	free(old_path);

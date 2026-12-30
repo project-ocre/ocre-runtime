@@ -1386,6 +1386,21 @@ void test_concurrent_boot(void)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 }
 
+/* The end of the last run is in its log. But now it runs again, and has not written anything yet. */
+void test_follow_log_after_boot(void)
+{
+	char output[256];
+	const struct ocre_container_args args = {.restart = "always"};
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, &args);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " shutdown", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " boot", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_INT(0, run("timeout 1 " OCRE_PATH " logs -f id; echo $?", output, sizeof(output)));
+	TEST_ASSERT_EQUAL_STRING("124\n", output);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+}
+
 void test_boot_with_invalid_container(void)
 {
 	char output[1024];
@@ -1785,6 +1800,7 @@ int main(void)
 	RUN_TEST(test_restart_after_crash);
 	RUN_TEST(test_restart_removed_while_waiting);
 	RUN_TEST(test_concurrent_boot);
+	RUN_TEST(test_follow_log_after_boot);
 	RUN_TEST(test_boot_with_invalid_container);
 	RUN_TEST(test_restart_invalid);
 	RUN_TEST(test_cli_auto_remove);

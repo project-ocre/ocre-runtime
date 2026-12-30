@@ -82,6 +82,24 @@ target_compile_definitions(test_execute PRIVATE
     CONFIG_OCRE_CONTAINER_INPUT
 )
 
+# The files are small, so that the tests fill them quickly
+ocre_add_unit_test(output
+    SOURCES
+        output.c
+        ../../../src/programs/common/output.c
+    LIBRARIES OcreCommon OcrePlatform
+    WRAP writev rename pread
+)
+
+target_include_directories(test_output PRIVATE
+    ../../../src/ocre/include
+    ../../../src/runtime/include
+)
+
+target_compile_definitions(test_output PRIVATE
+    CONFIG_OCRE_CONTAINER_LOG_SIZE=32768
+)
+
 ocre_add_unit_test(shared_heap
     SOURCES
         shared_heap.c
