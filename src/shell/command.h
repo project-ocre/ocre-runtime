@@ -35,6 +35,7 @@ struct ocre_shell_session {
 	const struct ocre_shell_io *io; /**< The terminal of the user */
 	const char *name;		/**< Of the program */
 	struct ocre_container **held;	/**< The container that the command uses. Released after the command. */
+	int *output_error; /**< Why a part of the output is missing, as in errno. 0 if everything was written. */
 };
 
 /** A command, or a group of commands */
@@ -153,15 +154,31 @@ void ocre_shell_message(const struct ocre_shell_session *session, const char *fo
  * ocre_shell_session. */
 void ocre_shell_print_warning(void *session, const char *text);
 
+/** What a command knows about its options. Another command in another shell cannot change it. */
+struct ocre_shell_options {
+	int index;	   /**< Of the next argument, as optind. Begin with 1. */
+	const char *value; /**< Of the last option, as optarg */
+	int unknown;	   /**< The last option that is not valid, as optopt */
+};
+
+/**
+ * @brief Get the next option of a command, as getopt() and getopt_long()
+ *
+ * @param letters The short options. They have to begin with "+:" for ocre_shell_invalid_option().
+ * @param long_options As for getopt_long(). NULL if there are none.
+ */
+int ocre_shell_next_option(struct ocre_shell_options *options, int argc, char **argv, const char *letters,
+			   const struct option *long_options);
+
 /**
  * @brief Tell the user which option is wrong
  *
- * @param opt What getopt() has returned: ':' if a value is missing, and '?' if there is no such option. The options of
- * the command have to begin with "+:" for this.
- * @param long_options The ones of getopt_long(), or NULL
+ * @param options What ocre_shell_next_option() has set
+ * @param opt What it has returned: ':' if a value is missing, and '?' if there is no such option
+ * @param long_options The same as for ocre_shell_next_option()
  */
-void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv,
-			       const struct option *long_options);
+void ocre_shell_invalid_option(const struct ocre_shell_session *session, const struct ocre_shell_options *options,
+			       int opt, char *const *argv, const struct option *long_options);
 
 /**
  * @brief Tell the user why a command has failed, and clear the error

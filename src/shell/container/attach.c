@@ -35,19 +35,16 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 	int opt;
 	const char *keys = NULL;
 
-	while ((opt = getopt_long(argc, argv, "+:", long_options, NULL)) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:", long_options)) != -1) {
 		if (opt == ':') {
 			ocre_shell_message(session, "Option '--detach-keys' needs a value\n\n");
 			return usage(session);
 		}
 
 		if (opt != OPTION_DETACH_KEYS) {
-			/* There is no character for a long option */
-
-			const char short_form[] = {'-', (char)optopt, '\0'};
-
-			ocre_shell_message(session, "Invalid option '%s'\n\n",
-					   optopt > 0 && optopt < OPTION_DETACH_KEYS ? short_form : argv[optind - 1]);
+			ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 			return usage(session);
 		}
 
@@ -56,7 +53,7 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 			return usage(session);
 		}
 
-		keys = optarg;
+		keys = given.value;
 	}
 
 	if (keys && !*keys) {
@@ -66,12 +63,12 @@ int ocre_shell_cmd_container_attach(const struct ocre_shell_session *session, in
 		return -1;
 	}
 
-	if (argc - optind != 1) {
+	if (argc - given.index != 1) {
 		ocre_shell_message(session, "'%s container attach' requires exactly one argument\n\n", session->name);
 		return usage(session);
 	}
 
-	const char *id = argv[optind];
+	const char *id = argv[given.index];
 
 	if (session->io->in < 0) {
 		ocre_shell_message(session, "It is not possible to attach to a container from here\n");

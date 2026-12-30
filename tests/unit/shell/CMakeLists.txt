@@ -12,6 +12,8 @@ ocre_add_unit_test(shell
         OcrePlatform
         OcreRuntime
         OcreCommon
+    WRAP
+        poll
 )
 
 # Only the headers of the Ocre Library. The functions are in fake_ocre.c.

@@ -111,23 +111,25 @@ int ocre_shell_cmd_image_pull(const struct ocre_shell_session *session, int argc
 	struct ocre_image_options options = {
 		.loaded = print_digest, .warning = ocre_shell_print_warning, .arg = (void *)session};
 
-	while ((opt = getopt_long(argc, argv, "+:", long_options, NULL)) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:", long_options)) != -1) {
 		if (opt == 'h') {
 			options.plain_http = true;
 		} else if (opt == 'p') {
-			options.platform = optarg;
+			options.platform = given.value;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv, long_options);
+			ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 			return usage_pull(session);
 		}
 	}
 
-	if (argc - optind != 1) {
+	if (argc - given.index != 1) {
 		ocre_shell_message(session, "'%s image pull' downloads one image\n\n", session->name);
 		return usage_pull(session);
 	}
 
-	return pull(session, argv[optind], &options);
+	return pull(session, argv[given.index], &options);
 }
 
 /* Login */
@@ -262,22 +264,24 @@ int ocre_shell_cmd_login(const struct ocre_shell_session *session, int argc, cha
 		argc--;
 	}
 
-	while ((opt = getopt_long(argc, argv, "+:u:", long_options, NULL)) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:u:", long_options)) != -1) {
 		if (opt == 'u') {
-			user = optarg;
+			user = given.value;
 		} else if (opt == 'p') {
 			from_input = true;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv, long_options);
+			ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 			return usage_login(session);
 		}
 	}
 
-	if (!registry && optind < argc) {
-		registry = argv[optind++];
+	if (!registry && given.index < argc) {
+		registry = argv[given.index++];
 	}
 
-	if (!registry || !user || optind < argc) {
+	if (!registry || !user || given.index < argc) {
 		ocre_shell_message(session, "'%s login' needs the user and the registry\n\n", session->name);
 		return usage_login(session);
 	}

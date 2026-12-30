@@ -26,21 +26,23 @@ int ocre_shell_cmd_container_logs(const struct ocre_shell_session *session, int 
 	int opt;
 	bool follow = false;
 
-	while ((opt = getopt(argc, argv, "+f")) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:f", NULL)) != -1) {
 		if (opt != 'f') {
-			ocre_shell_message(session, "Invalid option '-%c'\n\n", optopt);
+			ocre_shell_invalid_option(session, &given, opt, argv, NULL);
 			return usage(session);
 		}
 
 		follow = true;
 	}
 
-	if (argc - optind != 1) {
+	if (argc - given.index != 1) {
 		ocre_shell_message(session, "'%s container logs' requires exactly one argument\n\n", session->name);
 		return usage(session);
 	}
 
-	const char *id = argv[optind];
+	const char *id = argv[given.index];
 
 	if (follow && session->io->in < 0) {
 		ocre_shell_message(session, "It is not possible to follow the logs from here\n");

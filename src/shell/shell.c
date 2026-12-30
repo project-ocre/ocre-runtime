@@ -8,11 +8,13 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <getopt.h>
+#include <limits.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdbool.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/getopt.h>
 
 #include "command.h"
 
@@ -164,21 +166,41 @@ static bool has_unwanted_value(const char *argument, const struct option *long_o
 	return false;
 }
 
-void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt, char *const *argv,
-			       const struct option *long_options)
+int ocre_shell_next_option(struct ocre_shell_options *options, int argc, char **argv, const char *letters,
+			   const struct option *long_options)
 {
+	static const struct option none[] = {{NULL, 0, NULL, 0}};
+
+	/* Only this one reads the options in the same way in all the C libraries: it stops at the first argument that
+	 * is not an option, and it tells which one is wrong, also if it is a long one.
+	 */
+
+	const int opt = getopt_long(argc, argv, letters, long_options ? long_options : none, NULL);
+
+	ocre_platform_getopt_get(&options->index, &options->value, &options->unknown);
+
+	return opt;
+}
+
+void ocre_shell_invalid_option(const struct ocre_shell_session *session, const struct ocre_shell_options *options,
+			       int opt, char *const *argv, const struct option *long_options)
+{
+	const int index = options->index;
+	const int unknown = options->unknown;
+
 	/* A long option has a value from another command, or none */
 
-	const char short_form[] = {'-', (char)optopt, '\0'};
-	const char *last = argv[optind - 1];
+	const char short_form[] = {'-', (char)unknown, '\0'};
+	const char *last = argv[index - 1];
 
 	/* After an option such as -x in -xy, the next argument is still this one */
 
-	const char *next = argv[optind];
-	const char *option = optopt > 0 && next && next[0] == '-' && next[1] != '-' ? strchr(next, optopt) : NULL;
+	const char *next = argv[index];
+	const char *option = unknown > 0 && next && next[0] == '-' && next[1] != '-' ? strchr(next, unknown) : NULL;
 	const bool is_inside = option && option[1];
-	const bool is_long = optopt <= 0 || (!strncmp(last, "--", strlen("--")) &&
-					     (!is_inside || has_unwanted_value(last, long_options)));
+	const bool is_long =
+		unknown <= 0 || unknown > CHAR_MAX ||
+		(!strncmp(last, "--", strlen("--")) && (!is_inside || has_unwanted_value(last, long_options)));
 
 	ocre_shell_message(session, opt == ':' ? "Option '%s' needs a value\n\n" : "Invalid option '%s'\n\n",
 			   is_long ? last : short_form);
@@ -199,13 +221,22 @@ static int run(const struct ocre_shell_session *session, int (*func)(const struc
 
 	ocre_container_release(*session->held);
 
+	/* A script would take a part of a list for all of it */
+
+	if (!rc && *session->output_error) {
+		ocre_shell_message(session, "Failed to write the output: %s\n", strerror(*session->output_error));
+		rc = -1;
+	}
+
 	return rc < 0 ? OCRE_SHELL_FAILED : rc;
 }
 
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[])
 {
 	struct ocre_container *held = NULL;
-	const struct ocre_shell_session arguments = {.context = ctx, .io = io, .name = argv[0], .held = &held};
+	int output_error = 0;
+	const struct ocre_shell_session arguments = {
+		.context = ctx, .io = io, .name = argv[0], .held = &held, .output_error = &output_error};
 	const struct ocre_shell_session *session = &arguments;
 
 	/* The commands use getopt() for their own options. This does not, because on Zephyr it is not possible to begin

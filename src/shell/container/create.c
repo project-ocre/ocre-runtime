@@ -151,7 +151,9 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	size_t no_needs_count = 0;
 
 	int opt;
-	while ((opt = getopt_long(argc, argv, "+:dD:e:ik:n:r:v:", long_options, NULL)) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:dD:e:ik:n:r:v:", long_options)) != -1) {
 		switch (opt) {
 			case 'd': {
 				if (detached) {
@@ -190,17 +192,18 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				restart = optarg;
+				restart = given.value;
 				continue;
 			}
 			case OPTION_PULL: {
-				if (strcmp(optarg, "missing") && strcmp(optarg, "always") && strcmp(optarg, "never")) {
-					ocre_shell_message(session, "Invalid value of '--pull': '%s'\n\n", optarg);
+				if (strcmp(given.value, "missing") && strcmp(given.value, "always") &&
+				    strcmp(given.value, "never")) {
+					ocre_shell_message(session, "Invalid value of '--pull': '%s'\n\n", given.value);
 					usage(session, argv[0]);
 					goto cleanup;
 				}
 
-				policy = optarg;
+				policy = given.value;
 				continue;
 			}
 			case OPTION_ENTRYPOINT: {
@@ -210,11 +213,11 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				entrypoint = optarg;
+				entrypoint = given.value;
 				continue;
 			}
 			case OPTION_NO_NEED: {
-				no_needs[no_needs_count++] = optarg;
+				no_needs[no_needs_count++] = given.value;
 				continue;
 			}
 			case 'n': {
@@ -224,11 +227,11 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				if (!ocre_shell_check_name(session, "container ID", optarg)) {
+				if (!ocre_shell_check_name(session, "container ID", given.value)) {
 					goto cleanup;
 				}
 
-				container_id = optarg;
+				container_id = given.value;
 				continue;
 			}
 			case 'r': {
@@ -238,35 +241,37 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 					goto cleanup;
 				}
 
-				runtime = optarg;
+				runtime = given.value;
 				continue;
 			}
 			case 'v': {
-				const char *error = ocre_check_mount(optarg);
+				const char *error = ocre_check_mount(given.value);
 				if (error) {
-					ocre_shell_message(session, "Invalid mount format: '%s': %s\n", optarg, error);
+					ocre_shell_message(session, "Invalid mount format: '%s': %s\n", given.value,
+							   error);
 					goto cleanup;
 				}
 
-				mounts[mounts_count++] = optarg;
+				mounts[mounts_count++] = given.value;
 				continue;
 			}
 			case 'D': {
-				const char *error = ocre_check_device(optarg);
+				const char *error = ocre_check_device(given.value);
 				if (error) {
-					ocre_shell_message(session, "Invalid device format: '%s': %s\n", optarg, error);
+					ocre_shell_message(session, "Invalid device format: '%s': %s\n", given.value,
+							   error);
 					goto cleanup;
 				}
 
-				devices[devices_count++] = optarg;
+				devices[devices_count++] = given.value;
 				continue;
 			}
 			case 'k': {
-				capabilities[capabilities_count++] = optarg;
+				capabilities[capabilities_count++] = given.value;
 				continue;
 			}
 			case 'e': {
-				environment[environment_count] = optarg;
+				environment[environment_count] = given.value;
 
 				if (add_own_value(&environment[environment_count++], &values)) {
 					ocre_shell_message(session, "Not enough memory for the options\n");
@@ -276,34 +281,27 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				continue;
 			}
 			default: {
-				/* There is no character for the long options */
-
-				const char short_form[] = {'-', (char)optopt, '\0'};
-				const char *name = optopt > 0 && optopt < OPTION_RM ? short_form : argv[optind - 1];
-
-				ocre_shell_message(session,
-						   opt == ':' ? "Option '%s' needs a value\n" : "Invalid option '%s'\n",
-						   name);
+				ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 				goto cleanup;
 			}
 		}
 	}
 
-	if (optind >= argc) {
+	if (given.index >= argc) {
 		ocre_shell_message(session, "'%s container %s' requires at least one non option argument\n\n",
 				   session->name, argv[0]);
 		usage(session, argv[0]);
 		goto cleanup;
 	}
 
-	if (ocre_shell_pull_for_container(session, policy, argv[optind])) {
+	if (ocre_shell_pull_for_container(session, policy, argv[given.index])) {
 		goto cleanup;
 	}
 
 	const struct ocre_container_args arguments = {
 		.runtime = runtime,
 		.entrypoint = entrypoint,
-		.argv = (const char **)&argv[optind + 1],
+		.argv = (const char **)&argv[given.index + 1],
 		.capabilities = capabilities,
 		.envp = environment,
 		.mounts = mounts,
@@ -317,8 +315,8 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	};
 
 	struct ocre_error error;
-	struct ocre_container *container = ocre_context_create_container(session->context, argv[optind], container_id,
-									 detached, &arguments, &error);
+	struct ocre_container *container = ocre_context_create_container(session->context, argv[given.index],
+									 container_id, detached, &arguments, &error);
 
 	if (!container || ocre_context_hold_container(session->context, container)) {
 		/* Without an error, somebody else was faster */

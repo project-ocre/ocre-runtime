@@ -64,25 +64,27 @@ int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc
 		.loaded = print_loaded, .warning = ocre_shell_print_warning, .arg = (void *)session};
 	struct ocre_error error;
 
-	while ((opt = getopt_long(argc, argv, "+:i:t:", long_options, NULL)) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:i:t:", long_options)) != -1) {
 		if (opt == 'i') {
-			file = optarg;
+			file = given.value;
 		} else if (opt == 't') {
-			name = optarg;
+			name = given.value;
 		} else if (opt == 'p') {
-			options.platform = optarg;
+			options.platform = given.value;
 		} else {
-			ocre_shell_invalid_option(session, opt, argv, long_options);
+			ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 			return usage_load(session);
 		}
 	}
 
-	if (argc - optind > (file ? 0 : 1)) {
+	if (argc - given.index > (file ? 0 : 1)) {
 		ocre_shell_message(session, "'%s image load' loads one file\n\n", session->name);
 		return usage_load(session);
 	}
 
-	file = optind < argc ? argv[optind] : file;
+	file = given.index < argc ? argv[given.index] : file;
 
 	if (file && is_url(file)) {
 		return ocre_context_download_image(session->context, file, name, session->io->err, &options, &error)
@@ -185,23 +187,25 @@ int ocre_shell_cmd_image_save(const struct ocre_shell_session *session, int argc
 	const char *file = NULL;
 	struct ocre_error error;
 
-	while ((opt = getopt(argc, argv, "+:o:")) != -1) {
+	struct ocre_shell_options given = {.index = 1};
+
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:o:", NULL)) != -1) {
 		if (opt != 'o') {
-			ocre_shell_invalid_option(session, opt, argv, NULL);
+			ocre_shell_invalid_option(session, &given, opt, argv, NULL);
 			return usage_save(session);
 		}
 
-		file = optarg;
+		file = given.value;
 	}
 
-	if (optind >= argc) {
+	if (given.index >= argc) {
 		ocre_shell_message(session, "'%s image save' requires at least one image\n\n", session->name);
 		return usage_save(session);
 	}
 
 	/* The arguments of a program end with NULL */
 
-	const char *const *names = (const char *const *)&argv[optind];
+	const char *const *names = (const char *const *)&argv[given.index];
 
 	if (file) {
 		return save_to_file(session, names, file);

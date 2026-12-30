@@ -819,6 +819,19 @@ class General(TestCase):
             self.fails(f"ocre {command} c", "does not take arguments")
             self.assertIn(f"  {command} ", first.run("ocre help")[0])
 
+    @needs("can_signal_processes")
+    def test_full_disk(self):
+        # A script must not take a part of a list for all of it
+        self.ok("ocre create -d -n c cli wait")
+        for command in ("version", "ps", "ps --porcelain", "images", "image ls --porcelain", "volume ls"):
+            with self.subTest(command):
+                self.fails(f"ocre {command} > /dev/full",
+                           "Failed to write the output: No space left on device")
+        for command in ("save cli", "save -o /dev/full cli"):
+            with self.subTest(command):
+                self.fails(f"ocre {command} > /dev/full",
+                           "No space left on device")
+
     def test_invalid_commands(self):
         cases = {
             "ocre nothing": "ocre nothing'\n",
@@ -839,7 +852,8 @@ class General(TestCase):
             "ocre ps a b": "requires at most one argument",
             "ocre images a b": "requires at most one argument",
             "ocre image rm": "requires at least one argument",
-            "ocre logs -x c": "Invalid option",
+            "ocre logs -x c": "Invalid option '-x'",
+            "ocre logs --all c": "Invalid option '--all'",
             "ocre logs -f": "requires exactly one argument",
             "ocre attach --nothing c": "Invalid option",
             "ocre attach --detach-keys": "Option '--detach-keys' needs a value",
@@ -1416,6 +1430,21 @@ class Registries(TestCase):
         # Only Linux shows the progress
         self.assertEqual(f"{digest}\n", re.sub(
             r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
+
+    @needs("has_two_terminals")
+    def test_command_in_another_terminal(self):
+        # On Zephyr, all the shells share the variables with the position of the arguments. The other command must not
+        # change them while this one downloads.
+        results = []
+        self.use_http()
+        self.registry.before_content = lambda: results.append(
+            second.run("ocre ps"))
+        self.ok(f"ocre run -d -n c {self.name} out one", timeout=60)
+        self.assertEqual([("ID\tSTATUS\tIMAGE\n", True)], results)
+        self.assertEqual("one\n", self.ok("ocre logs -f c"))
+        self.assertEqual(self.name, self.containers()["c"][1])
+        # Otherwise the image stays for the next test
+        self.ok("ocre rm c")
 
     def assertRefused(self, reason, name=None):
         name = name or self.name
