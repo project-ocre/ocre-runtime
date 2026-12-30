@@ -332,8 +332,10 @@ def join_images(*files):
             file.write(data)
             file.flush()
             other = ocre_image.Layout.read(file.name)
-        layout.blobs.update(other.blobs)
-        layout.images += other.images
+        for image in other.images:
+            for part in other.walk(image):
+                layout.add(part["mediaType"], other.blobs[part["digest"]])
+            layout.images.append(image)
     return layout.to_bytes()
 
 
