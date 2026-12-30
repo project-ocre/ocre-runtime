@@ -18,7 +18,7 @@ The CI builds and tests every change with [GitHub Actions](https://docs.github.c
 - For each [release](Release.md), before its draft.
 - When somebody starts it from the "Actions" tab, or with `gh workflow run main.yml --ref <branch>`. This also builds the images of the Devcontainers again.
 
-A new commit in a pull request cancels the run of the previous one. On `main`, the next run waits instead, because the current one could have to build the [images of the Devcontainers](#images-of-the-devcontainers). If more pushes arrive in the meantime, only the last one waits, and GitHub cancels the others. So not every commit of `main` has a run. A complete run takes about 15 minutes.
+A new commit in a pull request cancels the run of the previous one. On `main`, the next run waits instead, because the current one could have to build the [images of the Devcontainers](#images-of-the-devcontainers), and the next one would have to begin again. If more pushes arrive in the meantime, only the last one waits, and GitHub cancels the others. So not every commit of `main` has a run. A complete run takes about half an hour.
 
 `main.yml` calls each of the other workflows itself, with `workflow_call`. The diagram shows the order: a workflow starts when the one on its left has finished. For example, `linux.yml` waits for `devcontainer-linux.yml`, because it runs in that image.
 
@@ -59,7 +59,7 @@ They are in `.github/workflows`:
 | Workflow | What it does |
 |----------|--------------|
 | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
-| `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md), for a [release](Release.md#test-the-scripts), and for the trusted certificates |
+| `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md), for a [release](Release.md#test-the-scripts) and for the images of the Devcontainers, for the [documentation](RenderDocs.md#text-for-some-readers), and for the trusted certificates |
 | `docs.yml` | [Renders the documentation](RenderDocs.md), and builds the [manual pages](RenderDocs.md#manual-pages). It also checks the comments in the [internal headers](RenderDocs.md#internal-functions) |
 | `linux.yml` | Seven jobs. **Library:** unit tests, system tests of the library, both also with the sanitizer for [data races](tests/README.md#sanitizers), leaks, and the `mini`, `custom-runtime` and `demo` samples. It also checks that the [programs of the tests](tests/SystemTests.md#programs-for-the-containers) match their headers. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/EndToEndTests.md), with and without the sanitizer. **Daemon over TCP:** the end-to-end tests [over the network](tests/EndToEndTests.md#on-linux), without and with a key. **Pins:** the ones for the devices, with the [pins of the kernel](tests/EndToEndTests.md#pins-on-linux). **Coverage:** the same tests again, to measure which lines they execute. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
 | `packages.yml` | Builds the [packages for Linux](../using/Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
@@ -84,18 +84,19 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 
 | Check | Workflow |
 |-------|----------|
-| `Linux devcontainer`, `NuttX devcontainer` or `Zephyr devcontainer`, with `Necessary?`, `Build and push` or `Docker manifest` | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` or `devcontainer-zephyr.yml` |
+| `Linux devcontainer`, `NuttX devcontainer` or `Zephyr devcontainer`, with `Necessary?`, `Build and push`, or `Docker manifest` | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` or `devcontainer-zephyr.yml` |
 | `Formatting checks / Formatting checks` | `formatting-checks.yml` |
 | `Documentation / Render` | `docs.yml` |
 | `Linux`, with `Library`, `Daemon`, `Daemon over TCP`, `Daemonless`, `Pins`, `Static analysis` or `Coverage` | `linux.yml` |
 | `Packages / Build and test`, for each format and architecture | `packages.yml` |
 | `OCI image / Build and test`, for each architecture and for Docker and Podman. `OCI image / Publish`, only for a release | `oci-image.yml` |
-| `NuttX / Build`, for each board. `NuttX / Run`, for `mini` and `demo` in the simulator | `nuttx.yml` |
+| `NuttX / Build`, for each board. `NuttX / Run`, for `mini` and `demo` in the simulator. `NuttX / Command Line (..., as published)`, for the `firmware` that users get | `nuttx.yml` |
 | `NuttX System Tests / Build and Run System Tests`, for each board and its suites | `nuttx-systests.yml` |
 | `Zephyr workspace / Download` | `zephyr-workspace.yml` |
-| `Zephyr / Build`, for each board. `Zephyr / Run`, for each sample | `zephyr.yml` |
+| `Zephyr / Build`, for each board. `Zephyr / Run`, for each sample. `Zephyr / Command Line (..., as published)`, for the `firmware` that users get | `zephyr.yml` |
 | `Zephyr System Tests`, with `Build and Run System Tests` or `Command Line`, for each board | `zephyr-systests.yml` |
 | `Coverage / Report` | `coverage.yml` |
+| `Tags of the devcontainers`, only on `main` | `main.yml` |
 
 The runs of the two workflows for a release have these jobs:
 
@@ -132,7 +133,7 @@ The workflows of the tests, except `docs.yml`, `packages.yml` and `oci-image.yml
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx`, for x86-64 and Arm
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr`, only for x86-64
 
-They are only built if a pull request changes one of these files. Otherwise, the workflows use the tag `latest`.
+Each one is built from these files:
 
 | Image | Files |
 |-------|-------|
@@ -140,7 +141,19 @@ They are only built if a pull request changes one of these files. Otherwise, the
 | NuttX | `.devcontainer/nuttx/Dockerfile` |
 | Zephyr | `.devcontainer/zephyr/Dockerfile` and `west.yml` |
 
-The new image has the commit as its tag, and only this run uses it. When the change is in `main`, it is built again as `latest`. A pull request from a fork is not allowed to write to the registry, so a change in these files has to come from a branch in the main repository.
+`scripts/devcontainer_tag.sh` decides which image a run uses. An image of `main` has the hash of its files as its tag, such as `files-0123...`:
+
+| The files | What a run does |
+|-----------|-----------------|
+| There is an image for them | It uses this image. Nothing is built |
+| There is none, on `main` | It builds the image, with the hash as its tag. So it does not matter if an earlier run was cancelled |
+| There is none, on another branch or in a pull request | It builds an image with the commit as its tag, and only this run uses it |
+
+If somebody starts the workflow by hand, it always builds the images again, for example to get newer packages. Their tag is the number of the run, such as `run-0123...`. A [release](Release.md) does the same. If the registry does not answer, the run fails.
+
+At the end of a run on `main`, if everything has passed, the job `Tags of the devcontainers` gives the images that somebody has built by hand the hash of their files. So from then on, all the runs use them. If a test fails, nothing changes for the others. An image that was missing already has its hash, also if a test fails: without it, the next run would have to build the same image again. The job also moves the tag `latest`, which is only for the people who use the images without the workflows. If this job fails, the run is still a success. Then use "Re-run failed jobs".
+
+A pull request from a fork is not allowed to write to the registry, so a change in these files has to come from a branch in the main repository.
 
 ## Change a workflow
 

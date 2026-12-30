@@ -54,12 +54,13 @@ jobs:
   source:
     name: Source code
     timeout-minutes: 30
+    # After the tests, because they can build the image
     needs:
-      - check
-    if: ${{ !cancelled() && needs.check.result != 'failure' }}
+      - tests
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/${{ github.repository }}/devcontainer-linux:latest
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ needs.tests.outputs.linux-devcontainer-tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6

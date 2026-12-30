@@ -56,13 +56,13 @@ It takes the version from `src/common/version.h`, and then:
 
 1. It checks that the version is new, and that the changelog is correct.
 2. It runs all the tests, as for a pull request. It also builds the [images of the Devcontainers](GithubWorkflows.md#images-of-the-devcontainers) again, because it was started by hand.
-3. It creates the archive with the source code, and builds Ocre from it.
+3. After the tests, it creates the archive with the source code, and builds Ocre from it, in the same image.
 4. It creates the archives with the firmware, from what the tests have built.
 5. It creates a **draft** of the release with all the [files](#the-files). Only the people who can write to the repository can see it.
 
 If something fails, there is no draft and no tag. Fix it in `main`, and start the workflow again.
 
-To try the workflow, start it from another branch. It does the same, but does not check the version and does not create a draft.
+To try the workflow, start it from another branch. It does the same, but does not check the version and does not create a draft. The images that it builds are only for this run.
 
 ## 4. Look at the draft
 
@@ -169,7 +169,7 @@ scripts/source_archive.sh /tmp/release
 
 ## Test the scripts
 
-This tests the scripts of the release without GitHub, in a few seconds. CI does it too:
+This tests the scripts of the release without GitHub, in a few seconds. It also tests the one for the [images of the Devcontainers](GithubWorkflows.md#images-of-the-devcontainers). CI does it too:
 
 ```sh
 python3 tests/release/test_release.py

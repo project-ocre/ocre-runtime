@@ -51,7 +51,7 @@ jobs:
 
       - name: Report code coverage
         if: github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@v3
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
           GITHUB_TOKEN: ${{ secrets.TOKEN_WRITE_PR }}
           path: coverage/summary.md
