@@ -1690,7 +1690,10 @@ static void run_random(const char *image, int seed, int calls, const char *mode)
 		.devices = LIST("/null=null", "/tick=timer", read_only_device, "/net=net"),
 	};
 	struct ocre_container *container = create(image, &args);
-	const int64_t end = ocre_vfs_now() + INT64_C(60) * 1000000000;
+
+	/* Only to find a container that hangs. In QEMU, three threads can need minutes if the computer is busy. */
+
+	const int64_t end = ocre_vfs_now() + INT64_C(300) * 1000000000;
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
