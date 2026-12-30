@@ -327,7 +327,8 @@ class DevcontainerTagTest(Test):
         for answer in ("manifest unknown", "no such manifest: registry/image", "name unknown: not there",
                        "denied: denied"):
             (self.registry / "answer").write_text(f"{answer}\n")
-            self.assertEqual({"tag": files, "files": files, "build": "true"}, self.tag())
+            self.assertEqual({"tag": files, "files": files,
+                             "build": "true"}, self.tag())
 
         # Another branch must never change what main uses
         self.assertEqual({"tag": "def", "files": files, "build": "true"},
@@ -352,7 +353,8 @@ class DevcontainerTagTest(Test):
         self.write(self.root / "bin/gh", "#!/bin/sh\necho newest\n")
         (self.root / "bin/gh").chmod(0o755)
         before = self.environment
-        self.environment = {**before, "GITHUB_REPOSITORY": "o/r", **environment}
+        self.environment = {
+            **before, "GITHUB_REPOSITORY": "o/r", **environment}
         try:
             self.run_script("devcontainer_publish.sh", "registry/image", *tags)
         finally:
@@ -366,8 +368,10 @@ class DevcontainerTagTest(Test):
         self.assertEqual(f"{latest} -t registry/image:files-1 registry/image:run-42\n",
                          self.publish("run-42", "files-1"))
         # An old run that somebody starts again
-        self.assertEqual("", self.publish("run-42", "files-1", GITHUB_RUN_ATTEMPT="2"))
-        self.assertIn(latest, self.publish("run-42", "files-1", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="newest"))
+        self.assertEqual("", self.publish(
+            "run-42", "files-1", GITHUB_RUN_ATTEMPT="2"))
+        self.assertIn(latest, self.publish("run-42", "files-1",
+                      GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="newest"))
 
     def test_missing_file(self):
         self.run_script("devcontainer_tag.sh", "registry/image",
@@ -391,7 +395,8 @@ class StaticAnalysisTest(unittest.TestCase):
                 shown = "".join(f"{line}\n" for line in message)
                 self.assertEqual(shown, self.filter(*message))
                 self.assertEqual("", self.filter(*theirs))
-                self.assertEqual(shown, self.filter(*theirs, *message, *theirs))
+                self.assertEqual(shown, self.filter(
+                    *theirs, *message, *theirs))
 
     def test_stopped(self):
         self.assertIn("has not checked the complete file", self.filter(

@@ -51,7 +51,8 @@ ERROR_FOUND=0
 echo "Checking $FILE_COUNT files with $(cppcheck --version)."
 
 # With "information", it also tells which cppcheck-suppress comments are not needed anymore
-# Without __GNUC__, it cannot read the headers of the runtime engine, and does not report what it finds in them
+# cppcheck knows no macros of the compiler. Without __GNUC__, it cannot read the headers of the runtime engine, and without
+# a processor, one of them has an #error. The processor does not matter for our code.
 #
 # These checks are disabled, because they do not find bugs:
 # - constParameterPointer: the parameters of our API and of the commands of the shell
@@ -59,9 +60,14 @@ echo "Checking $FILE_COUNT files with $(cppcheck --version)."
 # - checkersReport: it is only a summary
 # - readdirCalled: readdir_r() is deprecated, and nobody shares a directory stream
 # - usleepCalled: usleep() does what we need
-cppcheck -q -j "$JOBS" --error-exitcode=1 --inline-suppr \
+#
+# The messages about code that is not ours are removed below, and not with --suppress. This would also hide that cppcheck
+# has stopped in one of its headers, and then nothing in our file is checked.
+cppcheck -q -j "$JOBS" --inline-suppr \
     --project="$DATABASE_DIR/compile_commands.json" \
-    -D__GNUC__ \
+    -D__GNUC__ -DBUILD_TARGET_X86_64 \
+    --template='cppcheck: {file}:{line}:{column}: {severity}: {message} [{id}]\n{code}' \
+    --template-location='  {file}:{line}:{column}: note: {info}\n{code}' \
     --library=posix \
     --check-level=exhaustive \
     --enable=warning,style,performance,portability,information,missingInclude \
@@ -70,10 +76,13 @@ cppcheck -q -j "$JOBS" --error-exitcode=1 --inline-suppr \
     --suppress=checkersReport \
     --suppress=readdirCalled \
     --suppress=usleepCalled \
-    "--suppress=*:*/wasm-micro-runtime/*" \
-    "--suppress=*:*/core_json/*" \
-    "--suppress=*:*/miniz/*" \
-    "--suppress=*:*/p256-m/*" || ERROR_FOUND=1
+    2> "$BUILD_DIR/cppcheck.err" || ERROR_FOUND=1
+
+awk -f "$ROOT_DIR/scripts/cppcheck_filter.awk" "$BUILD_DIR/cppcheck.err" > "$BUILD_DIR/cppcheck.log"
+if [ -s "$BUILD_DIR/cppcheck.log" ]; then
+    cat "$BUILD_DIR/cppcheck.log"
+    ERROR_FOUND=1
+fi
 
 echo "Checking $FILE_COUNT files with clang-tidy $(clang-tidy --version | grep -o 'version .*')."
 

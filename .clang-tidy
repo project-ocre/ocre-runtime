@@ -24,5 +24,5 @@ ExtraArgs:
   - -Wno-unused-parameter
 WarningsAsErrors: '*'
 # Our headers, but not the ones of uthash
-HeaderFilterRegex: '/src/(common|ipc/include|ocre|platform|programs|runtime|samples|shell)/'
+HeaderFilterRegex: '/src/(common|ipc/include|ocre|platform|programs|runtime|samples|shell|vfs)/'
 ...
