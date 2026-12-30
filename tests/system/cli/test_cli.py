@@ -1070,6 +1070,8 @@ class Images(TestCase):
     @needs("has_network")
     def test_prune(self):
         self.addCleanup(load_program)
+        # A board keeps its images, so there can be one of an earlier run
+        self.ok("ocre image prune")
         self.assertEqual("0 images, 0 B\n", self.ok("ocre image prune"))
         self.ok("ocre run -d -n c cli wait")
         old, _ = digest_of_image(images["cli.tar"])

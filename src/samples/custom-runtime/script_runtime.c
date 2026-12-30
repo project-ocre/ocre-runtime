@@ -6,6 +6,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdbool.h>
@@ -72,9 +73,17 @@ static int run(struct script *script)
 		return OCRE_W_EXITCODE(0, OCRE_SIGNAL_ABORT);
 	}
 
-	while (!killed_within(script, 0) && ftell(script->image) < script->end &&
-	       fgets(line, sizeof(line), script->image)) {
-		bool too_long = !strchr(line, '\n') && !feof(script->image);
+	while (!killed_within(script, 0)) {
+		/* What comes after the script is not a part of it */
+
+		const long left = script->end - ftell(script->image);
+
+		if (left <= 0 ||
+		    !fgets(line, left < (long)sizeof(line) ? (int)left + 1 : (int)sizeof(line), script->image)) {
+			break;
+		}
+
+		bool too_long = !strchr(line, '\n') && !feof(script->image) && ftell(script->image) < script->end;
 
 		if (!too_long && !strncmp(line, "echo ", strlen("echo "))) {
 			if (!print(script->stdout_fd, line + strlen("echo "))) {
@@ -190,7 +199,7 @@ static void *script_create(const struct ocre_runtime_create_args *args)
 	/* The file has more than the script. The path is not valid after we return. */
 
 	script->start = args->img_offset;
-	script->end = args->img_offset + args->img_size;
+	script->end = args->img_size ? (long)(args->img_offset + args->img_size) : LONG_MAX; /* 0 is up to its end */
 	script->image = fopen(args->img_path, "r");
 	if (!script->image) {
 		ocre_error_set(args->error, errno == ENOENT ? OCRE_ERROR_NOT_FOUND : OCRE_ERROR_FAILED,

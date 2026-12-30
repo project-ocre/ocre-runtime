@@ -60,6 +60,24 @@ static struct ocre_context *context;
 /* The supervisors are forks of this process, so they can use the same clock. It stops at this time, if there is one. */
 static int64_t *clock_stop;
 
+#define LAYERS WORKDIR "/images/layers"
+
+static bool images_are_hidden;
+
+/* An image cannot be removed while a container uses it. So this is what happens if the disk loses its files. */
+static void hide_images(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, rename(LAYERS, WORKDIR "/layers"));
+	images_are_hidden = true;
+}
+
+static void show_images(void)
+{
+	images_are_hidden = false;
+	rmdir(LAYERS);
+	TEST_ASSERT_EQUAL_INT(0, rename(WORKDIR "/layers", LAYERS));
+}
+
 void setUp(void)
 {
 	context = ocre_create_context(NULL, NULL);
@@ -72,6 +90,12 @@ void tearDown(void)
 	if (clock_stop) {
 		munmap(clock_stop, sizeof(*clock_stop));
 		clock_stop = NULL;
+	}
+
+	/* If the test has failed in the meantime. Otherwise, the next ones would have no images. */
+
+	if (images_are_hidden) {
+		show_images();
 	}
 
 	ocre_destroy_context(context);
@@ -645,20 +669,6 @@ void test_command_killed_while_starting(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
-}
-
-#define LAYERS WORKDIR "/images/layers"
-
-/* An image cannot be removed while a container uses it. So this is what happens if the disk loses its files. */
-static void hide_images(void)
-{
-	TEST_ASSERT_EQUAL_INT(0, rename(LAYERS, WORKDIR "/layers"));
-}
-
-static void show_images(void)
-{
-	rmdir(LAYERS);
-	TEST_ASSERT_EQUAL_INT(0, rename(WORKDIR "/layers", LAYERS));
 }
 
 void test_start_fails(void)
