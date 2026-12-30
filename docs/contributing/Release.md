@@ -131,7 +131,11 @@ Do the same for the [images of the samples](#the-images-of-the-samples) and of t
 
 The programs for the tests are in `ghcr.io/project-ocre/testing`, with the same tags. None of these images is signed yet.
 
-So release `ocre-sdk` before Ocre, and then check the first command of the [quick start](../using/QuickStart.md#linux) on a computer that is not logged in.
+So release `ocre-sdk` before Ocre. Then this has to work with the new Ocre, on a computer that is not logged in:
+
+```sh
+ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
+```
 
 ## The files
 

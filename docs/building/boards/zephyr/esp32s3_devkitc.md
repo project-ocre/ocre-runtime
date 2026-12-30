@@ -139,7 +139,8 @@ west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zeph
 After you flash it and connect to the network:
 
 ```
-ocre:~$ ocre load https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.tar
+ocre:~$ ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+ocre:~$ ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 ### Save the password

@@ -140,7 +140,8 @@ west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -
 After you flash it and connect to the network:
 
 ```
-ocre:~$ ocre load https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.tar
+ocre:~$ ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+ocre:~$ ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 It takes less than a second to connect to each server. `ghcr.io` has two: one for the list of what is in the image, and one for the program. Other registries have a third one, which gives the permission to read it. The download of 150 KB takes about 9 seconds. The [memory](#memory) for it is in the internal RAM.

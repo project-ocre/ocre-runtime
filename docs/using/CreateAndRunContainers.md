@@ -98,7 +98,10 @@ This is the usual way for many devices, and for updates. The name of the image m
 
 ```sh
 ocre pull ghcr.io/user/filesystem:1.0
+ocre image tag ghcr.io/user/filesystem:1.0 filesystem
 ```
+
+The second command adds the short name, which the rest of this page uses.
 
 To try this without an account, use your computer as [the registry](../containers/BuildingImages.md#a-registry-for-tests).
 
