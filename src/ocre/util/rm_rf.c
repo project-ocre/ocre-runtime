@@ -15,234 +15,255 @@
 
 #include <ocre/platform/lstat.h>
 
-/* Stack node for directory traversal */
+/* A container can create a tree that is deeper than the longest path of the system. And some systems only have a few
+ * open directories for the whole device. So no path here has more than two names after the root, and only one directory
+ * is open at a time: what is below that is moved to the root first.
+ */
+struct removal {
+	const char *root;
+	unsigned int number; /* For the next name in the root */
+	int error;	     /* The first one, as in errno */
 
-struct dir_stack_node {
-	char *path;
-	DIR *dir;
-	int is_removal_phase;
-	int skip; /* Entries at the beginning that stay, because they could not be removed */
-	struct dir_stack_node *next;
+	/* What has to stay in the root, because it could not be removed. Usually, there is nothing. */
+	char **kept;
+	size_t kept_count;
 };
 
-/* Stack operations */
-
-static struct dir_stack_node *push_dir(struct dir_stack_node *stack, const char *path, int is_removal_phase)
+static void set_error(struct removal *removal, int error)
 {
-	struct dir_stack_node *node = malloc(sizeof(struct dir_stack_node));
-	if (!node) {
-		return NULL;
-	}
-
-	node->path = strdup(path);
-	if (!node->path) {
-		free(node);
-		return NULL;
-	}
-
-	node->dir = NULL;
-	node->is_removal_phase = is_removal_phase;
-	node->skip = 0;
-	node->next = stack;
-
-	return node;
+	removal->error = removal->error ? removal->error : error;
 }
 
-static bool is_dot(const char *name)
+/* Returns the path, to be freed, or NULL if there is no memory */
+static char *build_path(struct removal *removal, const char *dir, const char *name)
 {
-	return !strcmp(name, ".") || !strcmp(name, "..");
-}
+	const size_t size = strlen(dir) + strlen(name) + sizeof("/");
 
-/* Only one directory is open at a time, because some systems have few of them for the whole device, and a tree can be
- * deeper than that. So a directory is closed while its subdirectories are removed, and opened again after. What is left
- * then are the entries that could not be removed, and after them the ones that were not read yet.
- */
-static int open_dir(struct dir_stack_node *node)
-{
-	node->dir = opendir(node->path);
-	if (!node->dir) {
-		return -1;
+	char *path = malloc(size);
+	if (path) {
+		snprintf(path, size, "%s/%s", dir, name);
+	} else {
+		set_error(removal, ENOMEM);
 	}
 
-	for (int i = 0; i < node->skip;) {
-		const struct dirent *entry = readdir(node->dir);
-		if (!entry) {
-			break;
-		}
-
-		i += !is_dot(entry->d_name);
-	}
-
-	return 0;
-}
-
-static void close_dir(struct dir_stack_node *node)
-{
-	if (node->dir) {
-		closedir(node->dir);
-		node->dir = NULL;
-	}
-}
-
-/* Leave a directory. failed tells its parent that it is still there. */
-static struct dir_stack_node *leave_dir(struct dir_stack_node *stack, bool failed)
-{
-	struct dir_stack_node *next = stack->next;
-
-	close_dir(stack);
-	free(stack->path);
-	free(stack);
-
-	if (next && failed) {
-		next->skip++;
-	}
-
-	return next;
-}
-
-/* Build full path by concatenating directory and filename */
-
-static char *build_path(const char *dir, const char *name)
-{
-	size_t dir_len = strlen(dir);
-	size_t name_len = strlen(name);
-	size_t total_len = dir_len + name_len + 2; /* +1 for '/', +1 for '\0' */
-
-	char *path = malloc(total_len);
-	if (!path) {
-		return NULL;
-	}
-
-	snprintf(path, total_len, "%s/%s", dir, name);
 	return path;
 }
 
-/* Remove directory recursively using stack-based traversal (no function recursion) */
+/* Get the next entry, without "." and "..". Returns its path, to be freed, or NULL at the end. */
+static char *read_entry(struct removal *removal, DIR *dir, const char *path)
+{
+	const struct dirent *entry;
+
+	while ((entry = readdir(dir))) {
+		if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) {
+			return build_path(removal, path, entry->d_name);
+		}
+	}
+
+	return NULL;
+}
+
+static bool is_directory(const char *path)
+{
+	struct stat st;
+
+	return !ocre_platform_lstat(path, &st) && S_ISDIR(st.st_mode);
+}
+
+/* Give a directory a short name in the root. Returns false if this is not possible. */
+static bool move_to_root(struct removal *removal, const char *path)
+{
+	char name[2 * sizeof(removal->number) + 1];
+	struct stat st;
+
+	/* The container can have used the same names */
+
+	for (;;) {
+		snprintf(name, sizeof(name), "%x", removal->number++);
+
+		char *target = build_path(removal, removal->root, name);
+		if (!target) {
+			return false;
+		}
+
+		if (!ocre_platform_lstat(target, &st)) {
+			free(target);
+			continue;
+		}
+
+		const bool moved = !rename(path, target);
+		if (!moved) {
+			set_error(removal, errno);
+		}
+
+		free(target);
+
+		return moved;
+	}
+}
+
+/* Remove the files of a directory in the root, and move its directories out of it. Returns how many entries are gone.
+ */
+static size_t empty_directory(struct removal *removal, const char *path)
+{
+	char *entry;
+	size_t count = 0;
+
+	DIR *dir = opendir(path);
+	if (!dir) {
+		set_error(removal, errno);
+		return 0;
+	}
+
+	while ((entry = read_entry(removal, dir, path))) {
+		/* An empty one does not have to be moved */
+
+		if (is_directory(entry)) {
+			count += !rmdir(entry) || move_to_root(removal, entry);
+		} else if (!unlink(entry)) {
+			count++;
+		} else {
+			set_error(removal, errno);
+		}
+
+		free(entry);
+	}
+
+	closedir(dir);
+
+	return count;
+}
+
+/* Returns false if it stays */
+static bool remove_directory(struct removal *removal, const char *path)
+{
+	/* Some file systems leave out entries while others are removed, so there can be more */
+
+	while (rmdir(path)) {
+		const int error = errno;
+
+		if (!empty_directory(removal, path)) {
+			set_error(removal, error);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+static bool is_kept(const struct removal *removal, const char *path)
+{
+	for (size_t i = 0; i < removal->kept_count; i++) {
+		if (!strcmp(removal->kept[i], path)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* Remove the files in the root, until there is a directory. Returns its path, to be freed, or NULL if there is none. */
+static char *find_directory(struct removal *removal, size_t *count)
+{
+	char *entry;
+
+	DIR *dir = opendir(removal->root);
+	if (!dir) {
+		set_error(removal, errno);
+		return NULL;
+	}
+
+	while ((entry = read_entry(removal, dir, removal->root))) {
+		if (is_directory(entry)) {
+			if (!is_kept(removal, entry)) {
+				break;
+			}
+		} else if (!unlink(entry)) {
+			(*count)++;
+		} else {
+			set_error(removal, errno);
+		}
+
+		free(entry);
+	}
+
+	closedir(dir);
+
+	return entry;
+}
+
+/* Returns false if this is not possible. Then the path is freed. */
+static bool keep(struct removal *removal, char *path)
+{
+	char **kept = realloc(removal->kept, (removal->kept_count + 1) * sizeof(char *));
+	if (!kept) {
+		set_error(removal, ENOMEM);
+		free(path);
+		return false;
+	}
+
+	removal->kept = kept;
+	removal->kept[removal->kept_count++] = path;
+
+	return true;
+}
+
+/* Remove what is in the root. Returns how many entries are gone. */
+static size_t empty_root(struct removal *removal)
+{
+	char *path;
+	size_t count = 0;
+
+	while ((path = find_directory(removal, &count))) {
+		if (remove_directory(removal, path)) {
+			count++;
+			free(path);
+		} else if (!keep(removal, path)) {
+			break;
+		}
+	}
+
+	return count;
+}
 
 int ocre_util_rm_rf(const char *path)
 {
+	struct stat st;
+	struct removal removal = {.root = path};
+
 	if (!path) {
 		errno = EINVAL;
 		return -1;
 	}
 
-	struct stat st;
-	if (ocre_platform_lstat(path, &st) == -1) {
-		return -1; /* errno already set by stat */
+	if (ocre_platform_lstat(path, &st)) {
+		return -1;
 	}
-
-	/* If it's a regular file, just remove it */
 
 	if (!S_ISDIR(st.st_mode)) {
 		return unlink(path);
 	}
 
-	/* Stack for directory traversal */
+	int rc;
 
-	struct dir_stack_node *stack = NULL;
-	int result = 0;
+	while ((rc = rmdir(path))) {
+		const int error = errno;
 
-	/* Push initial directory onto stack */
-
-	stack = push_dir(stack, path, 0);
-	if (!stack) {
-		errno = ENOMEM;
-		return -1;
-	}
-
-	/* Process stack until empty */
-
-	while (stack) {
-		struct dir_stack_node *current = stack;
-
-		if (current->is_removal_phase) {
-			/* This directory has been processed, now remove it. NuttX refuses this while it is open. */
-
-			close_dir(current);
-
-			const bool failed = rmdir(current->path) == -1;
-			if (failed) {
-				result = -1;
-
-				/* Continue processing to clean up stack */
-			}
-			stack = leave_dir(stack, failed);
-			continue;
-		}
-
-		/* The first time, or after one of its subdirectories */
-
-		if (!current->dir && open_dir(current)) {
-			result = -1;
-			stack = leave_dir(stack, true);
-			continue;
-		}
-
-		/* Read next directory entry */
-
-		const struct dirent *entry = readdir(current->dir);
-		if (!entry) {
-			/* No more entries, mark for removal and continue */
-			current->is_removal_phase = 1;
-			continue;
-		}
-
-		/* Skip . and .. entries */
-
-		if (is_dot(entry->d_name)) {
-			continue;
-		}
-
-		/* Build full path for this entry */
-
-		char *entry_path = build_path(current->path, entry->d_name);
-		if (!entry_path) {
-			result = -1;
-			errno = ENOMEM;
+		if (!empty_root(&removal)) {
+			set_error(&removal, error);
 			break;
 		}
-
-		/* Get entry information */
-
-		if (ocre_platform_lstat(entry_path, &st) == -1) {
-			result = -1;
-			current->skip++;
-			free(entry_path);
-			continue;
-		}
-
-		if (S_ISDIR(st.st_mode)) {
-			/* It's a directory - push it onto stack for processing */
-
-			struct dir_stack_node *new_node = push_dir(stack, entry_path, 0);
-			if (!new_node) {
-				result = -1;
-				errno = ENOMEM;
-				free(entry_path);
-				break;
-			}
-
-			close_dir(current);
-			stack = new_node;
-		} else {
-			/* It's a file - remove it directly */
-
-			if (unlink(entry_path) == -1) {
-				result = -1;
-				current->skip++;
-
-				/* Continue processing other entries */
-			}
-		}
-
-		free(entry_path);
 	}
 
-	/* Clean up remaining stack in case of error */
-
-	while (stack) {
-		stack = leave_dir(stack, false);
+	for (size_t i = 0; i < removal.kept_count; i++) {
+		free(removal.kept[i]);
 	}
 
-	return result;
+	free(removal.kept);
+
+	if (rc) {
+		errno = removal.error;
+	}
+
+	return rc;
 }

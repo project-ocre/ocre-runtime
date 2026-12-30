@@ -71,11 +71,12 @@ int ocre_container_directory_remove(const char *path)
 		return ocre_util_rm_rf(path);
 	}
 
-	if (ocre_util_rm_rf(trash)) {
-		LOG_WRN("Failed to remove all the files in '%s'", trash);
+	const int rc = ocre_util_rm_rf(trash);
+	if (rc) {
+		LOG_WRN("Failed to remove all the files in '%s': errno=%d", trash, errno);
 	}
 
 	free(trash);
 
-	return 0;
+	return rc ? 1 : 0;
 }

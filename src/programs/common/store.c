@@ -206,9 +206,9 @@ int ocre_store_remove(const char *containers_dir, const char *id)
 		return -1;
 	}
 
-	int rc = ocre_container_directory_remove(path);
+	const int rc = ocre_container_directory_remove(path);
 	if (rc) {
-		fprintf(stderr, "Failed to remove '%s'\n", path);
+		fprintf(stderr, "Failed to remove %s'%s'\n", rc > 0 ? "all the files that were in " : "", path);
 	}
 
 	free(path);

@@ -471,7 +471,7 @@ static bool remove_abandoned(const struct local *local, const char *id, const st
 	}
 
 	if (!ocre_store_read_config(entry, &config) && config.auto_remove && !ocre_store_lock(entry, true)) {
-		removed = !ocre_store_remove(local->containers_dir, id);
+		removed = ocre_store_remove(local->containers_dir, id) >= 0;
 	}
 
 	ocre_container_config_clear(&config);
@@ -1173,13 +1173,18 @@ static int serve(const struct local *local, const struct store_entry *entry, enu
 
 			return answer->fields ? 0 : -1;
 		case OCRE_IPC_REMOVE:
-			if (ocre_store_remove(local->containers_dir, id)) {
-				ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove the files of container '%s'",
-					       id);
-				return -1;
+			switch (ocre_store_remove(local->containers_dir, id)) {
+				case 0:
+					return 0;
+				case 1:
+					ocre_error_set(error, OCRE_ERROR_FAILED,
+						       "Container '%s' was removed, but not all of its files", id);
+					return -1;
+				default:
+					ocre_error_set(error, OCRE_ERROR_FAILED,
+						       "Failed to remove the files of container '%s'", id);
+					return -1;
 			}
-
-			return 0;
 		case OCRE_IPC_WAIT:
 			if (!started) {
 				ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' has not started", id);

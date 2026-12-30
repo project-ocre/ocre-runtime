@@ -375,7 +375,8 @@ int ocre_context_hold_container(struct ocre_context *context, struct ocre_contai
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if the container is running or
  * paused
  *
- * @return 0 on success, non-zero on failure
+ * @return 0 on success, non-zero on failure. This is also a failure if the container was removed, but not all of its
+ * files. The error says so, and the pointer is not valid anymore.
  */
 int ocre_context_remove_container(struct ocre_context *context, struct ocre_container *container,
 				  struct ocre_error *error);
