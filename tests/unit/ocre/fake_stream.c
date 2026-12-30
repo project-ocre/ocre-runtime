@@ -56,17 +56,31 @@ int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 	return fd;
 }
 
-bool fake_stream_write(const struct fake_container *f, int number, const char *text)
+static const struct ocre_platform_stream *find(const struct fake_container *f, int number)
 {
 	/* The same file descriptor can be used again later, so the last one is the correct one */
 
 	for (int i = fake_stream_count - 1; i >= 0; i--) {
 		if (streams[i].fd == f->fds[number]) {
-			return streams[i].functions.write(streams[i].functions.arg, text, strlen(text));
+			return &streams[i].functions;
 		}
 	}
 
 	TEST_FAIL_MESSAGE("The output of the container is not logged");
 
-	return false;
+	return NULL;
+}
+
+bool fake_stream_write(const struct fake_container *f, int number, const char *text)
+{
+	const struct ocre_platform_stream *functions = find(f, number);
+
+	return functions->write(functions->arg, text, strlen(text));
+}
+
+bool fake_stream_wait(const struct fake_container *f, int number, int timeout_ms)
+{
+	const struct ocre_platform_stream *functions = find(f, number);
+
+	return functions->wait(functions->arg, timeout_ms);
 }

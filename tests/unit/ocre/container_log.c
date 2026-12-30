@@ -778,6 +778,72 @@ static void test_foreground_is_closed(void)
 	expect(screen[0], "out\n");
 }
 
+/* As on Linux, the container gets the error, and can tell it to the user */
+static void test_foreground_is_full(void)
+{
+	struct worker worker;
+	const int full = open("/dev/full", O_WRONLY | O_CLOEXEC);
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL, NULL);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, full);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, full, errors[1]));
+	worker_start(&worker, start_worker, container);
+
+	struct fake_container *f = fake_last();
+
+	fake_wait_executing(f, 1);
+	errno = 0;
+	TEST_ASSERT_FALSE(fake_stream_write(f, 1, "out\n"));
+	TEST_ASSERT_EQUAL_INT(ENOSPC, errno);
+	fake_exit(fake_last(), 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+	close(full);
+}
+
+/* The runtime engine asks this before it tells why a program cannot run, because the start waits for that */
+static void test_wait_for_space(void)
+{
+	int ends[2];
+	char data[4096] = {0};
+	struct worker worker;
+	struct ocre_container *container = ocre_context_create_container(context, "image.wasm", "c", false, NULL, NULL);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[1], F_SETFL, O_NONBLOCK));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_foreground(container, ends[1], errors[1]));
+	worker_start(&worker, start_worker, container);
+
+	struct fake_container *f = fake_last();
+
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_TRUE(fake_stream_wait(f, 1, 0));
+
+	while (write(ends[1], data, sizeof(data)) > 0) {
+	}
+
+	TEST_ASSERT_FALSE(fake_stream_wait(f, 1, 0));
+	TEST_ASSERT_TRUE(fake_stream_wait(f, 2, 0));
+	TEST_ASSERT_EQUAL_INT(sizeof(data), read(ends[0], data, sizeof(data)));
+	TEST_ASSERT_TRUE(fake_stream_wait(f, 1, 0));
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+
+	/* The output of a detached container is only in the log, which always has space */
+
+	container = ocre_context_create_container(context, "image.wasm", "d", true, NULL, NULL);
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	f = fake_last();
+	fake_wait_executing(f, 1);
+	TEST_ASSERT_TRUE(fake_stream_wait(f, 1, 0));
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
+	close(ends[0]);
+	close(ends[1]);
+}
+
 /* A thread of the container that writes. The runtime engine cannot interrupt our functions, so its kill() has to wait
  * until they return. The one of the fake waits for this mutex.
  */
@@ -830,7 +896,7 @@ static void test_kill_with_blocked_foreground(void)
 
 	TEST_ASSERT_TRUE(worker_wait_blocked(&writer));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
-	TEST_ASSERT_EQUAL_INT(true, worker_join(&writer));
+	TEST_ASSERT_EQUAL_INT(false, worker_join(&writer));
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&start));
 
 	/* The text is only in the log */
@@ -1526,6 +1592,8 @@ int main(void)
 	RUN_TEST(test_foreground_of_the_next_run);
 	RUN_TEST(test_foreground_after_a_failed_start);
 	RUN_TEST(test_foreground_is_closed);
+	RUN_TEST(test_foreground_is_full);
+	RUN_TEST(test_wait_for_space);
 	RUN_TEST(test_foreground_is_slow);
 	RUN_TEST(test_kill_with_blocked_foreground);
 	RUN_TEST(test_set_input);

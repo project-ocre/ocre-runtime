@@ -31,6 +31,12 @@ struct ocre_platform_stream {
 	 */
 	ssize_t (*read)(void *arg, void *data, size_t size);
 
+	/**
+	 * Wait until write() would not have to wait, because poll() always tells this. Returns false if there is still
+	 * no space after this time in milliseconds. NULL if write() never waits for long.
+	 */
+	bool (*wait)(void *arg, int timeout_ms);
+
 	/** Called when the last file descriptor for it is closed. Can be NULL. */
 	void (*close)(void *arg);
 
@@ -54,5 +60,18 @@ int ocre_platform_open_stream(const struct ocre_platform_stream *stream);
  * @brief Find out if a file descriptor is one of these. This is only available on Zephyr.
  */
 bool ocre_platform_is_stream(int fd);
+
+/**
+ * @brief Wait until there is space for more output
+ *
+ * This is available on all the systems, for any file descriptor. For the ones of ocre_platform_open_stream(), poll()
+ * always tells that there is space, but this knows it.
+ *
+ * @param fd The file descriptor for the output
+ * @param timeout_ms For how long to wait, in milliseconds
+ *
+ * @return false if there is still no space. true if there is, or if the file descriptor cannot tell it.
+ */
+bool ocre_platform_wait_for_space(int fd, int timeout_ms);
 
 #endif /* OCRE_PLATFORM_STREAM_H */

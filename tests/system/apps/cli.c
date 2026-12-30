@@ -39,8 +39,8 @@
  * busy                Use the processor forever
  * exit CODE           Exit with this code
  * on-stop ACTION      What the handler for SIGTERM does. "continue": write "stopping" and end tick, wait and cat, so
- *                     the next commands run. "ignore": nothing. Before this, there is no handler, and the signal
- *                     ends the program.
+ *                     the next commands run. "ignore": nothing. "memory": write outside of the memory. Before this,
+ *                     there is no handler, and the signal ends the program.
  * trap                Execute an instruction that is not allowed
  * memory              Write outside of the memory
  * divide              Divide by zero
@@ -203,7 +203,8 @@ static void wait_until_writable(int32_t fd)
 static enum {
 	STOP_DEFAULT,
 	STOP_CONTINUE,
-	STOP_IGNORE
+	STOP_IGNORE,
+	STOP_MEMORY
 } on_stop;
 static volatile int stopping;
 
@@ -212,6 +213,10 @@ __attribute__((export_name("raise"))) int raise(int signal)
 {
 	if (signal != SIGNAL_TERM || on_stop == STOP_DEFAULT) {
 		__builtin_trap();
+	}
+
+	if (on_stop == STOP_MEMORY) {
+		*(volatile uint32_t *)(0xfffffff0 - stopping) = 1;
 	}
 
 	if (on_stop == STOP_CONTINUE) {
@@ -691,7 +696,9 @@ void _start(void)
 				zero = 0;
 			}
 		} else if (equal(strings[i], "on-stop")) {
-			on_stop = equal(next, "ignore") ? STOP_IGNORE : STOP_CONTINUE;
+			on_stop = equal(next, "ignore")	  ? STOP_IGNORE
+				  : equal(next, "memory") ? STOP_MEMORY
+							  : STOP_CONTINUE;
 			i++;
 		} else if (equal(strings[i], "trap")) {
 			__builtin_trap();

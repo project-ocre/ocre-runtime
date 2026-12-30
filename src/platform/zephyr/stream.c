@@ -135,3 +135,12 @@ bool ocre_platform_is_stream(int fd)
 
 	return ret;
 }
+
+bool ocre_platform_wait_for_space(int fd, int timeout_ms)
+{
+	struct zsock_pollfd pfd = {.fd = fd, .events = ZSOCK_POLLOUT};
+	const struct ocre_platform_stream *stream =
+		ocre_platform_is_stream(fd) ? zvfs_get_fd_obj(fd, &stream_vtable, EBADF) : NULL;
+
+	return stream && stream->wait ? stream->wait(stream->arg, timeout_ms) : zsock_poll(&pfd, 1, timeout_ms) != 0;
+}

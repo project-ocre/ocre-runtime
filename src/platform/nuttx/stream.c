@@ -105,3 +105,23 @@ int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 
 	return fd;
 }
+
+bool ocre_platform_wait_for_space(int fd, int timeout_ms)
+{
+	struct file *filep;
+	struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+
+	if (file_get(fd, &filep) < 0) {
+		return true;
+	}
+
+	/* The file cannot be closed until file_put(), so its functions are still valid */
+
+	const struct ocre_platform_stream *stream = filep->f_inode == &stream_inode ? filep->f_priv : NULL;
+	const bool ret =
+		stream && stream->wait ? stream->wait(stream->arg, timeout_ms) : poll(&pfd, 1, timeout_ms) != 0;
+
+	file_put(filep);
+
+	return ret;
+}

@@ -22,6 +22,7 @@
 #include <ocre/platform/file.h>
 #include <ocre/platform/log.h>
 #include <ocre/platform/memory.h>
+#include <ocre/platform/stream.h>
 #include <ocre/platform/threads.h>
 
 #include <wasm_export.h>
@@ -152,6 +153,28 @@ static bool execute_start_functions(wasm_module_inst_t module_inst, bool *exited
 	return false;
 }
 
+/* For how long the output can have no space for the reason below */
+#define REPORT_TIMEOUT_MS 1000
+
+/* Tell the user why the program does not run. Its exit code alone does not say it. Whoever has started the container
+ * waits for this, so if nobody reads the output, the reason is only in the log of Ocre.
+ */
+static void report_failure(const struct wamr_context *context, const char *reason)
+{
+	char text[sizeof(context->error_buf) + 64];
+	const int len = snprintf(text, sizeof(text), "The program of the image cannot be executed: %s\n", reason);
+
+	LOG_ERR("Failed to execute the program: %s, for context %p", reason, context);
+
+	/* If there is space, it is enough for this. Not every file can tell it. */
+
+	if (!ocre_platform_wait_for_space(context->stderr_fd, REPORT_TIMEOUT_MS)) {
+		LOG_WRN("Nobody reads the output of the container");
+	} else if (write(context->stderr_fd, text, len) != len) {
+		LOG_WRN("Failed to write this to the output of the container: errno=%d", errno);
+	}
+}
+
 static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *sem)
 {
 	/* The instance copies these, and each one has its own input */
@@ -162,8 +185,7 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 
 	wasm_module_inst_t module_inst = create_instance(context);
 	if (!module_inst) {
-		LOG_ERR("Failed to instantiate module: %s, for context %p", context->error_buf, context);
-
+		report_failure(context, context->error_buf);
 		ocre_wasi_vfs_detach(context->vfs);
 
 		/* Release the starting waiter, otherwise it would block forever */
@@ -193,8 +215,7 @@ static int instance_execute(struct wamr_context *context, int stdin_fd, sem_t *s
 	 */
 
 	if (!ocre_wasi_vfs_attach(context->vfs, module_inst) || !wasm_runtime_get_exec_env_singleton(module_inst)) {
-		LOG_ERR("Failed to create the execution environment, or the files of the devices");
-
+		report_failure(context, "there is not enough memory");
 		wasm_runtime_deinstantiate(module_inst);
 		ocre_wasi_vfs_detach(context->vfs);
 
@@ -905,11 +926,23 @@ static void raise_signal(wasm_exec_env_t exec_env, void *user_data)
 	struct wamr_context *context = user_data;
 	uint32_t argv[] = {OCRE_SIGNAL_TERM};
 
-	/* If it fails, there is an exception, which ends the container. This is what happens without a handler. After a
-	 * handler, the program continues, and what it does then is not because of the signal.
+	wasm_module_inst_t module_inst = wasm_runtime_get_module_inst(exec_env);
+
+	/* If it fails, there is an exception, which ends the container. After a handler, the program continues, and
+	 * what it does then is not because of the signal.
 	 */
 
-	if (!wasm_runtime_call_wasm(exec_env, find_raise(wasm_runtime_get_module_inst(exec_env)), 1, argv)) {
+	if (wasm_runtime_call_wasm(exec_env, find_raise(module_inst), 1, argv)) {
+		return;
+	}
+
+	/* Without a handler, the C library calls abort(), which is this instruction. Any other exception is an error in
+	 * the handler.
+	 */
+
+	const char *exception = wasm_runtime_get_exception(module_inst);
+
+	if (exception && strstr(exception, "unreachable")) {
 		instance_lock(context);
 		context->stopped = true;
 		instance_unlock(context);
