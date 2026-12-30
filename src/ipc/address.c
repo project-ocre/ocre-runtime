@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 
 #include <ocre/ipc/address.h>
+#include <ocre/local_host.h>
 
 static bool is_port(const char *text)
 {
@@ -83,7 +84,7 @@ int ocre_ipc_address_parse(const char *text, struct ocre_ipc_address *address, s
 
 bool ocre_ipc_address_is_loopback(const struct ocre_ipc_address *address)
 {
-	return !address->path && (!strcmp(address->host, "127.0.0.1") || !strcmp(address->host, "::1"));
+	return !address->path && ocre_is_local_host(address->host);
 }
 
 struct addrinfo *ocre_ipc_address_resolve(const struct ocre_ipc_address *address, int flags, struct ocre_error *error)

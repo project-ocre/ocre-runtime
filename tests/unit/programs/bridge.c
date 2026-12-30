@@ -7,8 +7,10 @@
 
 #define _GNU_SOURCE
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -44,6 +46,31 @@ static bool fail_connect;
 static int pipes_before_failure;
 static bool terminals[OCRE_IPC_STDIO_COUNT];
 static int pipe_count;
+
+/* The address of the client, or NULL for the one that it really has. "?" is a kind that nobody knows. */
+static const char *peer;
+
+int __real_getpeername(int s, struct sockaddr *address, socklen_t *len);
+
+int __wrap_getpeername(int s, struct sockaddr *address, socklen_t *len)
+{
+	struct sockaddr_storage storage = {.ss_family = AF_MAX};
+
+	if (!peer) {
+		return __real_getpeername(s, address, len);
+	}
+
+	if (inet_pton(AF_INET, peer, &((struct sockaddr_in *)&storage)->sin_addr) == 1) {
+		storage.ss_family = AF_INET;
+	} else if (inet_pton(AF_INET6, peer, &((struct sockaddr_in6 *)&storage)->sin6_addr) == 1) {
+		storage.ss_family = AF_INET6;
+	}
+
+	memcpy(address, &storage, sizeof(storage));
+	*len = sizeof(storage);
+
+	return 0;
+}
 
 static void close_fd(int *fd)
 {
@@ -537,6 +564,32 @@ static void test_refused(void)
 				"if they are in the connection\n\n");
 }
 
+/* Others could read a password that comes from another computer without encryption */
+static void test_login(void)
+{
+	static const char login[] = "ocre 1 login\nregistry=a.b\nuser=c\npassword=d\n\n";
+	static const char *const public[] = {"192.168.1.10", "128.0.0.1", "2001:db8::7", "::ffff:127.0.0.1", "?"};
+	static const char *const local[] = {"127.0.0.1", "127.1.2.3", "::1", NULL};
+
+	for (size_t i = 0; i < sizeof(public) / sizeof(public[0]); i++) {
+		peer = public[i];
+		check_refused(login, "ocre 1 error failed\nmessage=A password can only be sent with a key, because "
+				     "others could read it\n\n");
+	}
+
+	/* The last one is a local socket */
+
+	for (size_t i = 0; i < sizeof(local) / sizeof(local[0]); i++) {
+		peer = local[i];
+		connect_client(NULL);
+		send_to(client, login);
+		TEST_ASSERT_TRUE_MESSAGE(run(), local[i]);
+		receive_request(login);
+		tearDown();
+		setUp();
+	}
+}
+
 static void test_failures(void)
 {
 	static const char start[] = "ocre 1 start\nid=a\nstreams=inside\n\n";
@@ -690,6 +743,7 @@ int main(void)
 	RUN_TEST(test_server_crashed);
 	RUN_TEST(test_received_request);
 	RUN_TEST(test_refused);
+	RUN_TEST(test_login);
 	RUN_TEST(test_failures);
 	RUN_TEST(test_end_of_encryption);
 	RUN_TEST(test_timeouts);

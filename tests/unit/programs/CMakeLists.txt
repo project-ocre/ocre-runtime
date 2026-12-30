@@ -83,4 +83,5 @@ ocre_add_unit_test(bridge
         bridge.c
         ../../../src/programs/common/bridge.c
     LIBRARIES OcreRemote OcrePlatformTls OcrePlatform
+    WRAP getpeername
 )

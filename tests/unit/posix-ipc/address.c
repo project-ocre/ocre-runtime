@@ -116,18 +116,45 @@ static void test_invalid_tcp(void)
 /* Without a key, only these are safe */
 static void test_loopback(void)
 {
-	static const char *const others[] = {"tcp://localhost", "tcp://127.0.0.2",	    "tcp://127.0.0.1.example",
-					     "tcp://0.0.0.0",	"tcp://[::ffff:127.0.0.1]", "tcp://127.1"};
+	static const char *const local[] = {"127.0.0.1", "127.0.0.2", "127.255.255.255", "127.10.200.0",
+					    "[::1]",	 "localhost", "LocalHost"};
+	static const char *const others[] = {"127.0.0.1.example",
+					     "127.example.com",
+					     "127.0.0.1.",
+					     "127.0.0.256",
+					     "127.0.0.01",
+					     "127.0.0.0001",
+					     "127.0.0.1.1",
+					     "127.0..1",
+					     "127.0.0.",
+					     "127.1",
+					     "127.",
+					     "128.0.0.1",
+					     "0.0.0.0",
+					     "10.127.0.1",
+					     "localhost.example",
+					     "localhost.",
+					     "[::]",
+					     "[::11]",
+					     "[::ffff:127.0.0.1]"};
+	char text[64];
 
-	check_tcp("tcp://127.0.0.1:1", "127.0.0.1", "1");
-	TEST_ASSERT_TRUE(ocre_ipc_address_is_loopback(&address));
-	check_tcp("tcp://[::1]:1", "::1", "1");
-	TEST_ASSERT_TRUE(ocre_ipc_address_is_loopback(&address));
+	for (size_t i = 0; i < sizeof(local) / sizeof(local[0]); i++) {
+		snprintf(text, sizeof(text), "tcp://%s:1", local[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address_parse(text, &address, NULL));
+		TEST_ASSERT_TRUE_MESSAGE(ocre_ipc_address_is_loopback(&address), local[i]);
+	}
 
 	for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address_parse(others[i], &address, NULL));
+		snprintf(text, sizeof(text), "tcp://%s", others[i]);
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address_parse(text, &address, NULL));
 		TEST_ASSERT_FALSE_MESSAGE(ocre_ipc_address_is_loopback(&address), others[i]);
 	}
+
+	/* The name of a file is not one of a computer */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_address_parse("localhost", &address, NULL));
+	TEST_ASSERT_FALSE(ocre_ipc_address_is_loopback(&address));
 }
 
 int main(void)
