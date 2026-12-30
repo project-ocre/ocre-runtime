@@ -323,7 +323,7 @@ A signature says that the owner of a key has accepted exactly this image. [Image
 
 - The signature is a small image of its own. Its manifest has the field `subject`, with the digest of the signed image. If there is an index, this is the digest of the index.
 - It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA P-256 signature of the text.
-- In a registry, Ocre finds it with the referrers API. If the registry does not have this, it reads the tag `sha256-HEX`, as the specification of OCI says. `HEX` are the digits of the digest.
+- In a registry, Ocre finds it with the referrers API. If the registry does not have this, or knows no signature, it reads the tag `sha256-HEX`, as the specification of OCI says. `HEX` are the digits of the digest.
 - In a file, it is one more entry of `index.json`.
 
 Ocre checks that one of the trusted keys has made the signature, and that the digest in the text is the one of the image. It ignores everything else, such as certificates, annotations and the time.
@@ -353,10 +353,11 @@ The data can come from the network, so Ocre checks everything. An image is refus
 | A key that Ocre reads, twice in the same object | Not allowed, because two programs could understand it differently |
 | Layers | 32 |
 | Manifests in an index | 64 |
+| Signatures | Ocre keeps 8. If there are more, the ones of the trusted keys come first. From a registry, it reads at most 8 pages of the referrers API, and at most 64 signatures |
 | Files in an image | 4096 on Linux. 256 on NuttX and Zephyr, with an option of the build. Each directory, link and file of each layer counts, also if a later layer replaces or removes it |
 | The path of a file, and the target of a link | 1024 bytes |
 | Arguments, variables, labels, volumes and ports | 256 of each |
-| A layer after it is unpacked | On Linux 1 GB. On a board, the free space |
+| A layer, compressed and unpacked | 1 GB, and the free space |
 | Digests | Only `sha256` |
 | Sizes | Each file must have exactly the size that the manifest says |
 

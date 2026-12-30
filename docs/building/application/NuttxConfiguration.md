@@ -224,10 +224,10 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
-| `CONFIG_OCRE_TRUST_FILES` | None | [Public keys](../../using/Images.md#only-run-signed-images) that are a part of the firmware: absolute paths of `.pem` files, separated by spaces. With one or more, only signed images are accepted |
+| `CONFIG_OCRE_TRUST_FILES` | None | [Public keys](../../using/Images.md#only-run-signed-images) that are a part of the firmware: absolute paths of files in the PEM format, separated by spaces. With one or more, only signed images are accepted |
 | `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs about 4 KB of flash, and 41 KB of the heap while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
-While an image is pulled or loaded, Ocre also needs about 5 KB of the heap, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB.
+While an image is pulled or loaded, Ocre also needs about 14 KB of the heap, measured on Linux with an image whose JSON files, the manifest and the config, have less than 1 KB each. Larger ones need more: about twice the size of the manifest, and four times the size of the config. Each one can have up to 64 KB. This does not include the network, https and gzip.
 
 ### Downloads with https
 
