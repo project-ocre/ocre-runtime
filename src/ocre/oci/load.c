@@ -27,6 +27,7 @@
 #include "layer.h"
 #include "load.h"
 #include "names.h"
+#include "program.h"
 #include "reference.h"
 #include "store.h"
 #include "tar.h"
@@ -935,31 +936,6 @@ static int store_layer(struct ocre_oci_load *load, struct image *image, unsigned
 	return ret;
 }
 
-static bool has_ending(const char *path, const char *ending)
-{
-	const size_t len = strlen(path);
-	const size_t ending_len = strlen(ending);
-
-	return len > ending_len && !strcmp(path + len - ending_len, ending);
-}
-
-/* The path is often only wrong. If the image has a program, the message says where. */
-static void no_program(const struct image *image, struct ocre_error *error)
-{
-	for (size_t i = 0; i < image->files.count; i++) {
-		const struct ocre_oci_file *file = &image->files.files[i];
-
-		if (file->type == OCRE_OCI_FILE &&
-		    (has_ending(file->path, ".wasm") || has_ending(file->path, ".aot"))) {
-			ocre_error_set(error, OCRE_ERROR_FAILED, "The image has no file '/%.256s'. It has: '/%.256s'",
-				       image->config.program, file->path);
-			return;
-		}
-	}
-
-	ocre_error_set(error, OCRE_ERROR_FAILED, "The image has no file '/%.256s'", image->config.program);
-}
-
 /* The files that the container can need besides its program. Without any, nobody has to read the names again. */
 static uint64_t count_others(const struct ocre_oci_files *files, const struct ocre_oci_file *program)
 {
@@ -981,7 +957,6 @@ static uint64_t count_others(const struct ocre_oci_files *files, const struct oc
 static int find_program(const struct ocre_oci_load *load, struct image *image, struct ocre_error *error)
 {
 	struct ocre_oci_info *info = &image->info;
-	char head[OCRE_OCI_PROGRAM_HEAD_SIZE];
 	unsigned int layer = 0;
 	uint64_t offset = 0;
 	uint64_t size = info->size;
@@ -993,14 +968,9 @@ static int find_program(const struct ocre_oci_load *load, struct image *image, s
 			return -1;
 		}
 
-		const struct ocre_oci_file *file = ocre_oci_files_find(&image->files, image->config.program);
+		const struct ocre_oci_file *file = ocre_oci_program_find(&image->files, image->config.program, error);
 
-		if (!file && errno == ENOMEM) {
-			return no_memory(error);
-		}
-
-		if (!file || file->type != OCRE_OCI_FILE) {
-			no_program(image, error);
+		if (!file) {
 			return -1;
 		}
 
@@ -1020,32 +990,12 @@ static int find_program(const struct ocre_oci_load *load, struct image *image, s
 		return no_memory(error);
 	}
 
-	const int fd = open(path, O_RDONLY | O_CLOEXEC);
-	ssize_t count = -1;
+	const int rc = ocre_oci_program_read(path, offset, size, image->config.program ? image->config.program : "",
+					     info->platform, error);
 
 	free(path);
 
-	if (fd >= 0) {
-		if (lseek(fd, (off_t)offset, SEEK_SET) == (off_t)offset) {
-			count = read(fd, head, size < sizeof(head) ? (size_t)size : sizeof(head));
-		}
-
-		close(fd);
-	}
-
-	if (count < 0) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be read: %s", strerror(errno));
-		return -1;
-	}
-
-	/* What another runtime engine runs can be anything, but it has to be there */
-
-	if (strncmp(info->platform, DEFAULT_SYSTEM, strlen(DEFAULT_SYSTEM))) {
-		return size ? 0 : invalid(error, "its program is empty");
-	}
-
-	return ocre_oci_program_check(image->config.program ? image->config.program : "", head, (size_t)count,
-				      ocre_oci_is_compiled(info->platform), error);
+	return rc;
 }
 
 static int copy_text(char **target, const char *text)

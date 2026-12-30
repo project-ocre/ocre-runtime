@@ -145,6 +145,7 @@ These are the same names as in the [`config` file](StateInformation.md#settings-
 | `auto_remove` | `1` to remove the container when it ends, or if it fails to start |
 | `interactive` | `1` to keep the input of a detached container open, for `attach`  |
 | `restart`     | The restart policy, as in the option `--restart`                  |
+| `entrypoint`  | Another program of the image, as in the option `--entrypoint`     |
 | `arg`         | An argument, without the name of the program. A list              |
 | `env`         | An environment variable, as `NAME=value`. A list                  |
 | `capability`  | As in the option `-k`. A list                                     |

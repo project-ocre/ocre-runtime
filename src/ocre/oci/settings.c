@@ -51,27 +51,32 @@ static char *get_program_name(const char *image)
 	return strndup(name, strcspn(name, ":@"));
 }
 
-char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, const char *const *arguments,
-			  struct ocre_error *error)
+char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, const char *entrypoint,
+			  const char *const *arguments, struct ocre_error *error)
 {
-	const char *const *entrypoint = (const char *const *)info->entrypoint;
-	const char *const *command = (const char *const *)info->command;
-	const bool given = count(arguments) > 0;
+	const char *const given[] = {entrypoint && *entrypoint ? entrypoint : NULL, NULL};
+	const char *const *first = entrypoint ? given : (const char *const *)info->entrypoint;
+	const char *const *rest = arguments;
 
-	if (info->program && !count(entrypoint) && given) {
-		ocre_error_set(
-			error, OCRE_ERROR_FAILED,
-			"The image has no ENTRYPOINT, so '%.256s' would be the program, and this Ocre cannot choose "
-			"another program of an image. Add to the Containerfile: ENTRYPOINT [\"/%.256s\"]",
-			arguments[0], info->program);
+	if (entrypoint && !info->program) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The image has only one program, so it is not possible to choose another one");
 		return NULL;
 	}
 
-	const char *const *rest = given ? arguments : command;
+	if (!count(arguments)) {
+		rest = entrypoint ? NULL : (const char *const *)info->command;
+	}
+
+	if (info->program && !count(first) && (!count(rest) || !*rest[0])) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "There is no program to run. Without an entrypoint, the first argument is the program");
+		return NULL;
+	}
 
 	/* 2 more: the name of the program of an artifact, and NULL */
 
-	char **result = calloc(count(entrypoint) + count(rest) + 2, sizeof(char *));
+	char **result = calloc(count(first) + count(rest) + 2, sizeof(char *));
 	size_t used = 0;
 
 	if (!result) {
@@ -87,7 +92,7 @@ char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, c
 		used++;
 	}
 
-	if (append(result, &used, entrypoint) && append(result, &used, rest)) {
+	if (append(result, &used, first) && append(result, &used, rest)) {
 		return result;
 	}
 

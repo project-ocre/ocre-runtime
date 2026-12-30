@@ -24,6 +24,7 @@ static struct ocre_container_config config;
 static const struct ocre_container_config full = {
 	.image = "image.wasm",
 	.runtime = "wamr/wasip1",
+	.entrypoint = "/other.wasm",
 	.detached = true,
 	.auto_remove = true,
 	.interactive = true,
@@ -38,6 +39,7 @@ static const struct ocre_container_config full = {
 /* There are files with this. If this fails, a new version cannot load the containers that an old one saved. */
 static const char full_encoded[] = "image=image.wasm\0"
 				   "runtime=wamr/wasip1\0"
+				   "entrypoint=/other.wasm\0"
 				   "detached=1\0"
 				   "auto_remove=1\0"
 				   "interactive=1\0"
@@ -106,6 +108,7 @@ static void test_decode(void)
 	TEST_ASSERT_EQUAL_INT(0, decode(full_encoded, sizeof(full_encoded)));
 	TEST_ASSERT_EQUAL_STRING(full.image, config.image);
 	TEST_ASSERT_EQUAL_STRING(full.runtime, config.runtime);
+	TEST_ASSERT_EQUAL_STRING(full.entrypoint, config.entrypoint);
 	TEST_ASSERT_TRUE(config.detached);
 	TEST_ASSERT_TRUE(config.auto_remove);
 	TEST_ASSERT_TRUE(config.interactive);
@@ -128,6 +131,7 @@ static void test_defaults(void)
 	TEST_ASSERT_EQUAL_INT(0, decode(data, data_len));
 	TEST_ASSERT_NULL(config.image);
 	TEST_ASSERT_NULL(config.runtime);
+	TEST_ASSERT_NULL(config.entrypoint);
 	TEST_ASSERT_FALSE(config.detached);
 	TEST_ASSERT_FALSE(config.auto_remove);
 	TEST_ASSERT_FALSE(config.interactive);

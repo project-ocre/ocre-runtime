@@ -367,6 +367,11 @@ def setUpModule():
         ("web/index.txt", b"index\n", 0o644), ("web/img/a.txt", b"picture\n", 0o644),
         ("data/a.txt", b"from the image\n", 0o644), ("srv/app/data/b.txt", b"deep\n", 0o644)],
         more={"Volumes": {"/data": {}, "/srv/app/data": {}}})
+    # Another program, which only writes one word in another way
+    other = [("bin/other.wasm", read_app("cli").replace(b"error ", b"OTHER "), 0o755)]
+    images["two.tar"] = make_image("two", read_app("cli"), other, arguments=["mkdir", "99", "x"])
+    images["cmd.tar"] = make_image("cmd", read_app("cli"), other, more={
+        "Entrypoint": [], "Cmd": ["/cmd.wasm", "mkdir", "99", "x"]})
     images["needs.tar"] = make_image("needs", read_app("cli"), arguments=["out", "a b"], more={
         "Env": ["LEVEL=1", "TEXT=a\nb"], "ExposedPorts": {"80/tcp": {}}, "WorkingDir": "/app", "Labels": {
             "title": "A test", "org.project-ocre.need.server": "/dev/server=connection,about=Where to send it",
@@ -971,6 +976,37 @@ class Images(TestCase):
             "website write /web/index.txt x"))
         self.fails("ocre run --rm -D /x=image website",
                    "The driver 'image' cannot be chosen")
+
+    @needs("has_network")
+    def test_entrypoint(self):
+        """The same as with Docker"""
+        for name in ("two", "cmd"):
+            self.pull(name)
+        for options, expected in (("two", "error 08\n"),
+                                  ("two out a", "a\n"),
+                                  # The default arguments are not for the other program
+                                  ("--entrypoint /bin/other.wasm two", ""),
+                                  ("--entrypoint bin/other.wasm two mkdir 99 x", "OTHER 08\n"),
+                                  ("--entrypoint /two.wasm two mkdir 99 x", "error 08\n"),
+                                  ('--entrypoint "" two /bin/other.wasm mkdir 99 x', "OTHER 08\n"),
+                                  # Without ENTRYPOINT, the arguments replace the program too
+                                  ("cmd", "error 08\n"),
+                                  ("cmd /bin/other.wasm mkdir 99 x", "OTHER 08\n"),
+                                  ("--entrypoint /bin/other.wasm cmd mkdir 99 x", "OTHER 08\n")):
+            with self.subTest(options):
+                self.assertEqual(expected, self.ok(f"ocre run --rm {options}"))
+        for options, message in (("--entrypoint /no.wasm two", "The image has no file '/no.wasm'. It has: '/two.wasm'"),
+                                 ("cmd mkdir 99 x", "The image has no file '/mkdir'. It has: '/cmd.wasm'"),
+                                 ('--entrypoint "" two', "There is no program to run. Without an entrypoint, the first "
+                                  "argument is the program")):
+            with self.subTest(options):
+                self.fails(f"ocre create -n c {options}", f"Failed to create container: {message}")
+        # It stays with the container
+        self.ok("ocre create -n c --entrypoint /bin/other.wasm two mkdir 99 x")
+        for _ in range(2):
+            self.ok("ocre start c")
+            self.assertEqual("0\n", self.ok("ocre wait c"))
+            self.assertEqual("OTHER 08\n", self.ok("ocre logs c"))
 
     @needs("has_network")
     def test_volumes_of_image(self):

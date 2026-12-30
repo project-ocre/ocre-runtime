@@ -372,6 +372,7 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 	const struct ocre_container_config config = {
 		.image = (char *)image,
 		.runtime = (char *)arguments->runtime,
+		.entrypoint = (char *)arguments->entrypoint,
 		.detached = detached,
 		.auto_remove = arguments->auto_remove,
 		.interactive = arguments->interactive,

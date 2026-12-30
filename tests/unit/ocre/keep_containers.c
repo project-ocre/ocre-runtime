@@ -125,6 +125,7 @@ static void test_settings(void)
 {
 	const struct ocre_container_args args = {
 		.runtime = "fake/minimal",
+		.entrypoint = "image.wasm",
 		.argv = LIST("a", "", "two\nlines"),
 		.envp = LIST("A=B"),
 		.capabilities = LIST("filesystem", "networking"),
@@ -166,6 +167,7 @@ static void test_settings(void)
 
 		TEST_ASSERT_EQUAL_PTR(&fake_minimal_vtable, f->runtime);
 		TEST_ASSERT_EQUAL_STRING(stored_program("other.wasm"), f->image_path);
+		TEST_ASSERT_EQUAL_STRING("image.wasm", f->program);
 		TEST_ASSERT_EQUAL_STRING_ARRAY(args.argv, f->argv, 3);
 		TEST_ASSERT_NULL(f->argv[3]);
 		TEST_ASSERT_EQUAL_STRING("A=B", f->envp[0]);

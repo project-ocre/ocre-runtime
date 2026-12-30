@@ -48,10 +48,16 @@ static void check(char **expected)
 	TEST_ASSERT_NULL(result[i]);
 }
 
-static void arguments(const char *image, char **given)
+static void arguments_with(const char *image, const char *entrypoint, char **given)
 {
 	ocre_util_string_array_free(result);
-	result = ocre_oci_arguments(&info, image, (const char *const *)given, &error);
+	ocre_error_clear(&error);
+	result = ocre_oci_arguments(&info, image, entrypoint, (const char *const *)given, &error);
+}
+
+static void arguments(const char *image, char **given)
+{
+	arguments_with(image, NULL, given);
 }
 
 static void environment(char **given)
@@ -89,7 +95,15 @@ static void test_entrypoint_and_cmd(void)
 	check(LIST("/hello.wasm", ""));
 }
 
-/* The first argument would be the program, and not an argument of the one that is there */
+static void check_refused(const char *message)
+{
+	TEST_ASSERT_NULL(result);
+	TEST_ASSERT_EQUAL_STRING(message, error.text);
+}
+
+#define NO_PROGRAM "There is no program to run. Without an entrypoint, the first argument is the program"
+
+/* As in Docker, the arguments replace all of it, also the program */
 
 static void test_only_cmd(void)
 {
@@ -98,12 +112,39 @@ static void test_only_cmd(void)
 	check(LIST("/hello.wasm", "--port", "80"));
 
 	arguments("hello", LIST("/other.wasm", "-v"));
-	TEST_ASSERT_NULL(result);
-	TEST_ASSERT_EQUAL_STRING(
-		"The image has no ENTRYPOINT, so '/other.wasm' would be the program, and this Ocre cannot "
-		"choose another program of an image. Add to the Containerfile: ENTRYPOINT "
-		"[\"/hello.wasm\"]",
-		error.text);
+	check(LIST("/other.wasm", "-v"));
+
+	arguments("hello", LIST("", "-v"));
+	check_refused(NO_PROGRAM);
+}
+
+/* CMD is for the program of the image, so another one does not get it */
+
+static void test_other_entrypoint(void)
+{
+	info.entrypoint = LIST("/hello.wasm", "-a");
+	info.command = LIST("--port", "80");
+	arguments_with("hello", "/other.wasm", NULL);
+	check(LIST("/other.wasm"));
+	arguments_with("hello", "/other.wasm", LIST("-v", "x"));
+	check(LIST("/other.wasm", "-v", "x"));
+
+	info.entrypoint = NULL;
+	info.command = LIST("/hello.wasm");
+	arguments_with("hello", "/other.wasm", NULL);
+	check(LIST("/other.wasm"));
+}
+
+static void test_no_entrypoint(void)
+{
+	info.entrypoint = LIST("/hello.wasm");
+	info.command = LIST("/hello.wasm", "80");
+	arguments_with("hello", "", LIST("/other.wasm", "-v"));
+	check(LIST("/other.wasm", "-v"));
+	arguments_with("hello", "", NULL);
+	check_refused(NO_PROGRAM);
+	arguments_with("hello", "", LIST(""));
+	check_refused(NO_PROGRAM);
 }
 
 static void test_artifact(void)
@@ -126,6 +167,11 @@ static void test_artifact(void)
 
 	arguments("hello", LIST("-v", "x"));
 	check(LIST("hello", "-v", "x"));
+
+	arguments_with("hello", "/other.wasm", NULL);
+	check_refused("The image has only one program, so it is not possible to choose another one");
+	arguments_with("hello", "", LIST("/other.wasm"));
+	check_refused("The image has only one program, so it is not possible to choose another one");
 }
 
 static void test_environment(void)
@@ -159,6 +205,8 @@ int main(void)
 	RUN_TEST(test_entrypoint);
 	RUN_TEST(test_entrypoint_and_cmd);
 	RUN_TEST(test_only_cmd);
+	RUN_TEST(test_other_entrypoint);
+	RUN_TEST(test_no_entrypoint);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_environment);
 	RUN_TEST(test_environment_twice);

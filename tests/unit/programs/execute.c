@@ -247,6 +247,13 @@ static void test_create(void)
 	TEST_ASSERT_EQUAL_STRING("networking filesystem", f->capabilities);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(f->devices, " /dev/null=null"), f->devices);
 
+	/* An empty entrypoint is not the same as none */
+
+	ASSERT_ANSWER("ok\nid=other", "create\nimage=image.wasm\nid=other\nentrypoint=\narg=/image.wasm\narg=80");
+	TEST_ASSERT_EQUAL_STRING("80", fake_last()->argv[0]);
+	ASSERT_ERROR("failed", "Failed to read the files of the image: No such file or directory",
+		     "create\nimage=image.wasm\nid=x\nentrypoint=/other.wasm");
+
 	/* Without an ID, there is another one each time */
 
 	char expected[64];
@@ -255,7 +262,7 @@ static void test_create(void)
 	snprintf(expected, sizeof(expected), "ok\nid=%s", fake_last()->id);
 	TEST_ASSERT_EQUAL_STRING(expected, answer);
 	TEST_ASSERT_NOT_EQUAL(f, fake_last());
-	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
+	TEST_ASSERT_EQUAL_INT(3, ocre_context_get_container_count(context));
 
 	/* The input is a socket, for "attach" */
 

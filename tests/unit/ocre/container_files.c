@@ -28,7 +28,12 @@
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
 
-#define LIST(...) ((char *[]){__VA_ARGS__, NULL})
+#define LIST(...)  ((char *[]){__VA_ARGS__, NULL})
+
+/* The smallest program, and something after it */
+
+#define OTHER	   "\0asm\1\0\0\0other"
+#define OTHER_SIZE (sizeof(OTHER) - 1)
 
 static struct ocre_error error;
 static char warnings[2048];
@@ -87,6 +92,9 @@ static void store_files(struct ocre_oci_info info)
 	memset(digits, 'a', 64);
 	tar_add(&tar, '0', "image.wasm", "p");
 	tar_add(&tar, '5', "web", "");
+	tar_header(&tar, '0', "web/other.wasm", OTHER_SIZE, "");
+	tar_content(&tar, OTHER, OTHER_SIZE);
+	tar_add_link(&tar, '2', "web/link", "other.wasm");
 	tar_add(&tar, '0', "web/index", "index");
 	tar_add(&tar, '0', "data/settings", "settings");
 	tar_add(&tar, '0', "data/sub/deep", "deep");
@@ -153,8 +161,9 @@ static void assert_created(const char *devices, char **mounts, char **own_device
 
 static void remove_it(void)
 {
-	TEST_ASSERT_EQUAL_INT(
-		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+	ocre_error_clear(&error);
+	ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "c", NULL), &error);
+	TEST_ASSERT_NULL_MESSAGE(error.text, error.text);
 }
 
 static void assert_file(const char *path, const char *text)
@@ -575,6 +584,82 @@ static void test_driver(void)
 	ocre_container_files_close(files);
 }
 
+static struct ocre_container *create_with(const char *entrypoint, char **argv)
+{
+	const struct ocre_container_args arguments = {.entrypoint = entrypoint, .argv = (const char **)argv};
+
+	ocre_error_clear(&error);
+
+	return ocre_context_create_container(context, "files", "c", true, &arguments, &error);
+}
+
+static void assert_program(const char *entrypoint, char **argv, const char *program, const char *argument)
+{
+	TEST_ASSERT_NOT_NULL_MESSAGE(create_with(entrypoint, argv), error.text);
+
+	const struct fake_container *container = fake_last();
+	const bool other = !strcmp(program, "web/other.wasm");
+
+	/* The runtime engine shows the text of the user as the name */
+
+	TEST_ASSERT_EQUAL_UINT64(other ? OTHER_SIZE : 1, container->image_size);
+	TEST_ASSERT_EQUAL_UINT64(other ? 1024 + 512 + 512 : 0, container->image_offset);
+	TEST_ASSERT_EQUAL_STRING(entrypoint && *entrypoint ? entrypoint
+				 : argv			   ? argv[0]
+							   : "/image.wasm",
+				 container->program);
+	TEST_ASSERT_EQUAL_STRING(argument, container->argv[0]);
+	remove_it();
+}
+
+static void assert_no_program(const char *entrypoint, char **argv, const char *message)
+{
+	TEST_ASSERT_NULL(create_with(entrypoint, argv));
+	TEST_ASSERT_EQUAL_STRING(message, error.text);
+	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
+}
+
+/* Another program of the same image */
+
+static void test_entrypoint(void)
+{
+	store_files((struct ocre_oci_info){.workdir = "/web"});
+	assert_program("/web/other.wasm", NULL, "web/other.wasm", NULL);
+	assert_program("/web/link", LIST("-v"), "web/other.wasm", "-v");
+	assert_program("other.wasm", NULL, "web/other.wasm", NULL);
+	assert_program("", LIST("/web/other.wasm", "a"), "web/other.wasm", "a");
+	assert_no_program("/no.wasm", NULL, "The image has no file '/no.wasm'. It has: '/image.wasm'");
+	assert_no_program("/web", NULL, "The image has no file '/web'. It has: '/image.wasm'");
+	assert_no_program("/", NULL, "'/' cannot be the path of a program in the image");
+	assert_no_program("../image.wasm", NULL, "'../image.wasm' cannot be the path of a program in the image");
+	assert_no_program("/web/index", NULL, "'/web/index' is not a WebAssembly file");
+
+	/* Only CMD. Its arguments replace the program. */
+
+	store_files((struct ocre_oci_info){.command = LIST("/image.wasm", "80")});
+	assert_program(NULL, NULL, "image.wasm", "80");
+	assert_program(NULL, LIST("/web/other.wasm", "-v"), "web/other.wasm", "-v");
+	assert_no_program(NULL, LIST("-v"), "The image has no file '/-v'. It has: '/image.wasm'");
+}
+
+static void test_entrypoint_without_memory(void)
+{
+	bool failed = true;
+
+	store_files((struct ocre_oci_info){0});
+
+	for (int i = 1; failed; i++) {
+		fail_alloc_start(i);
+
+		const struct ocre_container *container = create_with("/web/other.wasm", NULL);
+
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_MESSAGE(failed, !container, error.text);
+		TEST_ASSERT_EQUAL(failed, !!error.text);
+		TEST_ASSERT_FALSE(failed && tmp_exists("containers/c"));
+	}
+}
+
 static void test_no_memory(void)
 {
 	bool failed = true;
@@ -623,6 +708,8 @@ int main(void)
 	RUN_TEST(test_copy_fails);
 	RUN_TEST(test_damaged_image);
 	RUN_TEST(test_driver);
+	RUN_TEST(test_entrypoint);
+	RUN_TEST(test_entrypoint_without_memory);
 	RUN_TEST(test_no_memory);
 	return UNITY_END();
 }

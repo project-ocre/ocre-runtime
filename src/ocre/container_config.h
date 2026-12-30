@@ -19,6 +19,7 @@ struct ocre_container_config {
 	char *image;	    /* As the user wrote it */
 	char *image_digest; /* "sha256:" and 64 hexadecimal digits */
 	char *runtime;
+	char *entrypoint; /* Empty if the one of the image was removed */
 	bool detached;
 	bool auto_remove;
 	bool interactive;
