@@ -115,6 +115,7 @@ static int download_one(const char *url, ocre_platform_download_write write, voi
 
 	if (pthread_mutex_trylock(&mutex)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Another download is still running");
+		(void)write(arg, NULL, 0);
 		return -1;
 	}
 

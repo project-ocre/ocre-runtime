@@ -510,6 +510,11 @@ static void explain_choice(const char *platform, const char *aot, struct ocre_er
 		ocre_oci_format_check(aot, (const char *const *)formats, error);
 	}
 
+	/* Each of them is known, but not to the same runtime engine. This changes nothing if there is an error. */
+
+	ocre_error_set(error, OCRE_ERROR_FAILED, "No runtime engine runs '%s' together with '%s'", platform,
+		       aot ? aot : "no format");
+
 	ocre_util_string_array_free(platforms);
 	ocre_util_string_array_free(formats);
 }
