@@ -19,7 +19,8 @@ struct ocre_error;
  * @brief Stores the images of a file: a tar file with the image layout of OCI
  *
  * The file arrives in pieces of any size, and is never in memory. Its parts are first stored under a hidden name,
- * because index.json can be the last one. Everything is checked before an image exists.
+ * because index.json can be the last one. If it is the first one, the parts that no image needs are left out, and a
+ * file that is too large for the free space is refused before its layers. Everything is checked before an image exists.
  */
 
 /** What to do with the file */

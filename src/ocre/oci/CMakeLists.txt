@@ -25,6 +25,7 @@ target_sources(OcreOci
     store.c
     tar.c
     text.c
+    wanted.c
     ../../platform/common/sha256.c
 )
 

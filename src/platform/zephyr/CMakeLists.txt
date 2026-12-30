@@ -10,6 +10,7 @@ target_sources(OcrePlatform
     access.c
     memory.c
     ../posix/file_alloc_read.c
+    free_space.c
     lstat.c
     path.c
     empty_input.c
