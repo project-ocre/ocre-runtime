@@ -150,7 +150,7 @@ An image can also have only `CMD ["/hello.wasm", "--port", "80"]`. Then `ocre ru
 |---|---|
 | `-v NAME:/data` | The volume. If it is new and empty, it first gets a copy of the files that the image has in `/data` |
 | `-v /srv/data:/data` | The directory of the host, without a copy |
-| `-k filesystem` | Its own copy of these files, in the container's own root directory. It is deleted with the container |
+| `-k filesystem` | Its own copy of these files, which it can change. It is deleted with the container |
 | Neither | The [files of the image](#files-of-an-image), which are read-only. If it has none there, `/data` does not exist. In both cases, there is a warning |
 
 The copy is made only once: when the volume or the container is created. Links become copies of the files and directories where they lead, and a link that leads to nothing is left out. A new version of the image does not change the files that are already in a volume.

@@ -135,7 +135,7 @@ ocre load http://192.168.1.10:8000/hello.tar
 ### A new version of an image
 
 - **A container keeps its image.** If you load a new version, the containers that exist still have the old one, also after a restart. To update, remove the container and create it again.
-- The new version takes the name. The old one stays without a name as long as a container uses it. The next `ocre load` with the same name removes it when it is not used anymore. Or remove it with [its digest](#use-a-digest).
+- The new version takes the name. The old one stays without a name, also if no container uses it, and needs space. To remove all of these, use [`ocre image prune`](#remove-an-image). To remove only one, use [its digest](#use-a-digest).
 - If it fails, the image that was here before stays, and nothing is left of the new one.
 
 ### The space

@@ -83,6 +83,7 @@ In your own application, and with the [monolithic mode](../using/modes/monolithi
 - `config`: The settings of the container, in the same [format](#settings-of-a-container) as on Linux.
 - `restart`: Only if the container has the restart policy `always` or `unless-stopped`, and has to start after a restart of the device. It is empty. For `always`, it is written the first time that the container is started, and it stays. For `unless-stopped`, it is removed if the user stops the container.
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
+- `volumes`: Only with this capability, and if a [volume of the image](../using/Images.md#volumes-of-an-image) is inside a directory that the image has too. The copies of these volumes are here, and the other ones are in `rootfs`.
 
 This is less than what the programs for Linux save, because each write wears out the flash. [What is written](../building/application/ContainerLifetime.md#what-is-written-to-the-flash) explains when this happens.
 
@@ -96,8 +97,9 @@ In the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemon
 - `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](../using/cli/ocre.md#ocre-container-logs) to read them.
 - `restart`: Only if the container has a [restart policy](../using/cli/ocre.md#ocre-container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](../using/cli/ocre.md#start-at-boot).
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
+- `volumes`: Only with this capability, and if a [volume of the image](../using/Images.md#volumes-of-an-image) is inside a directory that the image has too. The copies of these volumes are here, and the other ones are in `rootfs`.
 
-The container can only access `rootfs`.
+The container can only access `rootfs`, and each directory of `volumes` that is a volume. The volumes are not in `rootfs`, because the container could put a link to another directory there, and Ocre would mount that one at the next start.
 
 ##### Settings of a container
 
