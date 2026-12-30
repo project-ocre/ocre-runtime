@@ -252,6 +252,7 @@ if OCRE_CONTAINER_THREADS > 0
 
 config OCRE_CONTAINER_THREAD_STACK_SIZE
     int "Stack size of a thread that a container creates"
+    default 8192 if OCRE_FILESYSTEM || OCRE_NETWORKING || OCRE_VFS
     default 4096
     range 4096 1048576
     help
@@ -261,6 +262,9 @@ config OCRE_CONTAINER_THREAD_STACK_SIZE
       It is used like the stack of the thread of a container, whose size is
       DYNAMIC_THREAD_STACK_SIZE: by the runtime engine, by Zephyr when the
       thread uses files or the network, and by the functions of an AOT image.
+      To create or rename a file, up to 4.6 KB are used, without the
+      interruptions. With HW_STACK_PROTECTION, an overflow stops the device
+      with a message. Without it, other memory is overwritten.
 
 # Each of these threads that is blocked also needs an eventfd
 
