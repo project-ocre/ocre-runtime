@@ -230,7 +230,7 @@ A container that was created but never started does not start at boot.
 
 The other containers do not start. On Linux, they are still `EXITED` or `STOPPED`, with their last exit code. If one was running when the system lost its power, it is `EXITED` with 137. The logs stay, and the new output is added to them.
 
-On NuttX and Zephyr, they are `CREATED`, as if they had never been started. The logs and the exit codes are lost, because they are only in RAM. <!-- only: nuttx, zephyr -->
+On NuttX and Zephyr, they are `CREATED`, as if they had never been started. The logs and the exit codes are lost, because they are only in RAM. If you stop or kill a container before it was its turn to start, it does not start. <!-- only: nuttx, zephyr -->
 
 With the daemon, this happens each time that `ocred` starts. A container that is still running, because only the daemon has crashed, is not touched. <!-- only: daemon -->
 
@@ -731,7 +731,7 @@ Usage: `ocre logout REGISTRY`
 
 ## Volumes
 
-A volume is a directory managed by Ocre, to keep files that must outlive a container or that more than one container uses. It is created by the first container that mounts it, and it is only removed with `volume rm`:
+A volume is a directory managed by Ocre, to keep files that must outlive a container or that more than one container uses. It is created by the first container that mounts it, and it is only removed with `volume rm`. As in Docker, it also stays if the container cannot be created after all:
 
 ```sh
 ocre run -v my-data:/data my-image

@@ -108,6 +108,13 @@ struct ocre_container *ocre_context_load_container(struct ocre_context *context,
 int ocre_context_store_images(struct ocre_context *context, struct ocre_oci_load *load, struct ocre_error *error);
 
 /**
+ * @brief Free the stacks of the containers that have ended, also of the last one that has removed itself
+ *
+ * Every function of the context does it for the one that has removed itself.
+ */
+void ocre_context_join_ended_threads(struct ocre_context *context);
+
+/**
  * @brief Remove a container with automatic removal, after it has ended
  *
  * Called by the thread of this container. The thread must end soon after this, and must not lock the context again.

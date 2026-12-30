@@ -37,6 +37,7 @@
 #include "restart.h"
 #include "util/directory.h"
 #include "util/names.h"
+#include "util/rm_rf.h"
 #include "util/string_array.h"
 #include "util/unique_random_id.h"
 #include "volume.h"
@@ -75,6 +76,7 @@ struct ocre_context {
 	bool unknown_list;     /* there can be saved containers that are not in the list */
 	bool has_ended_thread;
 	pthread_t ended_thread; /* of a container that has removed itself */
+	int removing;		/* how many containers remove their files now, without the mutex */
 };
 
 struct container_node {
@@ -145,9 +147,34 @@ static void unlock_context(struct ocre_context *context)
 	}
 }
 
-/* Returns 1 if the container is gone, but not all of its files. Then the error is set too. */
+/* Returns -1 if something is left. If somebody else has removed the files, nothing is left, which is fine. */
+static int remove_files(char *directory, struct ocre_error *error)
+{
+	int ret = 0;
+
+#if CONFIG_OCRE_FILESYSTEM
+	if (directory && ocre_util_rm_rf(directory) && errno != ENOENT) {
+		/* The container does not exist anymore. The next start tries this again. */
+
+		LOG_WRN("Failed to remove container working directory '%s': errno=%d", directory, errno);
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The container was removed, but not all of its files");
+		ret = -1;
+	}
+#else
+	(void)error;
+#endif
+
+	free(directory);
+
+	return ret;
+}
+
+/* The files are still there with another name, which is moved_files, to be given to remove_files() without the mutex. A
+ * container can have many files, and nobody else should have to wait for this. Returns 1 if the container was removed,
+ * but not all of its files.
+ */
 static int ocre_context_remove_container_locked(struct ocre_context *context, struct ocre_container *container,
-						struct ocre_error *error)
+						char **moved_files, struct ocre_error *error)
 {
 	int ret = 0;
 	struct container_node *node = NULL;
@@ -162,19 +189,18 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 
 #if CONFIG_OCRE_FILESYSTEM
 			if (node->working_directory) {
-				/* If somebody else has removed the files, nothing is left, which is fine */
+				*moved_files = ocre_container_directory_move(node->working_directory);
+				if (!*moved_files) {
+					/* They have to be removed where they are. Without the mutex, somebody could
+					 * already have a new container with the same name there.
+					 */
 
-				int rc = ocre_container_directory_remove(node->working_directory);
-				if (rc && (rc > 0 || errno != ENOENT)) {
-					/* The container does not exist anymore, so we must not keep it in the list */
-
-					LOG_WRN("Failed to remove container working directory '%s': rc=%d",
-						node->working_directory, rc);
-					ocre_error_set(error, OCRE_ERROR_FAILED,
-						       "The container was removed, but not all of its files");
-					ret = 1;
+					ret = remove_files(node->working_directory, error) ? 1 : 0;
+					node->working_directory = NULL;
 				}
 			}
+#else
+			(void)moved_files;
 #endif
 
 			free_node(context, node);
@@ -292,6 +318,14 @@ int ocre_context_destroy(struct ocre_context *context)
 
 	lock_context(context);
 
+	/* They are not in the list anymore, but their threads still use the context */
+
+	while (context->removing) {
+		unlock_context(context);
+		usleep(1000);
+		lock_context(context);
+	}
+
 	/* Remove all containers. The next context loads the ones that are kept from their directories. */
 
 	LL_FOREACH_SAFE(context->containers, node, tmp)
@@ -301,7 +335,10 @@ int ocre_context_destroy(struct ocre_context *context)
 			node->working_directory = NULL;
 		}
 
-		ocre_context_remove_container_locked(context, node->container, NULL);
+		char *moved_files = NULL;
+
+		ocre_context_remove_container_locked(context, node->container, &moved_files, NULL);
+		(void)remove_files(moved_files, NULL);
 	}
 
 	unlock_context(context);
@@ -625,9 +662,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 		goto error;
 	}
 
-	if (config->auto_remove) {
-		ocre_container_set_auto_remove(container, context);
-	}
+	ocre_container_set_context(container, context, config->auto_remove);
 
 	/* Add the container to the context */
 
@@ -858,6 +893,7 @@ int ocre_context_start_at_boot(struct ocre_context *context)
 {
 	int count;
 	struct ocre_container **containers;
+	static const struct ocre_container_files files = {.at_boot = true};
 
 	if (!context) {
 		LOG_ERR("Invalid arguments");
@@ -875,12 +911,10 @@ int ocre_context_start_at_boot(struct ocre_context *context)
 
 		LOG_INF("Starting container '%s'", ocre_container_get_id(containers[i]));
 
-		if (ocre_container_start(containers[i], &error)) {
-			const ocre_container_status_t status = ocre_container_get_status(containers[i]);
+		if (ocre_container_start_with_files(containers[i], &files, NULL, -1, &error)) {
+			/* The user could have started, stopped or removed it at the same time, which is fine */
 
-			/* The user could have started or removed it at the same time, which is fine */
-
-			if (status != OCRE_CONTAINER_STATUS_RUNNING && status != OCRE_CONTAINER_STATUS_UNKNOWN) {
+			if (ocre_container_get_status(containers[i]) == OCRE_CONTAINER_STATUS_CREATED) {
 				LOG_ERR("Failed to start container '%s': %s", ocre_container_get_id(containers[i]),
 					error.text);
 				ret = -1;
@@ -987,26 +1021,55 @@ int ocre_context_remove_container(struct ocre_context *context, struct ocre_cont
 		return -1;
 	}
 
+	char *moved_files = NULL;
+
 	lock_context(context);
 
-	int rc = ocre_context_remove_container_locked(context, container, error);
+	int rc = ocre_context_remove_container_locked(context, container, &moved_files, error);
 
 	unlock_context(context);
 
-	return rc ? -1 : 0;
+	return remove_files(moved_files, error) || rc ? -1 : 0;
+}
+
+void ocre_context_join_ended_threads(struct ocre_context *context)
+{
+	const struct container_node *node = NULL;
+
+	lock_context(context);
+
+	LL_FOREACH(context->containers, node)
+	{
+		ocre_container_join_ended_thread(node->container);
+	}
+
+	unlock_context(context);
 }
 
 void ocre_context_container_ended(struct ocre_context *context, struct ocre_container *container)
 {
+	char *moved_files = NULL;
 	struct ocre_error error = {0};
 
 	lock_context(context);
 
-	const int rc = ocre_context_remove_container_locked(context, container, &error);
+	const int rc = ocre_context_remove_container_locked(context, container, &moved_files, &error);
 
-	if (rc) {
+	context->removing++;
+
+	unlock_context(context);
+
+	if (rc < 0) {
 		LOG_ERR("Failed to automatically remove container: %s", error.text);
 	}
+
+	(void)remove_files(moved_files, NULL);
+
+	/* Only now, because the next one who locks the context waits until this thread has ended */
+
+	lock_context(context);
+
+	context->removing--;
 
 	if (rc >= 0) {
 		context->ended_thread = pthread_self();

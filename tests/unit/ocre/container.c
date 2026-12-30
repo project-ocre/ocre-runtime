@@ -309,6 +309,31 @@ static void test_start_without_threads_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
+/* Nobody has asked for the status of the first one. On a device, the second one can need the memory of its stack. */
+static void test_start_after_another_has_ended(void)
+{
+	struct ocre_container *second = create_container("second");
+	struct ocre_container *first = start_container("first");
+	struct fake_container *first_fake = fake_last();
+	struct ocre_container *running = start_container("running");
+	struct fake_container *running_fake = fake_last();
+
+	fake_exit(first_fake, 0);
+
+	/* Its thread can take some time to end */
+
+	for (int i = 0; threads > 1 && i < 1000; i++) {
+		usleep(1000);
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second, NULL));
+		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill_and_wait(second, -1, NULL));
+	}
+
+	TEST_ASSERT_EQUAL_INT(1, threads);
+	ASSERT_STATUS(EXITED, first);
+	ASSERT_STATUS(RUNNING, running);
+	finish_container(running, running_fake);
+}
+
 /* Automatic removal */
 
 static struct ocre_container *create_auto_remove(void)
@@ -1501,9 +1526,12 @@ static void test_stop_and_kill_failures_keep_it_paused(void)
 	ASSERT_STATUS(PAUSED, container);
 
 	fake.stop_result = 0;
-	fake.unpause_result = -1;
-	TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container, NULL));
-	ASSERT_STATUS(PAUSED, container);
+
+	for (int result = 1; result >= -1; result -= 2) {
+		fake.unpause_result = result;
+		TEST_ASSERT_NOT_EQUAL(0, ocre_container_stop(container, NULL));
+		ASSERT_STATUS(PAUSED, container);
+	}
 
 	fake.unpause_result = 0;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_unpause(container, NULL));
@@ -1552,6 +1580,7 @@ int main(void)
 	RUN_TEST(test_start_again_without_wait);
 	RUN_TEST(test_start_running_fails);
 	RUN_TEST(test_start_without_threads_fails);
+	RUN_TEST(test_start_after_another_has_ended);
 	RUN_TEST(test_auto_remove);
 	RUN_TEST(test_auto_remove_with_waiters);
 	RUN_TEST(test_auto_remove_start_failure);

@@ -75,10 +75,13 @@ int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, 
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg);
 int __real_pthread_join(pthread_t thread, void **value);
 
-static atomic_int threads; /* That were created, and not joined yet */
+static atomic_int threads;	  /* That were created, and not joined yet */
+static atomic_int threads_before; /* The same, when the last one was created */
 
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg)
 {
+	threads_before = threads;
+
 	const int rc = __real_pthread_create(thread, attr, start, arg);
 
 	threads += !rc;
@@ -679,6 +682,25 @@ static void test_invalid(void)
 	TEST_ASSERT_NOT_NULL(ocre_context_create_container(context, "image.wasm", "c", false, &args, NULL));
 }
 
+/* On a small device, there is only memory for one stack. So the one of the last container has to be free. */
+static void test_start_after_one_that_has_removed_itself(void)
+{
+	const struct ocre_container_args args = {.auto_remove = true};
+	struct ocre_container *first = ocre_context_create_container(context, "image.wasm", "a", false, &args, NULL);
+	struct ocre_container *second = ocre_context_create_container(context, "image.wasm", "b", false, NULL, NULL);
+
+	TEST_ASSERT_NOT_NULL(first);
+	TEST_ASSERT_NOT_NULL(second);
+	fake.exit_at_once = true;
+
+	const int before = threads;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(first, NULL));
+	TEST_ASSERT_EQUAL_INT(before + 1, threads);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(second, NULL));
+	TEST_ASSERT_EQUAL_INT(before, threads_before);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -701,6 +723,7 @@ int main(void)
 	RUN_TEST(test_wait_for_each_run);
 	RUN_TEST(test_kill_race);
 	RUN_TEST(test_container_that_does_not_end);
+	RUN_TEST(test_start_after_one_that_has_removed_itself);
 	RUN_TEST(test_invalid);
 	return UNITY_END();
 }

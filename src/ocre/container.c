@@ -69,12 +69,16 @@ LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 #define LAST_CANCEL_INTERVAL_MS 500
 
 #define CTRL_C			0x03
+#define CTRL_D			0x04
 
 /* For a container that has ended, but its thread did not tell this yet */
 #define EXIT_TIMEOUT_MS		1000
 
 /* While nobody reads the output, look so often if the container has to end */
 #define READER_INTERVAL_MS	100
+
+/* How long to wait for a write() that has already begun */
+#define LAST_WRITE_TIMEOUT_MS	1000
 
 /* An output stream that is logged */
 struct logged_stream {
@@ -96,8 +100,6 @@ struct ocre_container {
 	char *id;
 	char *image;
 	const struct ocre_runtime_vtable *runtime;
-	bool detached;
-	ocre_container_status_t status;
 	pthread_mutex_t mutex;
 	sem_t sem_start;
 	pthread_cond_t cond_stop;
@@ -107,25 +109,20 @@ struct ocre_container {
 	char **envp;
 	struct ocre_image_files *image_files; /* NULL if the image has only a program */
 	int exit_code;
-	struct waiter *waiting;		  /* Threads that wait for it to exit */
-	int references;			  /* Who still uses this structure. The context is one of them. */
-	struct ocre_context *auto_remove; /* Remove from this context after it exits. NULL to keep it. */
-	const char *directory;		  /* Where it is saved. NULL if it is not. */
-	int starts_at_boot;		  /* The same as in the directory: 1 or 0. Negative if it is not known. */
+	ocre_container_status_t status;
+	int references;		      /* Who still uses this structure. The context is one of them. */
+	int starts_at_boot;	      /* The same as in the directory: 1 or 0. Negative if it is not known. */
+	struct waiter *waiting;	      /* Threads that wait for it to exit */
+	struct ocre_context *context; /* NULL after it was removed */
+	const char *directory;	      /* Where it is saved. NULL if it is not. */
 	struct restart restart;
 	int64_t start_time;	     /* In milliseconds */
 	int64_t restart_time;	     /* If it is restarting */
-	bool starting;		     /* Nobody has waited yet until the runtime engine is ready */
-	bool restarting;	     /* It has ended, but its thread waits to run it again */
-	bool stopped;		     /* The user does not want it to run anymore */
-	bool removing;		     /* It has ended, and is about to remove itself */
-	bool thread_ended;	     /* It has ended, but nobody has joined its thread yet */
 	struct ocre_log_buffer *log; /* NULL until it is started, or if there are no logs */
 	struct logged_stream logged[2];
-	bool ending;	   /* Somebody is telling it to end, so its output does not wait for a reader */
+	int writers;	   /* How many of its threads write their output now */
 	int foreground[2]; /* Where the output also goes to if it is not detached. Negative if nobody waits anymore. */
 	int stdin_fd;	   /* What it reads, if run_input is -1 */
-	bool interactive;  /* It reads what is typed by who is attached */
 	int run_input;	   /* What it reads if somebody types this. There is a new one for each run. */
 	int input;	   /* Our end for this. -1 while the container does not run, and after Ctrl-D. */
 	int empty_input;   /* What it reads if it is detached and has no input. -1 if it is not. */
@@ -133,6 +130,15 @@ struct ocre_container {
 	int typed_input; /* The same where it cannot read this itself, so who waits for it does this. -1 if not. */
 	const struct ocre_container_files *input_owner; /* The client that has given the input, only to compare it */
 	int files[3]; /* Only for one run, -1 for none. Check ocre_container_start_with_files(). */
+	bool detached;
+	bool auto_remove;  /* It removes itself after it exits */
+	bool starting;	   /* Nobody has waited yet until the runtime engine is ready */
+	bool restarting;   /* It has ended, but its thread waits to run it again */
+	bool stopped;	   /* The user does not want it to run anymore */
+	bool removing;	   /* It has ended, and is about to remove itself */
+	bool thread_ended; /* It has ended, but nobody has joined its thread yet */
+	bool ending;	   /* Somebody is telling it to end, so its output does not wait for a reader */
+	bool interactive;  /* It reads what is typed by who is attached */
 };
 
 /* A mutex that is valid does not fail, so nobody has to decide what to do then */
@@ -208,17 +214,19 @@ static void close_files_locked(struct ocre_container *container)
 	}
 }
 
-/* After EAGAIN, wait until there is space for more output, or until the container has to end. The runtime engine cannot
- * interrupt our functions, so it waits for them. Returns false if there is no space.
+/* After EAGAIN, wait until there is space for more output, until the container has to end, or until its output does not
+ * go there anymore. The last two can be NULL. The runtime engine cannot interrupt our functions, so it waits for them.
+ * Returns false if there is no space.
  */
-static bool wait_for_reader(int fd, const bool *ending)
+static bool wait_for_reader(int fd, const bool *ending, const int *current)
 {
 	int rc;
 	struct pollfd pfd = {.fd = fd, .events = POLLOUT};
 
 	do {
 		rc = poll(&pfd, 1, READER_INTERVAL_MS);
-	} while ((!rc || (rc < 0 && errno == EINTR)) && !(ending && __atomic_load_n(ending, __ATOMIC_RELAXED)));
+	} while ((!rc || (rc < 0 && errno == EINTR)) && !(ending && __atomic_load_n(ending, __ATOMIC_RELAXED)) &&
+		 !(current && __atomic_load_n(current, __ATOMIC_SEQ_CST) != fd));
 
 	/* If the reader is gone, the next try tells it */
 
@@ -236,39 +244,51 @@ static bool wait_for_reader(int fd, const bool *ending)
 #define CAN_TYPE_INPUT
 #endif
 
-/* Where the output goes to, next to the log. Negative if it is only in the log. */
-static int get_reader(const struct logged_stream *stream)
+/* Where the output goes to, next to the log. NULL if it is only in the log. The value is negative if nobody waits for
+ * the container anymore. Which one it is does not change while the container runs.
+ */
+static const int *get_reader(const struct logged_stream *stream)
 {
 	const struct ocre_container *container = stream->container;
 
-	/* It does not change while the container runs */
-
-	const int file = container->files[stream->number];
-
-	if (file >= 0 || container->detached) {
-		return file;
+	if (container->files[stream->number] >= 0) {
+		return &container->files[stream->number];
 	}
 
 	/* Somebody waits for the container, so they also want to see its output */
 
-	return __atomic_load_n(&container->foreground[stream->number - 1], __ATOMIC_RELAXED);
+	return container->detached ? NULL : &container->foreground[stream->number - 1];
 }
 
 /* Without this, the runtime engine would think that there is always space */
 static bool wait_for_space(void *arg, int timeout_ms)
 {
-	struct pollfd pfd = {.fd = get_reader(arg), .events = POLLOUT};
+	int rc;
+	const struct logged_stream *stream = arg;
+	struct ocre_container *container = stream->container;
+	const int *const current = get_reader(stream);
+	const int64_t deadline = ocre_now_ms() + timeout_ms;
 
-	return pfd.fd < 0 || poll(&pfd, 1, timeout_ms) != 0;
+	__atomic_add_fetch(&container->writers, 1, __ATOMIC_SEQ_CST);
+
+	do {
+		struct pollfd pfd = {.fd = current ? __atomic_load_n(current, __ATOMIC_SEQ_CST) : -1,
+				     .events = POLLOUT};
+
+		rc = pfd.fd < 0 ? 1 : poll(&pfd, 1, timeout_ms < READER_INTERVAL_MS ? timeout_ms : READER_INTERVAL_MS);
+	} while ((!rc || (rc < 0 && errno == EINTR)) && ocre_now_ms() < deadline);
+
+	__atomic_sub_fetch(&container->writers, 1, __ATOMIC_SEQ_CST);
+
+	return rc;
 }
 
 /* Called from the threads of the container. Returns false if who waits for the container does not read its output. */
-static bool log_output(void *arg, const void *data, size_t len)
+static bool write_output(const struct logged_stream *stream, const void *data, size_t len)
 {
-	const struct logged_stream *stream = arg;
 	const struct ocre_container *container = stream->container;
 	const char *bytes = data;
-	int fd;
+	const int *const current = get_reader(stream);
 
 	/* What goes to a file of the client is not in the log */
 
@@ -276,9 +296,16 @@ static bool log_output(void *arg, const void *data, size_t len)
 		ocre_log_buffer_write(container->log, stream->number, data, len);
 	}
 
-	while (len && (fd = get_reader(stream)) >= 0) {
+	while (current && len) {
+		const int fd = __atomic_load_n(current, __ATOMIC_SEQ_CST);
+		if (fd < 0) {
+			break;
+		}
+
 		ssize_t written = write(fd, bytes, len);
-		if (written < 0 && errno == EAGAIN && wait_for_reader(fd, &container->ending)) {
+		if (written < 0 && errno == EAGAIN &&
+		    (wait_for_reader(fd, &container->ending, current) ||
+		     __atomic_load_n(current, __ATOMIC_SEQ_CST) < 0)) {
 			continue;
 		}
 
@@ -297,6 +324,22 @@ static bool log_output(void *arg, const void *data, size_t len)
 	}
 
 	return true;
+}
+
+static bool log_output(void *arg, const void *data, size_t len)
+{
+	const struct logged_stream *stream = arg;
+	struct ocre_container *container = stream->container;
+
+	__atomic_add_fetch(&container->writers, 1, __ATOMIC_SEQ_CST);
+
+	const bool ret = write_output(stream, data, len);
+	const int saved_errno = errno;
+
+	__atomic_sub_fetch(&container->writers, 1, __ATOMIC_SEQ_CST);
+	errno = saved_errno;
+
+	return ret;
 }
 
 static int open_logged_stream(struct logged_stream *stream)
@@ -604,8 +647,10 @@ static void set_running_locked(struct ocre_container *container)
  */
 static void remove_itself_locked(struct ocre_container *container)
 {
+	struct ocre_context *context = container->context;
+
 	unlock(container);
-	ocre_context_container_ended(container->auto_remove, container);
+	ocre_context_container_ended(context, container);
 	lock(container);
 
 	container->removing = false;
@@ -616,6 +661,24 @@ static void set_foreground_locked(struct ocre_container *container, int stdout_f
 {
 	container->foreground[0] = stdout_fd < 0 ? STDOUT_FILENO : stdout_fd;
 	container->foreground[1] = stderr_fd < 0 ? STDERR_FILENO : stderr_fd;
+}
+
+/* The container goes on, but the files belong to somebody who does not wait anymore. When this returns, it does not
+ * write there. Only a file that blocks and that nobody reads can take longer, and then this does not wait for it.
+ */
+static void leave_foreground_locked(struct ocre_container *container)
+{
+	const int64_t deadline = ocre_now_ms() + LAST_WRITE_TIMEOUT_MS;
+
+	for (int i = 0; i < 2; i++) {
+		__atomic_store_n(&container->foreground[i], -1, __ATOMIC_SEQ_CST);
+	}
+
+	while (__atomic_load_n(&container->writers, __ATOMIC_SEQ_CST) && ocre_now_ms() < deadline) {
+		unlock(container);
+		usleep(1000);
+		lock(container);
+	}
 }
 
 /* Decide what comes after a run */
@@ -839,11 +902,25 @@ static int normalize(char *path)
 	return 0;
 }
 
-static int check_mount(const char *mount, struct ocre_error *error)
+/* The runtime engine would fail later, but it does not tell why. The permissions can change, so this is also checked
+ * each time that a process loads the container to start it. If the directory does not exist, somebody else tells it.
+ */
+static bool may_read(const char *source, struct ocre_error *error)
 {
 	char user[64];
 	struct stat st;
+	const bool allowed = (!stat(source, &st) && !S_ISDIR(st.st_mode)) ||
+			     ocre_platform_may_read_directory(source, user, sizeof(user));
 
+	if (!allowed) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The user '%s' cannot read '%s'", user, source);
+	}
+
+	return allowed;
+}
+
+static int check_mount(const char *mount, struct ocre_error *error)
+{
 	const char *problem = ocre_check_mount(mount);
 	if (problem) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid mount format: '%s': %s", mount, problem);
@@ -878,15 +955,7 @@ static int check_mount(const char *mount, struct ocre_error *error)
 		return 0;
 	}
 
-	/* The runtime engine would fail later, but it does not tell why. The permissions can change, so this is also
-	 * checked each time that a process loads the container to start it.
-	 */
-
-	const bool allowed = (!stat(source, &st) && !S_ISDIR(st.st_mode)) ||
-			     ocre_platform_may_read_directory(source, user, sizeof(user));
-	if (!allowed) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The user '%s' cannot read '%s'", user, source);
-	}
+	const bool allowed = may_read(source, error);
 
 	free(source);
 
@@ -1002,9 +1071,11 @@ static bool has_source(const char *driver, struct ocre_error *error)
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Cannot use '%s': %s", source, strerror(errno));
 	}
 
+	const bool allowed = exists && may_read(source, error);
+
 	free(source);
 
-	return exists;
+	return allowed;
 }
 
 /* Add a device to a list that has enough room. Each path can only be used once. later is for a source that does not
@@ -1283,18 +1354,6 @@ error:
 	return NULL;
 }
 
-/* Remove the volumes that were only created for a container that does not exist after all. If the image has files for
- * one, it stays with them, because another container could already use it.
- */
-static void remove_volumes(char **volumes)
-{
-	for (size_t i = 0; volumes && volumes[i]; i++) {
-		rmdir(volumes[i]);
-	}
-
-	ocre_util_string_array_free(volumes);
-}
-
 /* Tell if the image says that its program writes in this directory */
 static bool is_image_volume(const struct ocre_container_image *image, const char *path)
 {
@@ -1355,45 +1414,23 @@ static int create_volume(const char *workdir, const char *mount, const struct oc
 	return rc;
 }
 
-/* Create the volumes of the mounts that do not exist yet. Returns the list of their directories, to be freed, or NULL
- * on failure.
+/* Create the volumes of the mounts that do not exist yet. They stay, also if the container cannot be created after
+ * this: another container could already use them.
  */
-static char **create_volumes(const char *workdir, char *const *mounts, const struct ocre_container_image *image,
-			     bool is_new_container, const char *container_id, struct ocre_error *error)
+static int create_volumes(const char *workdir, char *const *mounts, const struct ocre_container_image *image,
+			  bool is_new_container, const char *container_id, struct ocre_error *error)
 {
-	size_t count = 0;
-	char **created = calloc(ocre_util_string_array_size((const char **)mounts) + 1, sizeof(char *));
-
-	if (!created) {
-		LOG_ERR("Failed to allocate memory for the volumes");
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		return NULL;
-	}
-
 	for (; mounts && *mounts; mounts++) {
-		bool is_volume;
-		char *path = get_source(workdir, *mounts, &is_volume, error);
-		const int rc = !path ? -1
-			       : is_volume
-				       ? create_volume(workdir, *mounts, image, is_new_container, container_id, error)
-				       : 0;
-
-		if (rc > 0) {
-			created[count++] = path;
-		} else {
-			free(path);
-		}
-
-		if (rc < 0) {
+		if (**mounts != '/' &&
+		    create_volume(workdir, *mounts, image, is_new_container, container_id, error) < 0) {
 			/* Everything else has already set the reason */
 
 			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-			remove_volumes(created);
-			return NULL;
+			return -1;
 		}
 	}
 
-	return created;
+	return 0;
 }
 
 void ocre_container_additions_clear(struct ocre_container_additions *additions)
@@ -1776,7 +1813,6 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 	static const int no_stdio[3] = {0};
 	int rc;
 	char **devices = NULL;
-	char **new_volumes = NULL;
 	struct ocre_container_image image = {0};
 	struct ocre_oci_requirements requirements = {0};
 
@@ -1945,8 +1981,7 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 
 	/* When everything else is fine, so a mistake in the settings does not leave volumes behind */
 
-	new_volumes = create_volumes(context_workdir, config->mounts, &image, additions, container_id, error);
-	if (!new_volumes) {
+	if (create_volumes(context_workdir, config->mounts, &image, additions, container_id, error)) {
 		goto error_sem;
 	}
 
@@ -1954,7 +1989,6 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 	/* Another mount of the same volume can have filled it now */
 
 	if (use_image_files(context_workdir, config->mounts, &image, devices, error)) {
-		remove_volumes(new_volumes);
 		goto error_sem;
 	}
 #endif
@@ -1962,7 +1996,6 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 	/* Now the directories of the volumes exist too */
 
 	if (additions && check_read_only(devices, &requirements.warnings, error)) {
-		remove_volumes(new_volumes);
 		goto error_sem;
 	}
 
@@ -2001,11 +2034,8 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The runtime engine '%s' failed to create the container",
 			       container->runtime->runtime_name);
-		remove_volumes(new_volumes);
 		goto error_sem;
 	}
-
-	ocre_util_string_array_free(new_volumes);
 
 	/* The runtime engine uses them until the end */
 
@@ -2103,6 +2133,7 @@ int ocre_container_destroy(struct ocre_container *container, struct ocre_error *
 	/* The context frees it. A stop or a kill that has waited until now must not write there. */
 
 	container->directory = NULL;
+	container->context = NULL;
 
 	if (container->runtime) {
 		container->runtime->destroy(container->runtime_context);
@@ -2138,9 +2169,20 @@ void ocre_container_release(struct ocre_container *container)
 	release_locked(container);
 }
 
-void ocre_container_set_auto_remove(struct ocre_container *container, struct ocre_context *context)
+void ocre_container_set_context(struct ocre_container *container, struct ocre_context *context, bool auto_remove)
 {
-	container->auto_remove = context;
+	container->context = context;
+	container->auto_remove = auto_remove;
+}
+
+void ocre_container_join_ended_thread(struct ocre_container *container)
+{
+	if (pthread_mutex_trylock(&container->mutex)) {
+		return;
+	}
+
+	ocre_container_status_locked(container);
+	unlock(container);
 }
 
 static int create_thread(struct ocre_container *container)
@@ -2186,6 +2228,7 @@ struct attached {
 	struct ocre_line line;
 	size_t sent; /* How much of a complete line the container has already got */
 	bool complete;
+	bool end; /* There is nothing after this line */
 };
 
 /* Only for something that does not block. Otherwise, it only means that there was nothing to read. */
@@ -2401,6 +2444,11 @@ static int start_container(struct ocre_container *container, const struct ocre_c
 		goto finish;
 	}
 
+	if (files && files->at_boot && status != OCRE_CONTAINER_STATUS_CREATED) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The user has already used container '%s'", container->id);
+		goto finish;
+	}
+
 	*not_started = true;
 
 	/* Only now. If somebody else has started it, that run keeps its files. */
@@ -2489,16 +2537,16 @@ static int start_container(struct ocre_container *container, const struct ocre_c
 				/* It goes on, but the files belong to the caller. So now it is as for a detached one.
 				 */
 
-				for (int i = 0; i < 2; i++) {
-					__atomic_store_n(&container->foreground[i], -1, __ATOMIC_RELAXED);
-				}
-
-				/* Nobody types anything more for it, so it finds the end */
+				/* Nobody types anything more for it, so it finds the end. Do this first: later,
+				 * somebody else can have started it again, with another input.
+				 */
 
 				if (container->input >= 0) {
 					close(container->input);
 					container->input = -1;
 				}
+
+				leave_foreground_locked(container);
 			}
 		} else if (exit_status) {
 			*exit_status = 0;
@@ -2547,7 +2595,18 @@ int ocre_container_start_with_files(struct ocre_container *container, const stru
 
 	ocre_container_hold(container);
 
-	struct ocre_context *context = container->auto_remove;
+	lock(container);
+
+	const bool auto_remove = container->auto_remove;
+	struct ocre_context *context = container->context;
+
+	unlock(container);
+
+	/* The ones that have ended can still have their stacks, and there can be no memory for another one */
+
+	if (context) {
+		ocre_context_join_ended_threads(context);
+	}
 
 	int rc = start_container(container, files, &not_started, status, cancel_fd, error);
 
@@ -2555,7 +2614,7 @@ int ocre_container_start_with_files(struct ocre_container *container, const stru
 	 * was removed, do not use the context: it can be gone too.
 	 */
 
-	if (context && not_started && ocre_context_remove_container(context, container, NULL)) {
+	if (auto_remove && not_started && ocre_context_remove_container(context, container, NULL)) {
 		LOG_ERR("Failed to automatically remove container");
 		rc = -1;
 	}
@@ -2599,7 +2658,7 @@ static int continue_locked(struct ocre_container *container, struct ocre_error *
 		LOG_ERR("Failed to unpause container '%s': rc=%d", container->id, rc);
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The runtime engine failed to unpause container '%s'",
 			       container->id);
-		return rc;
+		return -1;
 	}
 
 	container->status = OCRE_CONTAINER_STATUS_RUNNING;
@@ -2626,7 +2685,10 @@ static bool wait_for_exit_locked(struct ocre_container *container)
 	return waiter.exited;
 }
 
-/* The user does not want the container to run anymore. Returns what the function of the runtime engine returned. */
+/* It has ended by itself just before this */
+#define ALREADY_ENDED 1
+
+/* The user does not want the container to run anymore. Returns 0 if it was told to end, ALREADY_ENDED, or negative. */
 static int end_locked(struct ocre_container *container, int (*end)(void *runtime_context), struct ocre_error *error)
 {
 	wait_until_ready_locked(container);
@@ -2645,21 +2707,30 @@ static int end_locked(struct ocre_container *container, int (*end)(void *runtime
 
 	if (container->status == OCRE_CONTAINER_STATUS_RUNNING && container->restart.policy != RESTART_NO &&
 	    wait_for_exit_locked(container)) {
-		/* It had just ended by itself, and now it does not start again */
+		/* Now it does not start again */
 
-		return 0;
+		return ALREADY_ENDED;
 	}
 
 	ocre_error_set(error, OCRE_ERROR_NOT_RUNNING, "Container '%s' is not running", container->id);
 
-	return rc;
+	return -1;
 }
 
 static int end_container_locked(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error)
 {
 	int ret = -1;
+	bool runs_again = false;
 
 	if (cancel_restart_locked(container)) {
+		/* Somebody else could have started it before this thread knew it. Then it has to stay so. */
+
+		runs_again = is_running_or_paused(container);
+		ret = 0;
+	} else if (by_user && container->status == OCRE_CONTAINER_STATUS_CREATED && container->starts_at_boot > 0) {
+		/* The device has just started, and this one would be next */
+
+		container->status = OCRE_CONTAINER_STATUS_STOPPED;
 		ret = 0;
 	} else if (!is_running_or_paused(container)) {
 		set_status_error(error, container, OCRE_ERROR_NOT_RUNNING, "is not running");
@@ -2676,9 +2747,14 @@ static int end_container_locked(struct ocre_container *container, bool kill, boo
 		__atomic_store_n(&container->ending, true, __ATOMIC_RELAXED);
 		ret = end_locked(container, kill ? container->runtime->kill : container->runtime->stop, error);
 		__atomic_store_n(&container->ending, false, __ATOMIC_RELAXED);
+
+		if (ret == ALREADY_ENDED) {
+			runs_again = is_running_or_paused(container);
+			ret = 0;
+		}
 	}
 
-	if (!ret && by_user) {
+	if (!ret && by_user && !runs_again) {
 		/* This also has to stay so after a reset */
 
 		ret = set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, true), error);
@@ -2962,7 +3038,7 @@ static int write_all(int fd, const char *data, size_t len, struct ocre_error *er
 {
 	while (len) {
 		ssize_t written = write(fd, data, len);
-		if (written < 0 && (errno == EINTR || (errno == EAGAIN && wait_for_reader(fd, NULL)))) {
+		if (written < 0 && (errno == EINTR || (errno == EAGAIN && wait_for_reader(fd, NULL, NULL)))) {
 			continue;
 		}
 
@@ -3131,7 +3207,8 @@ static void send_line(struct attached *attached)
 	unlock(container);
 
 	if (attached->sent == line->len) {
-		attached->complete = false;
+		attached->complete = attached->end;
+		attached->end = false;
 		attached->sent = 0;
 		line->len = 0;
 	}
@@ -3164,13 +3241,14 @@ static bool read_raw(struct attached *attached)
 	return false;
 }
 
-/* What is typed while a line waits for the container is lost, and so is everything after the end of its input */
+/* What is typed while a line waits for the container is lost, but not the end of its input */
 static void type_key(struct attached *attached, char key)
 {
 	char echo[OCRE_LINE_ECHO_MAX];
 	size_t echo_len;
 
 	if (attached->complete) {
+		attached->end = attached->end || key == CTRL_D;
 		return;
 	}
 

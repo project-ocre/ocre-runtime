@@ -830,7 +830,7 @@ static void test_leftovers(void)
 	ocre_volume_clean(tmp_path("nothing"));
 }
 
-/* The volume stays with its files if the runtime engine fails, because somebody else could already use it */
+/* The volumes stay if the runtime engine fails, because somebody else could already use them */
 
 static void test_failed_create(void)
 {
@@ -838,7 +838,7 @@ static void test_failed_create(void)
 	fake.create_fails = true;
 	TEST_ASSERT_NULL(create(LIST("v:/data", "w:/nothing"), NULL, LIST("filesystem")));
 	assert_file("volumes/v/settings", "settings");
-	TEST_ASSERT_FALSE(tmp_exists("volumes/w"));
+	TEST_ASSERT_TRUE(tmp_exists("volumes/w"));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
 	fake.create_fails = false;
 
