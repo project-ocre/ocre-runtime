@@ -2730,6 +2730,26 @@ class CtrlC(TestCase):
         self.interrupt(first)
         self.assertEqual("137\n", self.ok("ocre wait c"))
 
+    # On NuttX, the two commands share the variables that are not on their stacks
+    @needs("has_two_terminals")
+    def test_two_commands(self):
+        for order in ((first, second), (second, first)):
+            for name, terminal in zip("ab", order):
+                terminal.start_command(
+                    f"ocre run -n {name} cli out hello wait")
+                terminal.expect("hello\n")
+            for i, terminal in enumerate(order):
+                with self.subTest(order.index(first), terminal=i):
+                    self.interrupt(terminal)
+                    self.assertEqual(
+                        target.interrupted_status, terminal.status)
+                    self.assertEqual("137\n", self.ok(
+                        f"ocre wait {'ab'[i]}", terminal))
+                    if i == 0:
+                        self.assertStatus("RUNNING", "b", terminal)
+            self.ok("ocre rm a")
+            self.ok("ocre rm b")
+
     def test_automatic_removal(self):
         first.start_command("ocre run --rm -n c cli out hello wait")
         first.expect("hello\n")
