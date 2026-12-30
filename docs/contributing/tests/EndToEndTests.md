@@ -41,6 +41,23 @@ If the programs were built with a [sanitizer](README.md#sanitizers), the test fa
 
 If the start of the test fails, it still stops what it has started, and removes its files.
 
+## Several tests at the same time
+
+Most of the tests wait for something, so several can run at the same time. This only takes about a third of the time:
+
+```sh
+python3 tests/system/cli/test_cli.py --jobs 4 daemonless build/src/programs/daemonless/ocre
+```
+
+There is one process for each part, with its own simulator, flash, ports and terminals. Each line of the output begins with the number of its part, and the names of the tests that failed are again at the end. At the end, it also compares what all the parts together have used with the documentation.
+
+A part always has the same tests, in the same order. To repeat only one of them, use its number: `--part 2/4`.
+
+- The environment variable `OCRE_CLI_JOBS` is the same as `--jobs`. CI uses it with 4, except for the simulated pins, and `make run-systests` also reads it.
+- Each part of QEMU needs a processor, so do not use more parts than you have processors. On macOS, QEMU does not work with several parts, because each one needs its own address, such as 127.0.0.2.
+- A real board and the OCI image do not have parts, because there is only one of them. The option is ignored there.
+- It does not work together with the [simulated pins](#pins-on-linux) on Linux, because all the parts would use the same ones.
+
 ## On Linux
 
 It is one of the system tests of the [daemon](SystemTests.md#daemon-and-client) and of [daemonless](SystemTests.md#daemonless), so `make run-systests` also runs it. Its name there is `test_cli`.
@@ -89,7 +106,7 @@ tests/system/nuttx/build.sh sim cli build/sim-cli
 tests/system/cli/test_cli.py nuttx sim build/sim-cli
 ```
 
-The flash is the file `flash.bin` in the build directory. Each run begins with a new one. The tests end the simulator or QEMU at any moment, and start it again with the same file, as if the device had lost its power.
+The flash is the file `flash.bin` in the build directory, or in `parts/K` there if there are [several parts](#several-tests-at-the-same-time). Each run begins with a new one. The tests end the simulator or QEMU at any moment, and start it again with the same file, as if the device had lost its power.
 
 For QEMU, the board is `qemu-armv7a`. The other tests use `mps2-an521`, but NuttX has no driver for its network.
 

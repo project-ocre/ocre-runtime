@@ -14,6 +14,10 @@ on:
         required: false
         type: string
 
+env:
+  # Most of the time, a test waits for something. The runners have 4 processors.
+  OCRE_CLI_JOBS: 4
+
 jobs:
   build-zephyr:
     name: Build
