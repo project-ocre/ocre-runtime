@@ -45,6 +45,11 @@ bool ocre_connection_is_local(const struct connection *connection)
 	return true;
 }
 
+bool ocre_connection_is_private(const struct connection *connection)
+{
+	return true;
+}
+
 void ocre_connection_close(struct connection *c)
 {
 	TEST_ASSERT_EQUAL_PTR(&connection, c);
@@ -275,10 +280,16 @@ static void add_text(void *arg, const char *text)
 	add_answer("%s\n%s", text, "");
 }
 
+static void add_loaded(void *arg, const char *name, const char *digest)
+{
+	(void)arg;
+	add_answer("%s %s\n", name ? name : "-", digest);
+}
+
 /* What the daemon answers arrives, and what a newer one adds does no harm */
 static void test_answers(void)
 {
-	const struct ocre_image_options options = {.loaded = add_text};
+	const struct ocre_image_options options = {.loaded = add_loaded, .warning = add_text};
 	const struct ocre_container_args arguments = {.warning = add_text};
 
 	answered[0] = '\0';
@@ -291,16 +302,22 @@ static void test_answers(void)
 	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1 wasip1/wasm 2026 3\n- sha256:2 - - 0\nold.wasm - - - 5\n", answered);
 
 	answered[0] = '\0';
-	next_answer = "ocre 1 ok\nname=a:1\nname=b:2\nwarning=x\nname=a\x1b[31m\n\n";
+	next_answer = "ocre 1 ok\nname=a:1\ndigest=sha256:1\nname=b:2\ndigest=sha256:2\nwarning=x\n"
+		      "name=a\x1b[31m\ndigest=sha256:3\nname=c:3\ndigest=\x1b[31m\ndigest=sha256:4\n\n";
 	ASSERT_SUCCEEDS(!ocre_context_load_image(context, 0, NULL, &options, &error));
-	TEST_ASSERT_EQUAL_STRING("a:1\nb:2\n", answered);
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1\nb:2 sha256:2\nx\n- sha256:4\n", answered);
+
+	answered[0] = '\0';
+	ASSERT_SUCCEEDS(!ocre_context_pull_image(context, "a", 2, &options, &error));
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1\nb:2 sha256:2\nx\n- sha256:4\n", answered);
+	ASSERT_SUCCEEDS(!ocre_context_pull_image(context, "a", 2, NULL, &error));
 
 	/* The first one was stored before the failure */
 
 	answered[0] = '\0';
-	next_answer = "ocre 1 error failed\nname=a:1\nmessage=It is damaged\n\n";
+	next_answer = "ocre 1 error failed\nname=a:1\ndigest=sha256:1\nname=b:2\nmessage=It is damaged\n\n";
 	ASSERT_FAILS(FAILED, "It is damaged", ocre_context_load_image(context, 0, NULL, &options, &error) == -1);
-	TEST_ASSERT_EQUAL_STRING("a:1\n", answered);
+	TEST_ASSERT_EQUAL_STRING("a:1 sha256:1\n", answered);
 
 	/* The same for what was removed */
 

@@ -44,6 +44,8 @@ static int print_usage(const struct ocre_shell_session *session)
 	ocre_shell_message(session, "  image     Image manipulation commands\n");
 	ocre_shell_message(session, "  volume    Volume management commands\n");
 	ocre_shell_message(session, "  container Container management commands\n");
+	ocre_shell_message(session, "  login     Save the user and the password for a registry\n");
+	ocre_shell_message(session, "  logout    Remove them\n");
 
 	ocre_shell_message(session, "\nShortcut Commands:\n");
 	ocre_shell_message(session, "  attach    container attach\n");
@@ -59,6 +61,7 @@ static int print_usage(const struct ocre_shell_session *session)
 	ocre_shell_message(session, "  unpause   container unpause\n");
 	ocre_shell_message(session, "  rm        container rm\n");
 	ocre_shell_message(session, "  images    image ls\n");
+	ocre_shell_message(session, "  pull      image pull\n");
 	ocre_shell_message(session, "  load      image load\n");
 	ocre_shell_message(session, "  save      image save\n");
 	return -1;
@@ -77,6 +80,8 @@ static const struct ocre_command commands[] = {
 	{"image", ocre_shell_cmd_image},
 	{"volume", ocre_shell_cmd_volume},
 	{"container", ocre_shell_cmd_container},
+	{"login", ocre_shell_cmd_login},
+	{"logout", ocre_shell_cmd_logout},
 };
 
 /* Short forms. Each one is a command of a group. */
@@ -98,6 +103,7 @@ static const struct {
 	{"unpause", "unpause", ocre_shell_cmd_container}, //
 	{"rm", "rm", ocre_shell_cmd_container},		  //
 	{"images", "ls", ocre_shell_cmd_image},		  //
+	{"pull", "pull", ocre_shell_cmd_image},		  //
 	{"load", "load", ocre_shell_cmd_image},		  //
 	{"save", "save", ocre_shell_cmd_image},		  //
 };

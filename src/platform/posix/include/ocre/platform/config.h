@@ -20,6 +20,11 @@
 #define CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY "src/ocre/var/lib/ocre"
 #endif
 
+/** Where the user writes the settings of the registries, and the keys of the images to trust. The same. */
+#ifndef CONFIG_OCRE_CONFIG_DIRECTORY
+#define CONFIG_OCRE_CONFIG_DIRECTORY "src/ocre/etc/ocre"
+#endif
+
 #define CONFIG_OCRE_WAMR_AOT		 1 /**< Containers that are compiled ahead of time */
 #define CONFIG_OCRE_LOG_LEVEL_DEFAULT	 3 /**< Where __ocre_log_level starts */
 #define CONFIG_OCRE_LOG_LEVEL		 4 /**< The highest level that is in the program. Check __ocre_log_level. */

@@ -103,3 +103,24 @@ int ocre_oci_clean_path(char *path)
 
 	return 0;
 }
+
+char *ocre_oci_cut(char **text, const char *delimiters, char *delimiter)
+{
+	char *token = *text;
+	char *in = token;
+	char *out = token;
+
+	while (*in && !strchr(delimiters, *in)) {
+		if (*in == '\\' && in[1]) {
+			in++;
+		}
+
+		*out++ = *in++;
+	}
+
+	*delimiter = *in;
+	*text = *in ? in + 1 : NULL;
+	*out = '\0';
+
+	return token;
+}

@@ -69,6 +69,7 @@ struct ocre_oci_load {
 	bool in_index;
 	bool selects; /* Only store what the images need, and not everything */
 	struct ocre_oci_wanted wanted;
+	bool is_fetched;    /* There is no file */
 	bool is_old_docker; /* It has manifest.json, as each file of Docker */
 	char *index;	    /* index.json */
 	size_t index_size;
@@ -118,6 +119,38 @@ static void to_hex(const uint8_t *digest, char *hex)
 	}
 }
 
+/* Get a part that did not come with the file. Without a function for it, this does nothing. */
+static int fetch_part(const struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor, const char *path,
+		      struct ocre_error *error)
+{
+	struct stat st;
+	int ret;
+
+	if (!load->options.fetch || !stat(path, &st)) {
+		return 0;
+	}
+
+	const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+
+	if (fd < 0) {
+		return not_stored(error);
+	}
+
+	ret = load->options.fetch(load->options.fetch_context, descriptor, fd, error);
+
+	if (close(fd) && !ret) {
+		ret = not_stored(error);
+	}
+
+	if (ret) {
+		/* Otherwise, it would be there the next time */
+
+		unlink(path);
+	}
+
+	return ret;
+}
+
 /* Returns the content of a document in the file, to be freed, or NULL on failure */
 static char *read_document(const struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor,
 			   struct ocre_error *error)
@@ -136,7 +169,11 @@ static char *read_document(const struct ocre_oci_load *load, const struct ocre_o
 		return NULL;
 	}
 
-	if (stat(path, &st)) {
+	if (load->options.fetch && descriptor->size > OCRE_OCI_MAX_DOCUMENT_SIZE) {
+		invalid(error, "a document is too large");
+	} else if (fetch_part(load, descriptor, path, error)) {
+		/* It has told why */
+	} else if (stat(path, &st)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The file is not complete: sha256:%s is missing", hex);
 	} else if (st.st_size > OCRE_OCI_MAX_DOCUMENT_SIZE) {
 		invalid(error, "a document is too large");
@@ -285,9 +322,8 @@ static void find_early_parts(struct ocre_oci_load *load)
 	}
 }
 
-static int check_space(const struct ocre_oci_load *load, struct ocre_error *error)
+static int check_free_space(const struct ocre_oci_load *load, uint64_t size, struct ocre_error *error)
 {
-	const uint64_t size = ocre_oci_wanted_get_size(&load->wanted);
 	uint64_t free_size;
 
 	if (ocre_platform_get_free_space(load->options.images_dir, &free_size) || size <= free_size) {
@@ -331,7 +367,7 @@ static int select_parts(struct ocre_oci_load *load, struct ocre_error *error)
 
 	find_early_parts(load);
 
-	return check_space(load, error);
+	return check_free_space(load, ocre_oci_wanted_get_size(&load->wanted), error);
 }
 
 /* A part can only be left out if everything that could name it is known */
@@ -734,6 +770,54 @@ static int add_moved(struct ocre_oci_load *load, const uint8_t *digest, const ch
 	return 0;
 }
 
+/* A layer that is here does not have to be fetched, but its files are not known, so it is read again. For that, it has
+ * to be the same as in the registry. Returns its path, to be freed, or NULL if there is no memory.
+ */
+static char *get_stored_path(const struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor)
+{
+	char hex[HEX_SIZE + 1];
+
+	to_hex(descriptor->digest, hex);
+
+	return ocre_util_path("%s/layers/%s%s", load->options.images_dir, hex,
+			      descriptor->media == OCRE_OCI_MEDIA_TAR_GZIP ? ".gz" : "");
+}
+
+/* Get the layers that are not here. Before the first one, check that there is space for all of them. */
+static int fetch_layers(const struct ocre_oci_load *load, const struct image *image, struct ocre_error *error)
+{
+	int ret = 0;
+	struct ocre_oci_wanted missing = {0};
+
+	for (unsigned int i = 0; i < image->manifest.layers_count && !ret; i++) {
+		const struct ocre_oci_descriptor *layer = &image->manifest.layers[i];
+		char *stored = get_stored_path(load, layer);
+
+		if (!stored || (!is_intact(stored, layer->digest) && ocre_oci_wanted_add(&missing, layer))) {
+			ret = no_memory(error);
+		}
+
+		free(stored);
+	}
+
+	ret = ret ? ret : check_free_space(load, ocre_oci_wanted_get_size(&missing), error);
+
+	for (size_t i = 0; i < missing.count && !ret; i++) {
+		char hex[HEX_SIZE + 1];
+
+		to_hex(missing.parts[i].descriptor.digest, hex);
+
+		char *path = ocre_util_path("%s/%s", load->temporary_dir, hex);
+
+		ret = path ? fetch_part(load, &missing.parts[i].descriptor, path, error) : no_memory(error);
+		free(path);
+	}
+
+	ocre_oci_wanted_clear(&missing);
+
+	return ret;
+}
+
 /* The part of the file goes into the storage */
 static int store_new_layer(struct ocre_oci_load *load, struct image *image, unsigned int index, const char *target,
 			   const char *compressed, struct ocre_error *error)
@@ -742,11 +826,20 @@ static int store_new_layer(struct ocre_oci_load *load, struct image *image, unsi
 	const bool is_gzip = descriptor->media == OCRE_OCI_MEDIA_TAR_GZIP;
 	const char *hex = image->info.layers[index];
 	char blob[HEX_SIZE + 1];
+	struct stat st;
 	int ret = -1;
 
 	to_hex(descriptor->digest, blob);
 
 	char *source = ocre_util_path("%s/%s", load->temporary_dir, blob);
+
+	if (source && load->options.fetch && stat(source, &st)) {
+		/* It was not fetched, because it is here */
+
+		free(source);
+		source = get_stored_path(load, descriptor);
+	}
+
 	char *unpacked = ocre_util_path("%s/.%s", load->temporary_dir, hex);
 
 	if (!source || !unpacked) {
@@ -1272,7 +1365,7 @@ static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_en
 	bool is_new = false;
 	int ret = -1;
 
-	if (!load->name && !is_name(entry->name)) {
+	if (!load->name && !load->options.nameless && !is_name(entry->name)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED,
 			       "The image in the file has no name. Give it one with '-t NAME'");
 		return -1;
@@ -1280,10 +1373,13 @@ static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_en
 
 	ocre_oci_store_get_dir(entry->descriptor.digest, id);
 
-	char *name = load->name ? strdup(load->name) : ocre_oci_reference_get_name(entry->name, error);
+	const bool nameless = load->options.nameless;
+	char *name = nameless	  ? NULL
+		     : load->name ? strdup(load->name)
+				  : ocre_oci_reference_get_name(entry->name, error);
 	char *dir = ocre_util_path("%s/%s", load->options.images_dir, id);
 
-	if (!name || !dir) {
+	if ((!name && !nameless) || !dir) {
 		if (!dir || load->name) {
 			no_memory(error);
 		}
@@ -1304,7 +1400,7 @@ static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_en
 		}
 	}
 
-	if (!ret && ocre_oci_names_set(load->options.images_dir, name, entry->descriptor.digest)) {
+	if (!ret && name && ocre_oci_names_set(load->options.images_dir, name, entry->descriptor.digest)) {
 		ret = not_stored(error);
 
 		/* Nobody would find it without its name, and it needs space */
@@ -1315,7 +1411,10 @@ static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_en
 	}
 
 	if (!ret && load->options.loaded) {
-		load->options.loaded(load->options.context, name);
+		char digest[OCRE_OCI_DIGEST_TEXT_SIZE + 1] = "sha256:";
+
+		to_hex(entry->descriptor.digest, digest + strlen(digest));
+		load->options.loaded(load->options.context, name, digest);
 	}
 
 	free_image(&image);
@@ -1356,11 +1455,50 @@ static int load_images(struct ocre_oci_load *load, const struct ocre_oci_index *
 	return 0;
 }
 
+/* The registry has no index.json, so this makes one */
+static int make_index(struct ocre_oci_load *load, const struct ocre_oci_descriptor *image)
+{
+	char hex[HEX_SIZE + 1];
+
+	to_hex(image->digest, hex);
+	load->is_fetched = true;
+	load->index = ocre_util_path("{\"schemaVersion\":2,\"manifests\":[{\"mediaType\":"
+				     "\"application/vnd.oci.image.%s.v1+json\",\"digest\":\"sha256:%s\","
+				     "\"size\":%llu}]}",
+				     image->media == OCRE_OCI_MEDIA_INDEX ? "index" : "manifest", hex,
+				     (unsigned long long)image->size);
+	load->index_size = load->index ? strlen(load->index) : 0;
+
+	return load->index ? 0 : -1;
+}
+
+int ocre_oci_load_fetch(struct ocre_oci_load *load, const struct ocre_oci_descriptor *descriptor,
+			struct ocre_error *error)
+{
+	int ret = 0;
+	struct image image = {0};
+	const struct ocre_oci_index_entry entry = {.descriptor = *descriptor, .is_image = true};
+
+	if (make_index(load, descriptor)) {
+		return no_memory(error);
+	}
+
+	if (!is_stored(load, &entry) &&
+	    (find_manifest(load, &entry, &image, error) || read_config(load, &image, error) ||
+	     check_platform(load, &image, error) || fetch_layers(load, &image, error))) {
+		ret = -1;
+	}
+
+	free_image(&image);
+
+	return ret;
+}
+
 int ocre_oci_load_finish(struct ocre_oci_load *load, struct ocre_error *error)
 {
 	struct ocre_oci_index index;
 
-	if (ocre_oci_tar_finish(load->tar, error) || close_part(load, error)) {
+	if (!load->is_fetched && (ocre_oci_tar_finish(load->tar, error) || close_part(load, error))) {
 		return -1;
 	}
 

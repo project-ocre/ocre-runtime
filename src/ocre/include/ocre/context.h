@@ -264,14 +264,21 @@ struct ocre_image_options {
 	 */
 	const char *platform;
 
-	/** @brief Called with the name of each image that is stored
-	 *
-	 * It must not use the context. To give an image another name, wait until the function returns.
-	 */
-	void (*loaded)(void *arg, const char *name);
+	/** @brief Use http and not https. Only for ocre_context_pull_image() */
+	bool plain_http;
 
-	/** @brief Passed to loaded() */
-	void *loaded_arg;
+	/** @brief Called for each image that is stored
+	 *
+	 * The name is NULL if the image was asked for by its digest. The digest has "sha256:" at its start. It must not
+	 * use the context. To give an image another name, wait until the function returns.
+	 */
+	void (*loaded)(void *arg, const char *name, const char *digest);
+
+	/** @brief Called if a registry has something to say to the user, for example that an image is old */
+	void (*warning)(void *arg, const char *text);
+
+	/** @brief Passed to the functions */
+	void *arg;
 };
 
 /**
@@ -464,6 +471,42 @@ int ocre_context_load_image(struct ocre_context *context, int fd, const char *na
  */
 int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
 				const struct ocre_image_options *options, struct ocre_error *error);
+
+/**
+ * @brief Download an image from a registry
+ * @memberof ocre_context
+ *
+ * If the image is already here, this only asks if the name belongs to another one now. Like
+ * ocre_context_download_image(), this is only there together with the OcrePull library, and a daemon does it itself.
+ *
+ * @param context A pointer to the context that will have the image
+ * @param name The full name of the image, such as "ghcr.io/user/hello:1.0"
+ * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux
+ * @param options Can be NULL
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if the registry does not have
+ * it, or does not want to tell
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_pull_image(struct ocre_context *context, const char *name, int messages_fd,
+			    const struct ocre_image_options *options, struct ocre_error *error);
+
+/**
+ * @brief Save the user and the password for a registry, after asking the registry if they are right
+ * @memberof ocre_context
+ *
+ * They are saved without encryption in the working directory. Only there together with the OcrePull library.
+ *
+ * @param context A pointer to the context
+ * @param registry The registry, as in the name of an image, such as "ghcr.io"
+ * @param user The user, or NULL to remove what is saved for this registry
+ * @param password The password. A token that can only read is better.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is nothing to remove
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_context_login(struct ocre_context *context, const char *registry, const char *user, const char *password,
+		       struct ocre_error *error);
 
 /**
  * @brief Save images to one file

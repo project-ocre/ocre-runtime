@@ -53,8 +53,9 @@ void tearDown(void)
 	ocre_fixture_tear_down();
 }
 
-static void add_name(void *arg, const char *name)
+static void add_name(void *arg, const char *name, const char *digest)
 {
+	TEST_ASSERT_EQUAL_INT(0, strncmp(digest, "sha256:", 7));
 	TEST_ASSERT_EQUAL_PTR(loaded, arg);
 	strcat(loaded, name);
 }
@@ -87,7 +88,7 @@ static void assert_nothing_left(void)
 
 static void test_download(void)
 {
-	const struct ocre_image_options options = {.loaded = add_name, .loaded_arg = loaded};
+	const struct ocre_image_options options = {.loaded = add_name, .arg = loaded};
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_context_download_image(context, url, NULL, -1, &options, &error),
 				      error.text);

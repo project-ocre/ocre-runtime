@@ -134,6 +134,12 @@ ocre_add_unit_test(pull
     LIBRARIES OcrePull OcreTestOci OcreTestLibrary
 )
 
+ocre_add_unit_test(registry
+    SOURCES registry.c fake_registry.c
+    LIBRARIES OcrePull OcreTestOci OcreTestLibrary
+    WRAP sleep
+)
+
 ocre_add_unit_test(images
     SOURCES images.c
     LIBRARIES OcreTestOci OcreTestLibrary

@@ -563,7 +563,7 @@ int ocre_image_prune(const char *workdir, bool all, bool dry_run, const struct o
 /* Load and save */
 
 struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, const struct ocre_image_options *options,
-				      struct ocre_error *error)
+				      const struct ocre_image_source *source, struct ocre_error *error)
 {
 	char **platforms = NULL;
 	char **formats = NULL;
@@ -591,7 +591,10 @@ struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, con
 		.keep_compressed = true,
 #endif
 		.loaded = options ? options->loaded : NULL,
-		.context = options ? options->loaded_arg : NULL,
+		.context = options ? options->arg : NULL,
+		.nameless = source && !name,
+		.fetch = source ? source->fetch : NULL,
+		.fetch_context = source ? source->arg : NULL,
 	};
 
 	load = ocre_oci_load_create(&all, error);

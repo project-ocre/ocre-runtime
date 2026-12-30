@@ -27,8 +27,10 @@
 #endif
 
 /* cppcheck-suppress constParameterCallback ; this is the type of the callback */
-static void print_loaded(void *arg, const char *name)
+static void print_loaded(void *arg, const char *name, const char *digest)
 {
+	(void)digest;
+
 	ocre_shell_print(arg, "Loaded %s\n", name);
 }
 
@@ -58,7 +60,7 @@ int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc
 	int opt;
 	const char *file = NULL;
 	const char *name = NULL;
-	struct ocre_image_options options = {.loaded = print_loaded, .loaded_arg = (void *)session};
+	struct ocre_image_options options = {.loaded = print_loaded, .arg = (void *)session};
 	struct ocre_error error;
 
 	while ((opt = getopt_long(argc, argv, "+:i:t:", long_options, NULL)) != -1) {

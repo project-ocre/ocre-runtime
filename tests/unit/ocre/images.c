@@ -68,8 +68,9 @@ static void add_field(void *arg, const char *field, const char *value)
 	add_text("%s: %s\n", field, value);
 }
 
-static void add_name(void *arg, const char *name)
+static void add_name(void *arg, const char *name, const char *digest)
 {
+	TEST_ASSERT_EQUAL_INT(0, strncmp(digest, "sha256:", 7));
 	TEST_ASSERT_EQUAL_PTR(text, arg);
 	add_text("%s\n%s", name, "");
 }
@@ -271,7 +272,7 @@ static void test_old_files(void)
 
 static void test_load(void)
 {
-	const struct ocre_image_options options = {.loaded = add_name, .loaded_arg = text};
+	const struct ocre_image_options options = {.loaded = add_name, .arg = text};
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, load_file("ocre-image.tar.gz", NULL, &options), error.text);
 	TEST_ASSERT_EQUAL_STRING(NAME "\n", text);

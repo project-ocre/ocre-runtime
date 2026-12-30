@@ -46,4 +46,15 @@ bool ocre_oci_is_text(const char *text, size_t size);
  */
 int ocre_oci_clean_path(char *path);
 
+/**
+ * @brief Cut a token at the first of some delimiters, as the option -D does it
+ *
+ * @param[in,out] text The text, which is changed. Then what follows, or NULL at the end.
+ * @param delimiters The characters that end the token, except after a '\\', which is removed
+ * @param[out] delimiter The one that was found, or a zero
+ *
+ * @return The token
+ */
+char *ocre_oci_cut(char **text, const char *delimiters, char *delimiter);
+
 #endif /* OCRE_OCI_TEXT_H */

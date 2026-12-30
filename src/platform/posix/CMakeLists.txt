@@ -52,7 +52,10 @@ endif()
 
 # For the packages of the distributions
 if (OCRE_SYSTEM_PATHS)
-    target_compile_definitions(OcrePlatform PUBLIC CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY="/var/lib/ocre")
+    target_compile_definitions(OcrePlatform PUBLIC
+        CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY="/var/lib/ocre"
+        CONFIG_OCRE_CONFIG_DIRECTORY="/etc/ocre"
+    )
 endif()
 
 # Separate, because only some programs need it. So the Ocre Library does not depend on libcurl.

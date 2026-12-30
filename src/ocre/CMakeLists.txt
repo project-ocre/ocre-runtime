@@ -6,6 +6,7 @@
 # Small functions for the library, for the images, and for the programs that build the library with other names
 add_library(OcreUtil
     sha256/sha256.c
+    util/base64.c
     util/detach_keys.c
     util/directory.c
     util/file.c
@@ -63,12 +64,18 @@ if(NOT CONFIG_OCRE OR CONFIG_OCRE_DOWNLOAD)
     add_library(OcrePull
         pull.c
         image_download.c
+        image_pull.c
+        registry/client.c
+        registry/login.c
+        registry/settings.c
     )
 
     target_link_libraries(OcrePull
         PRIVATE
         OcrePlatform
         OcrePlatformDownload
+        OcreOci
+        OcreUtil
         PUBLIC
         OcreCore
     )

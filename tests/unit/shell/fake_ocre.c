@@ -201,8 +201,8 @@ static int load(const char *name, const struct ocre_image_options *options, stru
 {
 	record("name=%s platform=%s) ", name ? name : "-", options->platform ? options->platform : "-");
 
-	for (int i = 0; fake.loaded[i]; i++) {
-		options->loaded(options->loaded_arg, fake.loaded[i]);
+	for (int i = 0; options->loaded && fake.loaded[i]; i++) {
+		options->loaded(options->arg, fake.loaded[i], "sha256:0123");
 	}
 
 	return fail(error, fake.result);
@@ -215,6 +215,28 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
 	record("download(%s fd=%d ", url, messages_fd);
 
 	return load(name, options, error);
+}
+
+int ocre_context_pull_image(struct ocre_context *context, const char *name, int messages_fd,
+			    const struct ocre_image_options *options, struct ocre_error *error)
+{
+	check_context(context);
+	record("pull(%s fd=%d %s", name, messages_fd, options->plain_http ? "http " : "");
+
+	for (int i = 0; fake.warnings[i]; i++) {
+		options->warning(options->arg, fake.warnings[i]);
+	}
+
+	return load(NULL, options, error);
+}
+
+int ocre_context_login(struct ocre_context *context, const char *registry, const char *user, const char *password,
+		       struct ocre_error *error)
+{
+	check_context(context);
+	record("login(%s %s %s)", registry, user ? user : "-", password ? password : "-");
+
+	return fail(error, fake.result);
 }
 
 int ocre_context_load_image(struct ocre_context *context, int fd, const char *name,
@@ -298,7 +320,12 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
 		}
 	}
 
-	return fail(error, fake.list_fails || (name && !count) ? -1 : 0);
+	if (name && !count && !fake.list_fails) {
+		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, FAKE_OCRE_REASON);
+		return -1;
+	}
+
+	return fail(error, fake.list_fails ? -1 : 0);
 }
 
 int ocre_context_get_volumes(struct ocre_context *context, void (*callback)(void *arg, const char *name), void *arg,

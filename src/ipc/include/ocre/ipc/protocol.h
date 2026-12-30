@@ -52,6 +52,7 @@ enum ocre_ipc_request {
 	OCRE_IPC_LOGS,
 	OCRE_IPC_IMAGES,
 	OCRE_IPC_INSPECT_IMAGE,
+	OCRE_IPC_PULL,
 	OCRE_IPC_LOAD,
 	OCRE_IPC_SAVE,
 	OCRE_IPC_TAG_IMAGE,
@@ -59,6 +60,8 @@ enum ocre_ipc_request {
 	OCRE_IPC_PRUNE_IMAGES,
 	OCRE_IPC_VOLUMES,
 	OCRE_IPC_REMOVE_VOLUME,
+	OCRE_IPC_LOGIN,
+	OCRE_IPC_LOGOUT,
 	OCRE_IPC_REQUEST_COUNT, /**< How many values there are before this one */
 };
 

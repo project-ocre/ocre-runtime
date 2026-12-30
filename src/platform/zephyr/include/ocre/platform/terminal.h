@@ -76,6 +76,23 @@ static inline ssize_t ocre_platform_read_available(int fd, void *data, size_t si
 	return read(fd, data, size);
 }
 
+/**
+ * @brief Wait for something that the user types, and read it. It is not possible to wait for a stream with poll().
+ *
+ * @return Same as read()
+ */
+static inline ssize_t ocre_platform_terminal_read(const struct ocre_platform_terminal *terminal, void *data,
+						  size_t size)
+{
+	ssize_t len;
+
+	while ((len = read(terminal->input, data, size)) < 0 && errno == EAGAIN) {
+		usleep(20000);
+	}
+
+	return len;
+}
+
 /** There are no signals. Check ocre_platform_signals_hold(). */
 struct ocre_platform_signals {
 	sigset_t wait_mask; /**< Only for ocre_platform_wait(), which ignores it */

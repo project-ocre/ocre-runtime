@@ -10,9 +10,12 @@
 #define _GNU_SOURCE
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -1041,12 +1044,31 @@ static void test_image_old_files(void)
 static void test_image_wrong_arguments(void)
 {
 	static const char *const commands[] = {
-		"image ls a b",	     "image ls -x",	  "image ls --porcelain -q", "image rm",
-		"image tag",	     "image tag a",	  "image tag a b c",	     "image inspect",
-		"image inspect a b", "image inspect -f",  "image inspect -x a",	     "image prune a",
-		"image prune -x",    "image save",	  "image save -o",	     "image save -x a",
-		"image load a b",    "image load -i a b", "image load -t",	     "image load --platform",
-		"image load --x a",  "image pull a",
+		"image ls a b",
+		"image ls -x",
+		"image ls --porcelain -q",
+		"image rm",
+		"image tag",
+		"image tag a",
+		"image tag a b c",
+		"image inspect",
+		"image inspect a b",
+		"image inspect -f",
+		"image inspect -x a",
+		"image prune a",
+		"image prune -x",
+		"image save",
+		"image save -o",
+		"image save -x a",
+		"image load a b",
+		"image load -i a b",
+		"image load -t",
+		"image load --platform",
+		"image load --x a",
+		"image pull",
+		"image pull a b",
+		"image pull -x a",
+		"image pull --platform",
 	};
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
@@ -1283,9 +1305,195 @@ static void test_image_save(void)
 	TEST_ASSERT_EQUAL_STRING_LEN("Failed to create '", captured_stderr, 18);
 }
 
+static void test_pull(void)
+{
+	fake.loaded[0] = "x:1";
+	fake.warnings[0] = "It is old";
+	ASSERT_ACCEPTED("pull ghcr.io/a", "pull(ghcr.io/a fd=2 name=- platform=-) ");
+	TEST_ASSERT_EQUAL_STRING("sha256:0123\n", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("Warning: It is old\n", captured_stderr);
+	ASSERT_ACCEPTED("image pull --plain-http --platform wasip1/arm ghcr.io/a",
+			"pull(ghcr.io/a fd=2 http name=- platform=wasip1/arm) ");
+
+	fake.warnings[0] = NULL;
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run("pull ghcr.io/a"));
+	TEST_ASSERT_EQUAL_STRING("Failed to pull 'ghcr.io/a': " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+#define CREATED(image)                                                                                                 \
+	"create(" image " runtime=- id=- detached=0 fds=0,0,0 argv=[] envp=[] capabilities=[] mounts=[]) "
+#define PULLED "pull(ghcr.io/a:1 fd=2 name=- platform=-) "
+
+/* A name without a registry is never downloaded */
+static void test_pull_policy(void)
+{
+	static const struct {
+		const char *command;
+		const char *calls;
+		bool is_here;
+	} cases[] = {
+		{"create ghcr.io/a:1", PULLED CREATED("ghcr.io/a:1"), false},
+		{"create ghcr.io/a:1", CREATED("ghcr.io/a:1"), true},
+		{"create --pull missing ghcr.io/a:1", PULLED CREATED("ghcr.io/a:1"), false},
+		{"create --pull always ghcr.io/a:1", PULLED CREATED("ghcr.io/a:1"), true},
+		{"create --pull never ghcr.io/a:1", CREATED("ghcr.io/a:1"), false},
+		{"create a:1", CREATED("a:1"), false},
+		{"create --pull always user/a:1", CREATED("user/a:1"), false},
+		{"create --pull always localhost/a", CREATED("localhost/a"), false},
+		{"create --pull always sha256:0123", CREATED("sha256:0123"), false},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fake_ocre_reset();
+		fake.images[0] = cases[i].is_here ? IMAGE("ghcr.io/a:1") : (struct ocre_image){0};
+		ASSERT_ACCEPTED(cases[i].command, cases[i].calls);
+	}
+
+	/* The result of the command is only what the container is */
+
+	TEST_ASSERT_NULL(strstr(captured_stdout, "sha256"));
+	ASSERT_REFUSED("create --pull newer ghcr.io/a:1");
+	ASSERT_REFUSED("create --pull");
+
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(125, run("run --pull always ghcr.io/a:1"));
+	TEST_ASSERT_EQUAL_STRING(PULLED, fake.calls);
+	TEST_ASSERT_EQUAL_STRING("Failed to pull 'ghcr.io/a:1': " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+static void test_login(void)
+{
+	static char large[5000];
+	static const char *const commands[] = {
+		"login",      "login ghcr.io",	       "login -u me",		"login -u",
+		"login -x",   "login -u me a.io b.io", "login a.io -u me b.io", "logout",
+		"logout a b",
+	};
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		ASSERT_REFUSED(commands[i]);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Usage: ocre log"), commands[i]);
+	}
+
+	/* Only the first line, as for the other programs */
+
+	tmp_write("password", "secret word\r\nrest\n", 19);
+	TEST_ASSERT_EQUAL_INT(0, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
+	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret word)", fake.calls);
+	TEST_ASSERT_EQUAL_INT(0, run_with_input("login --password-stdin -u me ghcr.io", tmp_path("password")));
+	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret word)", fake.calls);
+	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
+	TEST_ASSERT_EQUAL_STRING("", captured_stderr);
+
+	tmp_write("password", "", 0);
+	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
+	TEST_ASSERT_EQUAL_STRING("The password is empty\n", captured_stderr);
+
+	memset(large, 'x', sizeof(large));
+	tmp_write("password", large, sizeof(large));
+	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
+	TEST_ASSERT_EQUAL_STRING("Failed to read the password\n", captured_stderr);
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+
+	/* Nobody can answer */
+
+	ASSERT_REFUSED("login ghcr.io -u me");
+
+	ASSERT_ACCEPTED("logout ghcr.io", "login(ghcr.io - -)");
+	fake.result = -1;
+	TEST_ASSERT_EQUAL_INT(1, run("logout ghcr.io"));
+	TEST_ASSERT_EQUAL_STRING("Failed to log out: " FAKE_OCRE_REASON "\n", captured_stderr);
+}
+
+struct typist {
+	const char *keys;
+	int user; /* The side of the terminal with the keyboard */
+	int terminal;
+};
+
+/* Nobody types a password before the terminal is ready. Until then, the terminal itself would use some of the keys. */
+static void *type_keys(void *arg)
+{
+	struct termios settings;
+	const struct typist *typist = arg;
+
+	while (!tcgetattr(typist->terminal, &settings) && (settings.c_lflag & (ECHO | ICANON | ISIG))) {
+		sched_yield();
+	}
+
+	return write(typist->user, typist->keys, strlen(typist->keys)) < 0 ? NULL : arg;
+}
+
+/* Log in at a terminal where the user types these keys. Returns the exit status. */
+static int log_in_at_terminal(const char *keys)
+{
+	int rc;
+	struct ocre_shell_io io = terminal_io;
+	const int user = posix_openpt(O_RDWR | O_NOCTTY);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, user);
+	TEST_ASSERT_EQUAL_INT(0, grantpt(user) || unlockpt(user));
+	io.in = open(ptsname(user), O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, io.in);
+
+	void *typed;
+	pthread_t thread;
+	struct termios old, after;
+	struct typist typist = {.keys = keys, .user = user, .terminal = io.in};
+
+	TEST_ASSERT_EQUAL_INT(0, tcgetattr(io.in, &old));
+	TEST_ASSERT_TRUE(old.c_lflag & ECHO);
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, type_keys, &typist));
+
+	fake.calls[0] = '\0';
+	optind = 0;
+	capture_start();
+	rc = ocre_shell(fake_context, &io, 5, (char *[]){"ocre", "login", "-u", "me", "ghcr.io", NULL});
+	capture_stop();
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, &typed));
+	TEST_ASSERT_NOT_NULL(typed);
+
+	/* It is as before */
+
+	TEST_ASSERT_EQUAL_INT(0, tcgetattr(io.in, &after));
+	TEST_ASSERT_EQUAL_HEX(old.c_lflag, after.c_lflag);
+	TEST_ASSERT_EQUAL_HEX(old.c_iflag, after.c_iflag);
+	TEST_ASSERT_EQUAL_STRING_LEN("Password: \n", captured_stderr, 11);
+
+	close(io.in);
+	close(user);
+
+	return rc;
+}
+
+static void test_login_at_terminal(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, log_in_at_terminal("\x7fsecrx\x7f"
+						    "ey\bt\r"));
+	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret)", fake.calls);
+
+	TEST_ASSERT_EQUAL_INT(1, log_in_at_terminal("secret\x03"));
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_EQUAL_INT(1, log_in_at_terminal("\x04"));
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+
+	/* It would be visible */
+
+	optind = 0;
+	capture_start();
+	TEST_ASSERT_EQUAL_INT(1,
+			      ocre_shell(fake_context, &terminal_io, 6,
+					 (char *[]){"ocre", "login", "-u", "me", "--password-stdin", "ghcr.io", NULL}));
+	capture_stop();
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+}
+
 /* Warnings do not change the result, and the other output is only the ID */
 static void test_create_needs(void)
 {
+	fake.images[0] = IMAGE("ghcr.io/user/hello:1.0");
 	fake.warnings[0] = "The first one";
 	fake.warnings[1] = "The second one";
 	ASSERT_ACCEPTED("create -n c --no-need led --no-need all ghcr.io/user/hello:1.0",
@@ -1603,6 +1811,10 @@ int main(void)
 	RUN_TEST(test_image_load);
 	RUN_TEST(test_image_save);
 	RUN_TEST(test_create_needs);
+	RUN_TEST(test_pull);
+	RUN_TEST(test_pull_policy);
+	RUN_TEST(test_login);
+	RUN_TEST(test_login_at_terminal);
 	RUN_TEST(test_logs);
 	RUN_TEST(test_attach);
 	RUN_TEST(test_separate_shells);

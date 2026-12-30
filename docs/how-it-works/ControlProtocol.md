@@ -111,6 +111,7 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `logs`             | `id`, `follow`, `streams`    | yes   | When everything is written. With `follow`, when the container ends | The daemon stops writing |
 | `images`           | `name`: only this one        |       | For each name of an image: `name`, `digest`, `platform`, `size` in bytes, `created`. An image without a name has an empty `name`, and a file of a version before 0.9.0 has no `digest` | |
 | `inspect_image`    | `name`                       |       | All the [fields](../using/cli/ocre.md#ocre-image-inspect) of the image | |
+| `pull`             | `name`, `plain_http`, `platform`, `streams`, `terminal_stderr` | yes | `digest`, after a `name` if the image got one, and `warning` for each warning, when the image is complete | The download is cancelled |
 | `load`             | `name`, `url`, `platform`, `streams`, `terminal_stderr`, all optional | yes | [below](#load-and-save) | [Usually nothing is stored](#load-and-save) |
 | `save`             | `name`, a list. `streams`     | yes   | When everything is written              | The daemon stops writing               |
 | `tag_image`        | `name`, `new_name`           |       | When it is done                         |                                        |
@@ -118,6 +119,8 @@ The first line, the fields, the empty line, and `error version` never change. So
 | `prune_images`     | `all`, `dry_run`, both optional |    | As for `images`, for each image that was removed, also after a failure | |
 | `volumes`          |                              |       | For each volume: `name`                 |                                        |
 | `remove_volume`    | `name`                       |       | When it is done                         |                                        |
+| `login`            | `registry`, `user`, `password` |     | When the registry has accepted it       |                                        |
+| `logout`           | `registry`                   |       | When it is done                         |                                        |
 
 The `id` or the `name`, and the `new_name`, must be there, except where it says "only this one" or "optional". The `name` of an image that is here can also be its [digest](../using/Images.md#use-a-digest). `images` with a `name`, and `containers` with an `id`, fail if it does not exist. `create` fails with `exists` if there is a container with this `id`, and with `not_found` if there is no such image. This request never downloads an image.
 

@@ -64,30 +64,6 @@ static bool has_word(const struct protocol *protocol, const char *word)
 	return false;
 }
 
-/* Cuts a token at the first of the delimiters, as the option -D does it. Moves text to what follows, or to NULL at the
- * end. */
-
-static char *cut(char **text, const char *delimiters, char *delimiter)
-{
-	char *token = *text;
-	char *in = token;
-	char *out = token;
-
-	while (*in && !strchr(delimiters, *in)) {
-		if (*in == '\\' && in[1]) {
-			in++;
-		}
-
-		*out++ = *in++;
-	}
-
-	*delimiter = *in;
-	*text = *in ? in + 1 : NULL;
-	*out = '\0';
-
-	return token;
-}
-
 /* Without a digit, returns NULL. Otherwise the end of the number. */
 
 static const char *read_number(const char *text, uint64_t *number)
@@ -322,14 +298,14 @@ static int parse_words(char *text, struct ocre_oci_need *need, struct problem *p
 
 	while (text) {
 		char delimiter;
-		char *word = cut(&text, "=,", &delimiter);
+		char *word = ocre_oci_cut(&text, "=,", &delimiter);
 		const size_t len = strlen(word);
 		const bool has_value = delimiter == '=';
 
 		if (has_value) {
 			/* Both together again. This is never longer than before. */
 
-			const char *value = cut(&text, ",", &delimiter);
+			const char *value = ocre_oci_cut(&text, ",", &delimiter);
 
 			word[len] = '=';
 			memmove(word + len + 1, value, strlen(value) + 1);
@@ -445,12 +421,12 @@ int ocre_oci_need_parse(const char *name, const char *value, struct ocre_oci_nee
 		rc = fail(&problem, NULL, "it has a control character, or is not UTF-8");
 	} else {
 		char delimiter;
-		char *key = cut(&text, "=", &delimiter);
+		char *key = ocre_oci_cut(&text, "=", &delimiter);
 
 		if (!text) {
 			rc = fail(&problem, NULL, "it has no '='");
 		} else {
-			char *subject = cut(&text, ",", &delimiter);
+			char *subject = ocre_oci_cut(&text, ",", &delimiter);
 
 			rc = parse_subject(key, subject, need, &problem);
 			rc = rc ? rc : parse_words(text, need, &problem);

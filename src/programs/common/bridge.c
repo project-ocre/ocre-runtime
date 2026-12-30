@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
 #include <unistd.h>
 
 #include <ocre/platform/local.h>
@@ -190,6 +191,23 @@ static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ip
 	return reason;
 }
 
+/* Returns true if somebody else in the network could read what comes. The connection can also be a local one. */
+static bool is_public(const struct ocre_ipc_channel *channel)
+{
+	struct sockaddr_storage peer;
+	socklen_t len = sizeof(peer);
+
+	if (channel->tls || getpeername(channel->socket, (struct sockaddr *)&peer, &len)) {
+		return !channel->tls;
+	}
+
+	if (peer.ss_family == AF_INET) {
+		return ntohl(((const struct sockaddr_in *)&peer)->sin_addr.s_addr) >> 24 != 127;
+	}
+
+	return peer.ss_family != AF_UNIX;
+}
+
 static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *request, int64_t now)
 {
 	static const char accepted[] = "ocre 1 ok\n\n";
@@ -204,6 +222,12 @@ static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *req
 			    ocre_ipc_get(request, "direct_stderr"))) {
 		refuse_with(bridge, OCRE_IPC_ERROR_MALFORMED,
 			    "A container cannot use the files of a client itself if they are in the connection", now);
+		return;
+	}
+
+	if (request->request == OCRE_IPC_LOGIN && is_public(&bridge->channel)) {
+		refuse_with(bridge, OCRE_IPC_ERROR_FAILED,
+			    "A password can only be sent with a key, because others could read it", now);
 		return;
 	}
 
