@@ -913,9 +913,8 @@ static wasi_errno_t end_transfer(wasm_exec_env_t exec_env, const struct iovec_ap
 
 /* offset is NULL to use the position of the file. Releases the entry. */
 
-static wasi_errno_t transfer_file(wasm_exec_env_t exec_env, struct fd_entry_vfs *entry,
-				  const struct iovec_app *iovecs, uint32_t count, bool writing, const uint64_t *offset,
-				  uint32_t *done)
+static wasi_errno_t transfer_file(wasm_exec_env_t exec_env, struct fd_entry_vfs *entry, const struct iovec_app *iovecs,
+				  uint32_t count, bool writing, const uint64_t *offset, uint32_t *done)
 {
 	bool nonblock = entry->flags & __WASI_FDFLAG_NONBLOCK;
 	uint64_t position = 0;
@@ -1197,8 +1196,8 @@ WASI_FUNCTION(fd_seek, (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_filedelta_t
 {
 	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
-	static const int positions[] = {[__WASI_WHENCE_SET] = SEEK_SET, [__WASI_WHENCE_CUR] = SEEK_CUR,
-					[__WASI_WHENCE_END] = SEEK_END};
+	static const int positions[] = {
+		[__WASI_WHENCE_SET] = SEEK_SET, [__WASI_WHENCE_CUR] = SEEK_CUR, [__WASI_WHENCE_END] = SEEK_END};
 	uint64_t position = 0;
 	wasi_errno_t err;
 
@@ -2610,6 +2609,11 @@ bool ocre_wasi_vfs_init(void)
 		symbols[i] = host_symbols[j];
 		symbols[i].func_ptr = replacements[i].function;
 	}
+
+	/* On NuttX, they are still there if another program ended without cleaning up */
+
+	all = NULL;
+	memset(&none, 0, sizeof(none));
 
 	if (sem_init(&all_sem, 0, 1)) {
 		LOG_ERR("Failed to initialize semaphore: errno=%d", errno);

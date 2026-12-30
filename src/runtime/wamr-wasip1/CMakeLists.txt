@@ -28,11 +28,12 @@ target_link_libraries(OcreRuntimeWamr
 get_target_property(WAMR_SOURCE_DIR vmlib SOURCE_DIR)
 get_property(WAMR_DEFINITIONS DIRECTORY ${WAMR_SOURCE_DIR} PROPERTY COMPILE_DEFINITIONS)
 
-# It has to know if there are compiled programs
+# It has to know if there are compiled programs, and what the runtime engine needs from the system
 
-set(WAMR_AOT_DEFINITIONS ${WAMR_DEFINITIONS})
-list(FILTER WAMR_AOT_DEFINITIONS INCLUDE REGEX "^WASM_ENABLE_AOT=")
-set_source_files_properties(wamr.c PROPERTIES COMPILE_DEFINITIONS "${WAMR_AOT_DEFINITIONS}")
+set_source_files_properties(wamr.c PROPERTIES
+    COMPILE_DEFINITIONS "${WAMR_DEFINITIONS}"
+    INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:vmlib,INCLUDE_DIRECTORIES>"
+)
 
 if(TARGET OcreVfs)
     target_sources(OcreRuntimeWamr

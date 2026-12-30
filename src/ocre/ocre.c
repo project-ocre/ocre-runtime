@@ -14,15 +14,18 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/config.h>
 #include <ocre/platform/lock.h>
 #include <ocre/platform/log.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
 #include "context.h"
+#include "log_buffer.h"
 #include "oci/document.h"
 #include "oci/keys.h"
 #include "oci/store.h"
@@ -32,6 +35,10 @@
 #include "util/rm_rf.h"
 #include "util/string_array.h"
 #include "volume.h"
+
+#ifdef CONFIG_OCRE_VFS
+#include "../vfs/vfs_container.h"
+#endif
 
 LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
 
@@ -368,7 +375,24 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[])
 	LOG_INF("Build information: %s", ocre_build_configuration.build_info);
 	LOG_INF("Build date: %s", ocre_build_configuration.build_date);
 
-	/* Reinitialize the static variables */
+	/* On NuttX, the variables stay when a program ends. If it did not call ocre_deinitialize(), for example because
+	 * of Ctrl-C, what they point to does not work anymore. */
+
+	static pid_t program;
+
+	if (runtimes && program != getpid()) {
+		LOG_WRN("The last program did not clean up. Its memory is lost until the device starts again");
+
+		/* One of its threads can have had these */
+
+		pthread_mutex_init(&contexts_mutex, NULL);
+		ocre_log_buffer_forget();
+#ifdef CONFIG_OCRE_VFS
+		ocre_vfs_forget();
+#endif
+	}
+
+	program = getpid();
 
 	runtimes = NULL;
 	contexts = NULL;

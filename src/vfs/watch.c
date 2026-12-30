@@ -17,6 +17,8 @@
 
 #include <ocre/vfs.h>
 
+#include "drivers.h"
+
 LOG_MODULE_REGISTER(vfs_watch, CONFIG_OCRE_LOG_LEVEL);
 
 /*
@@ -67,6 +69,20 @@ static size_t max_files; /* The system cannot wait for more. Only known after it
 static unsigned int rounds;
 static int event;
 static int64_t retry_at; /* 0 if a thread can be started now */
+static unsigned int program;
+
+/* The thread is gone together with the program that had it, and so are the files */
+
+static void check_program_locked(void)
+{
+	if (ocre_vfs_is_other_program(&program)) {
+		watches = NULL;
+		watches_count = 0;
+		running = false;
+		waiting = false;
+		retry_at = 0;
+	}
+}
 
 /* Returns false if there is not enough memory */
 
@@ -242,6 +258,7 @@ void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *tim
 	short poll_events = (short)((events & OCRE_VFS_READ ? POLLIN : 0) | (events & OCRE_VFS_WRITE ? POLLOUT : 0));
 
 	pthread_mutex_lock(&lock);
+	check_program_locked();
 
 	struct watch *watch = *find_locked(file);
 
@@ -283,6 +300,7 @@ void ocre_vfs_watch(struct ocre_vfs_file *file, int fd, int events, int64_t *tim
 void ocre_vfs_unwatch(struct ocre_vfs_file *file)
 {
 	pthread_mutex_lock(&lock);
+	check_program_locked();
 
 	struct watch **position = find_locked(file);
 	struct watch *watch = *position;

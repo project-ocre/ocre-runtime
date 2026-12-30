@@ -377,12 +377,13 @@ static struct ocre_vfs_file *open_started(void)
 static void test_register(void)
 {
 	static const struct ocre_vfs_driver no_name = {0}, empty_name = {.name = ""}, null = {.name = "null"},
-					    other = {.name = "other"};
+					    other = {.name = "other"}, same_name = {.name = "fake"};
 
 	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_register_driver(NULL));
 	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_register_driver(&no_name));
 	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_register_driver(&empty_name));
-	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&fake_driver));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_register_driver(&fake_driver));
+	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&same_name));
 	TEST_ASSERT_EQUAL_INT(-EEXIST, ocre_vfs_register_driver(&null));
 
 	fail_alloc_start(1);

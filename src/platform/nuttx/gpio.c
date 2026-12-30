@@ -44,6 +44,7 @@ struct ocre_platform_gpio {
 
 	int edge_fd;	  /* -1 without edge */
 	bool poll_failed; /* It was already in the log */
+	pid_t program;	  /* If it has ended without closing the pin, NuttX has done it */
 	unsigned int changes;
 };
 
@@ -146,12 +147,19 @@ static bool take_pin(struct ocre_platform_gpio *gpio)
 {
 	pthread_mutex_lock(&used_pins_lock);
 
+	/* All of them are from the same program, because only one can use the library at a time */
+
+	if (used_pins && used_pins->program != getpid()) {
+		used_pins = NULL;
+	}
+
 	const struct ocre_platform_gpio *other = used_pins;
 	while (other && strcmp(other->path, gpio->path)) {
 		other = other->next;
 	}
 
 	if (!other) {
+		gpio->program = getpid();
 		gpio->next = used_pins;
 		used_pins = gpio;
 	}

@@ -254,7 +254,8 @@ struct ocre_vfs_driver {
  *
  * @param driver The driver. It needs at least a name.
  *
- * @return 0 on success, -EEXIST if there is a driver with this name, or another negative errno value
+ * @return 0 on success, also if it was already added, -EEXIST if another driver has this name, or another negative
+ * errno value
  */
 int ocre_vfs_register_driver(const struct ocre_vfs_driver *driver);
 

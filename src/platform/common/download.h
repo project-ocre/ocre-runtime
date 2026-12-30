@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -99,16 +100,21 @@ static const struct ocre_platform_request *wanted;
 
 /** There is nothing to remember, but the interface needs an object */
 struct ocre_platform_downloads {
-	pthread_mutex_t mutex;
+	/** Who downloads now, or 0. On NuttX, a program that was killed cannot take it back, but the next one can. */
+	pid_t program;
 };
 
-/** The object. Who has its mutex can download. */
-static struct ocre_platform_downloads only_one = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+/** The object */
+static struct ocre_platform_downloads only_one;
 
 /** @brief Check ocre/platform/download.h. It fails while another download is open. */
 struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *error)
 {
-	if (pthread_mutex_trylock(&only_one.mutex)) {
+	const pid_t program = getpid();
+	pid_t other = __atomic_load_n(&only_one.program, __ATOMIC_ACQUIRE);
+
+	if (other == program || !__atomic_compare_exchange_n(&only_one.program, &other, program, false,
+							     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Another download is still running");
 		return NULL;
 	}
@@ -120,7 +126,7 @@ struct ocre_platform_downloads *ocre_platform_downloads_open(struct ocre_error *
 void ocre_platform_downloads_close(struct ocre_platform_downloads *downloads)
 {
 	if (downloads) {
-		pthread_mutex_unlock(&downloads->mutex);
+		__atomic_store_n(&downloads->program, 0, __ATOMIC_RELEASE);
 	}
 }
 

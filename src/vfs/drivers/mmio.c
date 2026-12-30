@@ -43,6 +43,7 @@ struct mmio_mount {
 /* All the ones that exist. Each register belongs to only one of them. */
 
 static struct mmio_mount *mounts;
+static unsigned int program;
 static pthread_mutex_t mounts_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static uintptr_t last_address(const struct mmio_mount *mount)
@@ -65,6 +66,10 @@ static void set_owner(const struct mmio_mount *owner, struct ocre_error *error)
 static bool take_registers(struct mmio_mount *mount, struct ocre_error *error)
 {
 	pthread_mutex_lock(&mounts_lock);
+
+	if (ocre_vfs_is_other_program(&program)) {
+		mounts = NULL;
+	}
 
 	const struct mmio_mount *other = mounts;
 	while (other && !overlaps(mount, other)) {

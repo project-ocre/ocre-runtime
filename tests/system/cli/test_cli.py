@@ -3100,6 +3100,48 @@ class NuttxDaemon(TestCase):
             self.assertStatus("RUNNING", "always")
             self.assertStatus("CREATED", "paused")
 
+    def test_killed(self):
+        # All the programs have the same variables in NuttX. Its threads and signal handlers are gone, but what it knows
+        # about them is still there for the next one.
+        port = target.choose_port()
+        containers = {
+            "input": "-i cli out ready cat",
+            "server": f"-D /s=tcp_server,port={port} cli open /s out ready serve /s 1",
+            "stream": "-D /s=stream,name=x,server cli open /s out ready serve /s 1",
+            "topic": "-D /t=messages,topic=a cli out ready read /t",
+        }
+        for i in range(3):
+            for name, options in containers.items():
+                command = f"run -d -n {name} {options}"
+                if i:
+                    command = f"start {name}"
+                self.ok(f"ocre {command}")
+                self.wait_until_ready(name)
+            # Also its threads that wait now can be interrupted
+            if i < 2:
+                target.stop_daemon(9)
+                target.start_daemon()
+        self.assertEqual("hello\n", self.ok(
+            f"ocre run --rm -D /c=tcp_client,dst=127.0.0.1,port={port} cli connect /c put /c hello next /c 1"))
+        self.assertEqual("0\n", self.ok("ocre wait server"))
+        for name in ("input", "stream", "topic"):
+            self.ok(f"ocre kill {name}")
+            self.assertEqual("137\n", self.ok(f"ocre wait {name}", timeout=10))
+
+    @needs("has_network")
+    @needs("has_two_terminals")
+    def test_killed_while_it_downloads(self):
+        server.slow_started.clear()
+        second.start_command(f"ocre load {server.url('slow.tar')}")
+        self.assertTrue(server.slow_started.wait(20),
+                        "There is no download")
+        target.stop_daemon(9)
+        target.start_daemon()
+        second.finish_command()
+        # Nobody downloads anymore
+        self.ok(f"ocre load -t other {server.url('cli.tar')}", timeout=60)
+        self.ok("ocre image rm other")
+
     def test_only_one(self):
         self.fails("ocred", "ocred is already running")
         self.fails("ocred -x", "Usage: ")
@@ -6477,6 +6519,31 @@ class Attach(TestCase):
         first.type("d")
         self.assertLeft(first)
         self.assertEqual("hello\n\x18x\n", self.ok("ocre logs c"))
+
+    def test_input_just_before_leaving(self):
+        # Everything arrives at the same time
+        self.ok("ocre run -d -i -n c cli cat")
+        for text in ("one", "two"):
+            self.attach(first)
+            first.type(f"{text}\r{CTRL_X}d")
+            self.assertLeft(first)
+        self.wait_for_log("c", "one\ntwo\n")
+
+    @needs("has_linux_devices")
+    def test_long_input_from_the_terminal(self):
+        # Much more than what waits in memory. The container needs some time for it, but nothing is lost.
+        self.ok("ocre run -d -i -n c cli cat")
+        first.start_command("ocre attach c > pasted.txt")
+        first.expect("Ctrl-C kills it.\n")
+        first.wait(0.3)
+        lines = [f"{i:063}\n" for i in range(5000)]
+        first.type("".join(lines).replace("\n", "\r"))
+        first.type(CTRL_X + "d")
+        self.assertLeft(first)
+        # The last ones can still have been in the memory
+        log = self.ok("rm pasted.txt; ocre logs c")
+        self.assertGreater(len(log), 64 * 3500)
+        self.assertEqual("".join(lines)[:len(log)], log)
 
     # The terminal of the container is only on Linux
     @needs("has_linux_devices")

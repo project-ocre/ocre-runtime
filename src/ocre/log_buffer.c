@@ -32,6 +32,11 @@ struct ocre_log_buffer {
  */
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
+void ocre_log_buffer_forget(void)
+{
+	pthread_mutex_init(&mutex, NULL);
+}
+
 static uint8_t *at(struct ocre_log_buffer *log, uint64_t position)
 {
 	return &log->data[position % log->size];

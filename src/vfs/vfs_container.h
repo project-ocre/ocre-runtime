@@ -48,6 +48,13 @@ struct ocre_vfs_image {
 	int (*list)(const struct ocre_vfs_image *image, const char *path, unsigned int index, char *name, size_t size);
 };
 
+/**
+ * @brief Forget all the virtual files, because the program that had them is gone
+ *
+ * On NuttX, the variables stay when a program ends. Without this, the next one would wait for threads that are gone.
+ */
+void ocre_vfs_forget(void);
+
 /** Where a path is, compared with what is mounted */
 enum ocre_vfs_place {
 	OCRE_VFS_OUTSIDE, /**< Not a virtual file, and nothing is mounted below it */

@@ -38,6 +38,13 @@ struct ocre_log_position {
 struct ocre_log_buffer *ocre_log_buffer_create(size_t size);
 
 /**
+ * @brief Forget all the logs, because the program that had them is gone
+ *
+ * On NuttX, the variables stay when a program ends. To be called before there is any log.
+ */
+void ocre_log_buffer_forget(void);
+
+/**
  * @brief Free a log. Nobody can be reading it anymore.
  *
  * @param log The log. NULL does nothing.

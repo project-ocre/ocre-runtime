@@ -25,6 +25,7 @@
 #include <ocre/platform/stream.h>
 #include <ocre/platform/threads.h>
 
+#include <platform_api_extension.h>
 #include <wasm_export.h>
 
 /* The version of the format of the compiled programs */
@@ -449,6 +450,16 @@ static int runtime_init(void)
 	}
 
 	wasm_runtime_set_log_level(CONFIG_OCRE_WAMR_LOG_LEVEL);
+
+#ifdef OS_ENABLE_WAKEUP_BLOCKING_OP
+	/* On NuttX, the signal handler to interrupt a container is lost when a program ends, but the variables stay. If
+	 * it ended without wasm_runtime_destroy(), the runtime engine believes that it still has everything. */
+
+	if (os_blocking_op_init()) {
+		LOG_ERR("Failed to install the signal handler to interrupt containers");
+		goto error_runtime;
+	}
+#endif
 
 	if (!ocre_wasi_vfs_init()) {
 		goto error_runtime;

@@ -90,9 +90,9 @@ struct client {
 
 /* On NuttX, these keep their values after the program ends, so they are initialized each time that it starts */
 static struct client clients[CONFIG_OCRE_MAX_COMMANDS];
-static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t killed = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t work = PTHREAD_COND_INITIALIZER; /* There is a new request, or the threads have to end */
+static pthread_mutex_t mutex;
+static pthread_cond_t killed;
+static pthread_cond_t work; /* There is a new request, or the threads have to end */
 static bool ending;
 static struct ocre_context *context;
 static volatile bool stopping;
@@ -656,6 +656,33 @@ static int start_containers(int64_t *start_time)
 	return -1;
 }
 
+/* Zephyr has only a few of these. Without this, it would look for them at their first use, and the threads would never
+ * wait if there is none. */
+static int create_locks(void)
+{
+	int rc = pthread_mutex_init(&mutex, NULL);
+
+	if (!rc) {
+		rc = pthread_cond_init(&killed, NULL);
+
+		if (!rc) {
+			rc = pthread_cond_init(&work, NULL);
+
+			if (rc) {
+				pthread_cond_destroy(&killed);
+			}
+		}
+
+		if (rc) {
+			pthread_mutex_destroy(&mutex);
+		}
+	}
+
+	errno = rc;
+
+	return rc ? -1 : 0;
+}
+
 int ocred_server_open(const char *path)
 {
 	/* This also makes sure that there is only one, before it changes the variables */
@@ -666,8 +693,12 @@ int ocred_server_open(const char *path)
 	}
 
 	const int event = ocre_platform_event_create();
-	if (event < 0) {
+	if (event < 0 || create_locks()) {
 		const int saved_errno = errno;
+
+		if (event >= 0) {
+			close(event);
+		}
 
 		close(new_listener);
 		errno = saved_errno;
@@ -709,4 +740,7 @@ void ocred_server_close(void)
 {
 	close(wake);
 	close(listener);
+	pthread_cond_destroy(&work);
+	pthread_cond_destroy(&killed);
+	pthread_mutex_destroy(&mutex);
 }
