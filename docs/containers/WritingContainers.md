@@ -135,7 +135,7 @@ To keep files longer, or to share them, use a mount: a directory of the host wit
 
 - The source is an absolute path of the host, or the name of a volume. It can also be a single file, or a device of Linux or NuttX.
 - The destination must be an absolute path without `:`, and cannot be `/`. If the program always writes in the same directory, the image can [say so](ImageFormat.md#volumes) with `VOLUME`.
-- With `:ro` at the end, as in `-v my-data:/data:ro`, the container cannot change anything there.
+- With `:ro` at the end, as in `-v my-data:/data:ro`, the container cannot change anything there. If the same directory is also inside of another mount without `:ro`, the container can change it through that one, and Ocre gives a warning.
 - Each path can only be used once. Otherwise, the container is not created.
 - Mounts do not need the `filesystem` capability.
 - The same directory or volume can be mounted in more than one container. This is the simplest way for containers to exchange files. For messages, use the driver [`messages`](../using/vfs/drivers/messages.md), and for connections between containers, [`stream`](../using/vfs/drivers/stream.md) or [`pipe`](../using/vfs/drivers/pipe.md).

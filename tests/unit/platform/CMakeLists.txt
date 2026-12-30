@@ -98,6 +98,7 @@ ocre_add_unit_test(lock_zephyr
     SOURCES
         lock_zephyr.c
         ../../../src/platform/zephyr/lock.c
+        ../../../src/platform/zephyr/path.c
 )
 
 foreach(test download_zephyr download_zephyr_https lock_zephyr)

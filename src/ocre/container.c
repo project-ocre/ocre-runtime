@@ -917,26 +917,59 @@ static bool is_image_device(const char *device)
 	return !strncmp(device, name, strlen(name)) && (!device[strlen(name)] || device[strlen(name)] == ',');
 }
 
+/* Get the source of the driver bind, to be freed. The options can have any order. NULL for another driver, or with
+ * ENOMEM in errno.
+ */
+static char *get_bind_source(const char *driver, bool *read_only)
+{
+	static const char name[] = "bind";
+	static const char option_name[] = "src=";
+	char *source = NULL;
+
+	errno = 0;
+
+	if (strncmp(driver, name, strlen(name))) {
+		return NULL;
+	}
+
+	char *option = malloc(strlen(driver) + 1);
+	int saved_errno = option ? 0 : ENOMEM;
+
+	for (const char *rest = driver + strlen(name); option && *rest == ',';) {
+		rest = get_unescaped(option, rest + 1, ',');
+
+		if (!strcmp(option, "ro") || !strcmp(option, "ro=")) {
+			*read_only = true;
+		} else if (!source && !strncmp(option, option_name, strlen(option_name))) {
+			source = strdup(option + strlen(option_name));
+			saved_errno = source ? 0 : ENOMEM;
+		}
+	}
+
+	free(option);
+	errno = saved_errno;
+
+	return source;
+}
+
 /* Check the source of a directory or file of the host. The runtime engine only needs it when the container starts, but
  * the user has to know about a mistake now.
  */
 static bool has_source(const char *driver, struct ocre_error *error)
 {
-	static const char prefix[] = "bind,src=";
 	struct stat st;
+	bool read_only = false;
+	char *source = get_bind_source(driver, &read_only);
 
-	if (strncmp(driver, prefix, strlen(prefix))) {
+	if (!source && errno != ENOMEM) {
 		return true;
 	}
 
-	char *source = malloc(strlen(driver) + 1);
 	if (!source) {
 		LOG_ERR("Failed to allocate memory for the source of a mount");
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		return false;
 	}
-
-	get_unescaped(source, driver + strlen(prefix), ',');
 
 	/* On Zephyr, stat() does not work for "/" */
 
@@ -1029,6 +1062,122 @@ static int add_bind(char **devices, const char *path, size_t path_len, const cha
 
 	free(device);
 	free(absolute);
+
+	return rc;
+}
+
+/* Get the real path of what the driver "bind" uses for this device. NULL with 0 in errno if it is another driver, or if
+ * there is nothing yet.
+ */
+static char *get_real_source(const char *device, bool *read_only)
+{
+	const char *driver = find_delimiter(device, '=');
+	char *source = get_bind_source(*driver ? driver + 1 : driver, read_only);
+
+	if (!source) {
+		return NULL;
+	}
+
+	char *real = ocre_platform_real_path(source);
+	const int real_errno = real || errno != ENOMEM ? 0 : ENOMEM;
+
+	free(source);
+	errno = real_errno;
+
+	return real;
+}
+
+/* Get what follows the directory in the path of something inside of it, with its first '/'. NULL if it is not inside.
+ */
+static const char *get_inside(const char *path, const char *directory)
+{
+	const size_t len = strcmp(directory, "/") ? strlen(directory) : 0;
+
+	return !strncmp(path, directory, len) && path[len] == '/' && path[len + 1] ? path + len : NULL;
+}
+
+/* If the path of a device is the one of another device and what follows it. Returns negative without memory. */
+static int is_mounted_inside(const char *device, const char *other, const char *rest)
+{
+	char *path = malloc(strlen(device) + 1);
+	char *expected = malloc(strlen(other) + strlen(rest) + 1);
+	int ret = -1;
+
+	if (path && expected) {
+		get_unescaped(path, device, '=');
+		get_unescaped(expected, other, '=');
+		strcpy(strcmp(expected, "/") ? expected + strlen(expected) : expected, rest);
+		ret = !strcmp(path, expected);
+	}
+
+	free(path);
+	free(expected);
+
+	return ret;
+}
+
+/* Tell the user if the container can change a read-only device, or a part of it, in another one that is not */
+static int compare_read_only(const char *device, const char *source, const char *other, const char *other_source,
+			     char ***warnings)
+{
+	const bool same = !strcmp(source, other_source);
+	const char *part = get_inside(other_source, source);
+
+	if (!same && !part && !get_inside(source, other_source)) {
+		return 0;
+	}
+
+	/* A directory with write access in a read-only one is usual. At its own place, this is what the user wants. */
+
+	const int expected = part ? is_mounted_inside(other, device, part) : 0;
+
+	if (expected) {
+		return expected < 0 ? -1 : 0;
+	}
+
+	char *text = ocre_util_path("The container can change %s'%.*s', because it is also %s '%.*s', which is not "
+				    "read-only",
+				    part ? "a part of " : "", (int)(find_delimiter(device, '=') - device), device,
+				    same || part ? "mounted at" : "inside of",
+				    (int)(find_delimiter(other, '=') - other), other);
+
+	const int rc = text ? ocre_util_string_array_append(warnings, text) : -1;
+
+	free(text);
+
+	return rc;
+}
+
+/* The container cannot change anything in a read-only mount, but it can still reach the same files in another one */
+static int check_read_only(char *const *devices, char ***warnings, struct ocre_error *error)
+{
+	int rc = 0;
+
+	for (char *const *device = devices; *device && !rc; device++) {
+		bool read_only = false;
+		char *source = get_real_source(*device, &read_only);
+
+		rc = source || !errno ? 0 : -1;
+
+		for (char *const *other = devices; source && read_only && *other && !rc; other++) {
+			bool other_read_only = false;
+			char *directory = get_real_source(*other, &other_read_only);
+
+			rc = directory || !errno ? 0 : -1;
+
+			if (directory && !other_read_only) {
+				rc = compare_read_only(*device, source, *other, directory, warnings);
+			}
+
+			free(directory);
+		}
+
+		free(source);
+	}
+
+	if (rc) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
 
 	return rc;
 }
@@ -1684,6 +1833,13 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 
 	new_volumes = create_volumes(context_workdir, config->mounts, &image, container_id, error);
 	if (!new_volumes) {
+		goto error_sem;
+	}
+
+	/* Now the directories of the volumes exist too */
+
+	if (additions && check_read_only(devices, &requirements.warnings, error)) {
+		remove_volumes(new_volumes);
 		goto error_sem;
 	}
 

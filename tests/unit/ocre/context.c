@@ -490,7 +490,8 @@ static void test_source_of_devices(void)
 		{{NULL}, {"/a=bind,src=/tmp/a\\,b,ro"}, false},
 		{{"/dev/null:/a:ro"}, {NULL}, true},
 		{{NULL}, {"/a=bind,src=/tmp,ro"}, true},
-		{{NULL}, {"/a=bind,ro,src=/missing"}, true},
+		{{NULL}, {"/a=bind,ro,src=/missing"}, false},
+		{{NULL}, {"/a=bind,ro,src=/tmp"}, true},
 		{{NULL}, {"/a=bind"}, true},
 		{{NULL}, {"/a=other,src=/missing"}, true},
 	};
