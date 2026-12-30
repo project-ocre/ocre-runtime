@@ -126,6 +126,7 @@ Ctrl-C ends the simulator. Its flash is the file `build/flash.bin`. So the image
 ## What is next
 
 - To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, install a [package](Packages.md) for Debian, Ubuntu, Raspberry Pi OS or Fedora. You can also run [Ocre in Docker and Podman](OciImage.md).
+- To control the containers of another computer or of a device from yours, use [remote control](RemoteControl.md).
 - To use it on a board, flash the [firmware of a release](../building/samples/firmware.md#the-firmware-of-a-release), or [build the firmware](../building/samples/firmware.md) for [NuttX](../building/samples/firmware.md#nuttx) or [Zephyr](../building/samples/firmware.md#zephyr).
 - Read about [all the commands](cli/ocre.md).
 - [Create and run containers](CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it.

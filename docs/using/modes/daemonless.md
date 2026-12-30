@@ -14,7 +14,7 @@ In this mode, there is only the [`ocre`](../cli/ocre.md) command, and no program
 
 The [daemon](daemon.md) is the other mode with this command. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them.
 
-To get it, install the [`ocre-daemonless` package](../Packages.md), where each user has a working directory in `~/.local/share/ocre`.
+To get it, install the [`ocre-daemonless` package](../Packages.md#without-a-daemon), where each user has a working directory in `~/.local/share/ocre`.
 
 ## How it works
 

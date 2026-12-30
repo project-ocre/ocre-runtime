@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Remote control
 
-The `ocre` command on your computer can control the containers of another one. All the commands work, also with pipes, and `ocre attach`. It is for the [daemon](modes/daemon.md) on Linux, and for devices with [NuttX and Zephyr](#nuttx-and-zephyr). The computer with the command needs Linux.
+The `ocre` command on your computer can control the containers of another one. All the commands work, also with pipes, and `ocre attach`. It is for the [daemon](modes/daemon.md) on Linux, and for devices with [NuttX and Zephyr](#nuttx-and-zephyr). The computer with the command needs Linux, and [only the package `ocre-client`](Packages.md#only-the-command). The other one needs [only `ocre-server`](Packages.md#only-the-daemon) if it has Linux.
 
 **Whoever can connect to the daemon has a shell on that system:** they can run any program as the user of the daemon, and use its files and its network. So only use the ways that are described here.
 
@@ -34,7 +34,7 @@ The daemon can also listen on a TCP port. The connection is encrypted, and only 
 First create a key on your computer, for example with the name `my-laptop`. Each client should have its own one:
 
 ```sh
-(umask 077; echo "my-laptop:$(openssl rand -hex 32)" > ocre.key)
+(umask 077; echo "my-laptop:$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" > ocre.key)
 ```
 
 Copy this file to the other computer in a safe way, for example with `scp`. Then start the daemon with it:
@@ -171,6 +171,18 @@ A board cannot save an image whose layers [were compressed](Images.md#save-an-im
 - `ocre load URL` downloads the image there. The files of `ocre load` and `ocre save` are [on your computer](#images).
 - With NuttX and Zephyr, everything that is [different in the monolithic mode](modes/monolithic.md#differences-to-the-daemon) stays different. For example, only the last 4 KB of the output are in the logs. On Zephyr, a container that is not detached has no input.
 - `ocre` reads its input before the container needs it. So in a script, the commands after `ocre run` could miss a part of their input. If the container does not need any, use `ocre run ... < /dev/null`.
+
+## Different versions
+
+The command and the daemon can be from different versions of Ocre. Only the version of the [control protocol](../how-it-works/ControlProtocol.md#version) has to be the same. If it is not, all the commands that use the daemon fail, and the message has both versions of the protocol:
+
+```text
+ocred speaks version 1 of the protocol, and the client speaks version 2
+```
+
+Then update the older side.
+
+If the daemon is older and does not know something that you use, such as a new option, it refuses the command and tells what it does not know. Only a [capability](../containers/WritingContainers.md#capabilities) that it does not know is ignored, as always. `ocre version` shows the version of the command, and not the one of the daemon.
 
 ## If the connection is lost
 
