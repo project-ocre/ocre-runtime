@@ -639,6 +639,7 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
 
 static bool write_borrowed(void *arg, const void *data, size_t len)
 {
+	int error = 0;
 	const char *next = data;
 	const struct borrowed *borrowed = arg;
 
@@ -649,6 +650,9 @@ static bool write_borrowed(void *arg, const void *data, size_t len)
 	while (len && !borrowed->connection->files_revoked) {
 		const ssize_t n = write(borrowed->fd, next, len);
 		if (n <= 0) {
+			/* If a file system is full, it takes nothing, and has no error for it */
+
+			error = n ? errno : ENOSPC;
 			break;
 		}
 
@@ -658,7 +662,9 @@ static bool write_borrowed(void *arg, const void *data, size_t len)
 
 	k_mutex_unlock(&borrowed->connection->files_mutex);
 
-	return true;
+	errno = error;
+
+	return !error;
 }
 
 static ssize_t read_borrowed(void *arg, void *data, size_t size)
@@ -670,7 +676,10 @@ static ssize_t read_borrowed(void *arg, void *data, size_t size)
 
 	if (!borrowed->connection->files_revoked) {
 		len = read(borrowed->fd, data, size);
-		len = len < 0 ? (errno == EAGAIN ? 0 : -errno) : len;
+
+		if (len <= 0) {
+			len = !len ? OCRE_PLATFORM_STREAM_END : errno == EAGAIN ? 0 : -errno;
+		}
 	}
 
 	k_mutex_unlock(&borrowed->connection->files_mutex);

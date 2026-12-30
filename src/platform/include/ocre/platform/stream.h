@@ -8,19 +8,26 @@
 #ifndef OCRE_PLATFORM_STREAM_H
 #define OCRE_PLATFORM_STREAM_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
 
+/** What the function read() of a stream returns at the end. Then the read() of the file descriptor returns 0. */
+#define OCRE_PLATFORM_STREAM_END INT_MIN
+
 /** What a file descriptor of ocre_platform_open_stream() does. The functions run in the thread that uses it. */
 struct ocre_platform_stream {
-	/** Has to take all the data. Returns false if there is nobody to read it anymore. Then write() fails with
-	 * EPIPE. NULL if there is nothing to write to. */
+	/**
+	 * Has to take all the data. Returns false if this is not possible. Then write() fails with the errno that this
+	 * has set, which is EPIPE if there is nobody to read it anymore. NULL if there is nothing to write to.
+	 */
 	bool (*write)(void *arg, const void *data, size_t len);
 
 	/**
-	 * Returns how many bytes it has read, without waiting. Negative if there will never be more, and read() fails
-	 * with this error. NULL if there is nothing to read from.
+	 * Returns how many bytes it has read, without waiting: 0 if there is nothing now. Negative if there will never
+	 * be more: OCRE_PLATFORM_STREAM_END, or an error, and then read() fails with it. NULL if there is nothing to
+	 * read from.
 	 */
 	ssize_t (*read)(void *arg, void *data, size_t size);
 
