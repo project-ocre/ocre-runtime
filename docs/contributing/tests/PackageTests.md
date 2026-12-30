@@ -12,7 +12,7 @@ packages/build.sh deb
 tests/packages/test_packages.py deb
 ```
 
-For Fedora, replace `deb` with `rpm`. By default, this uses all the distributions that the packages support. To use only one distribution, or only one of the two packages:
+For Fedora, replace `deb` with `rpm`. By default, this uses all the distributions that the packages support. To use only one distribution, or only one of the tests:
 
 ```sh
 tests/packages/test_packages.py deb --image debian:12 Daemonless
@@ -20,10 +20,17 @@ tests/packages/test_packages.py deb --image debian:12 Daemonless
 
 ## What they test
 
+| Test | Packages |
+|------|----------|
+| `Daemonless` | `ocre-daemonless` |
+| `Daemon` | `ocre-server` and `ocre-client` on the same computer |
+| `Remote` | `ocre-server` on one computer, and `ocre-client` on another one |
+
 Each container has systemd, so the services are really used, and several users:
 
-- The package installs with the libraries of the distribution, and the service starts.
-- The package has all the [manual pages](../RenderDocs.md#manual-pages), `man` shows each one without a warning, and they refer to each other by name.
+- The packages install with the libraries of the distribution, and the service starts.
+- Each package has all its files and no others, and the licenses of everything that is in its [SBOM](../Sbom.md).
+- The packages have all the [manual pages](../RenderDocs.md#manual-pages), `man` shows each one without a warning, and they refer to each other by name.
 - The commands to install it are the ones of the [documentation](../../using/Packages.md#install).
 - The daemon and its containers run as the user `ocre`. The permissions of its files and of the control socket are right.
 - A member of the group can use all the commands. Another user cannot, and gets a message that tells how to join the group.
@@ -35,8 +42,16 @@ Each container has systemd, so the services are really used, and several users:
 - The same if the power is lost, which is a `docker kill`.
 - If the daemon crashes, the containers continue, and there is a new daemon.
 - After an update, everything uses the new version.
-- The other package replaces the first one, and does not touch its containers. They are still there after the way back.
-- When the package is removed, its services do not run anymore, and the data is still there.
+- After a change between daemon and daemonless, the containers of the first one are not touched. They are still there after the way back.
+- When the packages are removed, their services do not run anymore, and the data is still there.
+
+With two computers:
+
+- `ocre-client` controls the daemon of the other one with a [key](../../using/RemoteControl.md#with-a-key). It adds no user, group, service or directory to its own computer, and leaves nothing when it is removed.
+- `ocre-server` works without any `ocre` command on its computer.
+- `ocre-server` works next to `ocre-daemonless`, and each one has its own containers.
+- `ocre-client` and `ocre-daemonless` replace each other, and cannot be installed together. The daemon does not notice it.
+- `ocre-server` and `ocre-client` can be removed in any order.
 
 They do not test the start of a real computer. A `docker kill` also does not lose what was not written to the disk yet.
 

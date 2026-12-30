@@ -11,13 +11,18 @@ programs, and starts the services again. Check docs/contributing/tests/PackageTe
 """
 
 import argparse
+import contextlib
 import http.server
+import json
 import os
 import pathlib
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -29,7 +34,7 @@ IMAGES = {
     "rpm": ["fedora:44", "fedora:45"],
 }
 
-# These images do not have systemd. It needs to write to the control groups. This runs again after each restart.
+# These images do not have systemd
 INSTALL_SYSTEMD = {
     # The images also have a policy to never start a service, and some never install manual pages. A normal system does
     # not have this.
@@ -44,14 +49,29 @@ FORGET_MIRRORS = {
     "deb": "apt-get clean",
     "rpm": "dnf clean all",
 }
-# The manual pages that both packages have: the command, and the virtual files with the drivers that work on Linux
+# The manual pages of the command: it, and the virtual files with the drivers that work on Linux
 MANUALS = ["ocre.1", "ocre-vfs.7", "ocre-vfs-mounting.7", *(f"ocre-vfs-{driver}.7" for driver in (
     "bind", "gpio", "messages", "mmio", "net", "null", "pipe", "random", "stream", "tcp_client", "tcp_server", "timer", "timerfd"))]
 
+# Everything that is in each package, except for its manual pages and licenses
+FILES = {
+    "ocre-client": ["/usr/bin/ocre"],
+    "ocre-server": ["/usr/bin/ocred", "/usr/lib/systemd/system/ocred.service", "/usr/lib/sysusers.d/ocre.conf"],
+    "ocre-daemonless": ["/usr/bin/ocre", "/usr/lib/systemd/system/ocre@.service"],
+}
+PACKAGE_MANUALS = {
+    "ocre-client": MANUALS,
+    "ocre-server": ["ocred.8"],
+    "ocre-daemonless": MANUALS,
+}
+
+# It needs to write to the control groups. This runs again after each restart.
 START_SYSTEMD = "mount -o remount,rw /sys/fs/cgroup && exec /sbin/init"
 
 args = None
 image = None
+# The same distribution with systemd, for all the tests
+prepared = None
 
 
 # Docker or Podman, which has the same commands
@@ -72,39 +92,61 @@ def url():
     return f"http://host.docker.internal:{server.server_address[1]}/cli.tar"
 
 
-class PackageTest:
-    """The steps are in one test, because each one continues where the previous one ended"""
+def platform():
+    return ["--platform", args.platform] if args.platform else []
 
-    # Name of the package, and the other one
-    package = None
-    other = None
-    service = None
-    maxDiff = None
 
-    #: How to install it, in the documentation
-    section = None
+def setUpModule():
+    """Install systemd only once for each distribution"""
+    global prepared
 
-    #: Working directory of the containers of the test, and who it belongs to
-    directory = None
-    owner = None
+    prepared = f"test-packages-{image.replace(':', '-')}"
+    # A test that was interrupted leaves them
+    docker("rm", "-f", prepared, check=False)
+    docker("rmi", "-f", prepared, check=False)
+    install = (f"for i in 1 2 3; do {{ {INSTALL_SYSTEMD[args.kind]}; }} && break; "
+               f"{FORGET_MIRRORS[args.kind]}; sleep 20; done; [ -x /sbin/init ]")
+    try:
+        docker("run", "--name", prepared,
+               *platform(), image, "sh", "-c", install)
+        docker("commit", prepared, prepared)
+    finally:
+        docker("rm", "-f", prepared, check=False)
 
-    # Alice uses Ocre. Bob is another user of the same computer.
 
-    def setUp(self):
-        self.machine = f"test-{self.package}-{image.replace(':', '-')}"
+def tearDownModule():
+    docker("rmi", "-f", prepared, check=False)
+
+
+def machine_name(name):
+    return f"test-{name}-{image.replace(':', '-')}"
+
+
+def documentation(page, section):
+    """The commands and the files in a section of the documentation, without its smaller sections"""
+    text = (ROOT / "docs/using" / page).read_text(encoding="utf-8")
+    text = re.split(
+        r"\n##+ ", re.split(rf"\n##+ {re.escape(section)}\n", text)[1])[0]
+    # In a list, they are indented
+    return [textwrap.dedent(block) for block in re.findall(r"^ *```\w+\n(.*?)^ *```$", text, re.DOTALL | re.MULTILINE)]
+
+
+class Machine:
+    """A computer with systemd, which is a container of Docker.
+
+    Alice uses Ocre. Bob is another user of the same computer."""
+
+    def start_machine(self, name, *options):
+        self.machine = machine_name(name)
         docker("rm", "-f", self.machine, check=False)
         self.addCleanup(docker, "rm", "-f", self.machine, check=False)
-        platform = ["--platform", args.platform] if args.platform else []
-        install = (f"for i in 1 2 3; do {{ {INSTALL_SYSTEMD[args.kind]}; }} && break; "
-                   f"{FORGET_MIRRORS[args.kind]}; sleep 20; done")
         # What systemd needs, and not more. The other services of the image are not useful here.
-        docker("run", "-d", "--name", self.machine, *platform, "--cap-add", "SYS_ADMIN", "--security-opt",
+        docker("run", "-d", "--name", self.machine, *platform(), "--cap-add", "SYS_ADMIN", "--security-opt",
                "apparmor=unconfined", "--security-opt", "seccomp=unconfined", "--cgroupns", "private",
                "--tmpfs", "/run", "--tmpfs", "/run/lock", "--stop-signal", "SIGRTMIN+3",
                "--add-host", "host.docker.internal:host-gateway", "-e", "container=docker",
-               "-v", f"{args.directory}:/packages:ro", image, "sh", "-c",
-               f"[ -x /sbin/init ] || {{ {install}; }}; {START_SYSTEMD}")
-        self.wait_for_system(600)
+               "-v", f"{args.directory}:/packages:ro", *options, prepared, "sh", "-c", START_SYSTEMD)
+        self.wait_for_system()
         self.run_command("useradd -m -s /bin/sh alice && useradd -m bob && chmod 700 /home/alice /home/bob && "
                          "echo 'alice ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/alice")
         # Nobody is there to say yes, or to download the packages
@@ -112,6 +154,7 @@ class PackageTest:
                          else "echo assumeyes=True >> /etc/dnf/dnf.conf")
         self.run_command("ln -s /packages/*_$(dpkg --print-architecture).deb ." if args.kind == "deb"
                          else "ln -s /packages/*.$(uname -m).rpm .", user="alice")
+        return self.machine
 
     def run_command(self, command, check=True, user="root"):
         result = docker("exec", "-u", user, self.machine,
@@ -123,18 +166,13 @@ class PackageTest:
 
     def log_in(self, command):
         """A new session of Alice, with the groups that she has now"""
-        return self.run_command(f"su - alice -c '{command}'")
+        return self.run_command(f"su - alice -c {shlex.quote(command)}")
 
     def install_as_documented(self, section):
-        """Run the commands of the documentation exactly as they are there. The last one is the check that it works."""
-        text = (ROOT / "docs/using/Packages.md").read_text().split(
-            f"\n### {section}\n")[1].split("\n## ")[0].split("\n### ")[0]
-        deb, rpm, *commands = [
-            block.split("```")[0] for block in text.split("```sh\n")[1:]]
-        for command in (deb if args.kind == "deb" else rpm, *commands[:-1]):
-            self.log_in(command)
-        self.assertEqual("ocre ps", commands[-1].strip())
-        self.assertEqual("ID\tSTATUS\tIMAGE\n", self.log_in(commands[-1]))
+        """Run the commands of the documentation exactly as they are there. Returns the ones that are the same in all
+        the distributions."""
+        deb, rpm, *commands = documentation("Packages.md", section)
+        self.log_in(deb if args.kind == "deb" else rpm)
         return commands
 
     def as_alice(self, command):
@@ -184,26 +222,87 @@ class PackageTest:
         docker("start", self.machine)
         self.wait_for_system()
 
-    def install(self, package, reinstall=False):
+    def install(self, *packages, reinstall=False, check=True):
         if args.kind == "deb":
             option = "--reinstall" if reinstall else ""
+            files = " ".join(
+                f"/packages/{package}_*_$(dpkg --print-architecture).deb" for package in packages)
             # The packages that it needs come from the distribution
-            self.run_command(f"DEBIAN_FRONTEND=noninteractive apt-get install -y {option} "
-                             f"/packages/{package}_*_$(dpkg --print-architecture).deb")
-        else:
-            # The daemon and daemonless cannot be installed together
-            action = "reinstall" if reinstall else "install --allowerasing"
+            return self.run_command(f"DEBIAN_FRONTEND=noninteractive apt-get install -y {option} {files}", check)
+        # The client and daemonless cannot be installed together
+        action = "reinstall" if reinstall else "install --allowerasing"
+        files = " ".join(
+            f"/packages/{package}-[0-9]*.$(uname -m).rpm" for package in packages)
+        return self.run_command(f"dnf {action} -y {files}", check)
+
+    def remove(self, *packages):
+        self.run_command(
+            f"{'apt-get' if args.kind == 'deb' else 'dnf'} remove -y {' '.join(packages)}")
+
+    def purge(self):
+        """Something of the packages that were removed, or replaced, can be there until this"""
+        if args.kind == "deb":
             self.run_command(
-                f"dnf {action} -y /packages/{package}-[0-9]*.$(uname -m).rpm")
+                "dpkg-query -W -f '${Package}\\n' 'ocre*' | xargs -r apt-get purge -y")
 
-    def remove(self):
-        # Something of the other package, which was already removed, is there until it is purged
-        self.run_command(f"apt-get purge -y {self.package} {self.other}" if args.kind == "deb"
-                         else f"dnf remove -y {self.package}")
+    def installed(self):
+        """The packages of Ocre that are installed now"""
+        names = self.run_command("dpkg-query -W -f '${db:Status-Status} ${Package}\\n' 'ocre*' 2> /dev/null | "
+                                 "sed -n 's/^installed //p'" if args.kind == "deb"
+                                 else "rpm -qa --qf '%{NAME}\\n' 'ocre*'").split()
+        return set(names)
 
-    def list_files(self):
-        return self.run_command(f"dpkg -L {self.package}" if args.kind == "deb"
-                                else f"rpm -ql {self.package}").splitlines()
+    def list_files(self, package):
+        """Without the directories, and without the links for debuggers that rpm adds"""
+        command = f"dpkg -L {package}" if args.kind == "deb" else f"rpm -ql {package}"
+        return sorted(self.run_command(f"for path in $({command}); do [ -d $path ] || echo $path; done | "
+                                       "grep -v /.build-id/").splitlines())
+
+    def check_files(self, package):
+        """The package has everything, and nothing for developers or of another package"""
+        manuals = [
+            f"/usr/share/man/man{name[-1]}/{name}.gz" for name in PACKAGE_MANUALS[package]]
+        copyright = f"/usr/share/doc/{package}/copyright"
+        self.assertEqual(
+            sorted([*FILES[package], *manuals, copyright]), self.list_files(package))
+        self.check_manuals(sorted(manuals))
+        self.check_licenses(package, copyright)
+
+    def check_manuals(self, manuals):
+        """The system can show the manual pages, and they are only about Linux"""
+        # The images of Ubuntu have another program in the place of "man", which only tells that there are no pages
+        man = "LC_ALL=C.UTF-8 $(command -v man.REAL || echo man)"
+        for path in manuals:
+            self.assertEqual("", self.run_command(
+                f"MANWIDTH=80 {man} --warnings -E UTF-8 -l -Tutf8 -Z {path} 2>&1 > /dev/null"), path)
+        # Nothing that only exists on the other systems
+        self.assertEqual("", self.run_command(
+            "for page in " + " ".join(manuals) +
+            "; do zcat $page | grep -HE --label=$page "
+            "'NuttX|Zephyr|[Mm]onolithic|MCUmgr|CONFIG_'; done | grep -v https:// || true"))
+        # The page of the program has all the commands, and the links between the pages are names of pages
+        for page, texts in {
+            "ocre": ["container create", "volume rm", "ocre-vfs(7)", "ocre-vfs-mounting(7)"],
+            "ocre-vfs": ["ocre-vfs-timer(7)"],
+            "ocred": ["ocre(1)"],
+        }.items():
+            if any(f"/{page}." in path for path in manuals):
+                text = self.run_command(f"MANWIDTH=200 {man} {page}")
+                for expected in texts:
+                    self.assertIn(expected, text)
+
+    def check_licenses(self, package, copyright):
+        """The licenses are the ones of what is in the programs, according to the SBOM"""
+        path, = args.directory.glob(self.run_command(
+            f"cd /packages && ls {package}_*_$(dpkg --print-architecture).deb" if args.kind == "deb"
+            else f"cd /packages && ls {package}-[0-9]*.$(uname -m).rpm").strip() + ".spdx.json")
+        components = {part["name"] for part in json.loads(path.read_text())["packages"]
+                      if part["SPDXID"].startswith("SPDXRef-Component-")}
+        licenses = set(re.findall(r"^===== ([\w-]+) =====$",
+                                  self.run_command(f"cat {copyright}").replace("== Ocre ==", "== ocre =="), re.MULTILINE))
+        # What the build creates is from Ocre, and cloudabi-utils is a part of the runtime engine
+        self.assertEqual(
+            components - {"generated"}, licenses - {"cloudabi-utils"})
 
     def statuses(self):
         lines = self.as_alice("ocre ps").splitlines()
@@ -219,43 +318,35 @@ class PackageTest:
         """The users of the processes of Ocre"""
         return set(self.run_command("ps -e -o user:20=,comm= | awk '$2 ~ /^ocred?$/ {print $1}'").split())
 
+
+class PackageTest(Machine):
+    """The steps are in one test, because each one continues where the previous one ended"""
+
+    # What the test installs, and what it changes to
+    packages = ()
+    others = ()
+    service = None
+    maxDiff = None
+
+    #: How to install it, in the documentation
+    section = None
+
+    #: Working directory of the containers of the test, and who it belongs to
+    directory = None
+    owner = None
+
+    def setUp(self):
+        self.start_machine(self.packages[0])
+
     def check_installed(self):
+        self.assertEqual(set(self.packages), self.installed())
         version = (ROOT / "src/common/version.h").read_text().split('"')[1]
         self.assertIn(f"Ocre version: {version}\n",
                       self.run_command("ocre version"))
-        files = self.list_files()
-        for path in ("/usr/bin/ocre", f"/usr/lib/systemd/system/{self.service.replace('alice', '')}",
-                     f"/usr/share/doc/{self.package}/copyright"):
-            self.assertIn(path, files)
-        self.check_manuals(files)
-        # Nothing for developers
-        self.assertEqual([], [path for path in files if path.endswith(
-            (".a", ".h", ".so", ".cmake"))])
+        for package in self.packages:
+            self.check_files(package)
         self.assertEqual("", self.run_command(
             f"systemd-analyze verify {self.service} 2>&1 | grep ocre || true"))
-
-    def check_manuals(self, files):
-        """The manual pages are the ones of the documentation, and the system can show them"""
-        manuals = sorted(
-            path for path in files if "/man/man" in path and path.endswith(".gz"))
-        self.assertEqual(sorted(
-            f"/usr/share/man/man{name[-1]}/{name}.gz" for name in self.manuals), manuals)
-        # The images of Ubuntu have another program in the place of "man", which only tells that there are no pages
-        man = "LC_ALL=C.UTF-8 $(command -v man.REAL || echo man)"
-        for path in manuals:
-            self.assertEqual("", self.run_command(
-                f"MANWIDTH=80 {man} --warnings -E UTF-8 -l -Tutf8 -Z {path} 2>&1 > /dev/null"), path)
-        # Nothing that only exists on the other systems
-        self.assertEqual("", self.run_command(
-            "for page in " + " ".join(manuals) +
-            "; do zcat $page | grep -HE --label=$page "
-            "'NuttX|Zephyr|[Mm]onolithic|MCUmgr|CONFIG_'; done | grep -v https:// || true"))
-        # The page of the program has all the commands, and the links between the pages are names of pages
-        page = self.run_command(f"MANWIDTH=200 {man} ocre")
-        for text in ("container create", "volume rm", "ocre-vfs(7)", "ocre-vfs-mounting(7)"):
-            self.assertIn(text, page)
-        self.assertIn("ocre-vfs-timer(7)",
-                      self.run_command(f"MANWIDTH=200 {man} ocre-vfs"))
 
     def check_service(self):
         raise NotImplementedError
@@ -297,7 +388,12 @@ class PackageTest:
             f"cat {self.directory}/containers/no/status"))
 
     def test_package(self):
-        self.install_as_documented(self.section)
+        *commands, check = self.install_as_documented(self.section)
+        for command in commands:
+            self.log_in(command)
+        # The last one is the check that it works
+        self.assertEqual("ocre ps", check.strip())
+        self.assertEqual("ID\tSTATUS\tIMAGE\n", self.log_in(check))
         self.check_installed()
         self.check_service()
         self.as_alice(f"ocre load {url()}")
@@ -324,14 +420,14 @@ class PackageTest:
         # An update is the same as a restart of the system
         self.as_alice("ocre start no")
         self.kill_containers()
-        self.install(self.package, reinstall=True)
+        self.install(*self.packages, reinstall=True)
         self.wait_for(lambda: self.statuses()[
                       "killed-always"] == "RUNNING", "The containers do not start after the update")
         self.assertStarted()
         self.assertEqual(
             "", self.run_command("ls -l /proc/[0-9]*/exe 2> /dev/null | grep 'ocre.*deleted' || true"))
 
-        self.check_other_package()
+        self.check_other_mode()
 
         # Also the ones that were not started by the service
         self.as_alice("ocre start no")
@@ -354,35 +450,34 @@ class PackageTest:
         return self.run_command(f"cd {self.directory} && find . -type f -exec sha256sum {{}} + | sort -k 2 && "
                                 "find . -printf '%p %M %u %g\\n' | sort")
 
-    def check_other_package(self):
-        """The two packages know nothing about each other. The one that is there is removed."""
-        self.install(self.other)
-        self.assertEqual(set(), self.processes() - {"ocre"})
+    def check_other_mode(self):
+        """The two modes know nothing about each other"""
+        self.change_mode()
+        self.assertEqual(set(self.others), self.installed())
         before = self.list_state()
-        if self.other == "ocre-daemon":
-            self.run_command(
-                "systemctl enable --now ocred.service && usermod -aG ocre alice")
-        else:
-            self.assertEqual(set(), self.processes())
-        self.assertEqual(self.other == "ocre-daemon",
-                         self.run_command("command -v ocred || true") != "")
         self.assertEqual({}, self.statuses())
         self.assertEqual("NAME\n", self.as_alice("ocre volume ls"))
         self.as_alice(f"ocre load {url()} && ocre run -d -n always -v data:/data cli wait && "
                       "ocre kill always && ocre wait always && ocre rm always && ocre volume rm data")
         self.assertEqual(before, self.list_state())
         # Everything is still there
-        self.install(self.package)
+        self.install(*self.packages)
+        # The daemon stays next to daemonless until it is removed
+        for package in self.installed() - set(self.packages):
+            self.remove(package)
         self.run_command(f"systemctl enable --now {self.service}")
         self.wait_for(lambda: self.statuses()["always"] == "RUNNING",
                       "The containers do not start again")
         self.assertStarted()
 
+    def change_mode(self):
+        """Install the others, as it is documented"""
+        raise NotImplementedError
+
 
 class Daemon(PackageTest, unittest.TestCase):
-    package = "ocre-daemon"
-    other = "ocre-daemonless"
-    manuals = [*MANUALS, "ocred.8"]
+    packages = ("ocre-server", "ocre-client")
+    others = ("ocre-daemonless",)
     section = "With the daemon"
     service = "ocred.service"
     directory = "/var/lib/ocre"
@@ -496,8 +591,8 @@ class Daemon(PackageTest, unittest.TestCase):
         group = self.run_command("getent group dialout").split(":")[2]
         self.assertNotIn(group, status("Groups"))
 
-        lines = (
-            ROOT / "docs/using/Packages.md").read_text().split("```ini\n")[1].split("```")[0]
+        lines = next(block for block in documentation("Packages.md", "Security of the daemon")
+                     if block.startswith("[Service]"))
         directory = "/etc/systemd/system/ocred.service.d"
         self.run_command(f"mkdir {directory} && printf '%s' '{lines}' > {directory}/override.conf && "
                          "usermod -aG dialout ocre && systemctl daemon-reload && systemctl restart ocred.service")
@@ -519,8 +614,20 @@ class Daemon(PackageTest, unittest.TestCase):
         self.assertEqual(set(before) - {pid},
                          set(after) - {self.property("MainPID")})
 
+    def change_mode(self):
+        # The daemon does not notice it, and works next to the other mode until it is removed
+        pid = self.property("MainPID")
+        self.install("ocre-daemonless")
+        self.assertEqual({"ocre-server", "ocre-daemonless"}, self.installed())
+        self.assertEqual(pid, self.property("MainPID"))
+        self.assertEqual({"ocre"}, self.processes())
+        self.assertIn("Mode: daemonless\n", self.run_command("ocre version"))
+        self.remove("ocre-server")
+        self.assertEqual(set(), self.processes())
+
     def check_removal(self):
-        self.remove()
+        self.remove(*self.packages)
+        self.purge()
         self.assertEqual(set(), self.processes())
         # The files still belong to somebody
         self.assertEqual("700 ocre:ocre", self.stat("/var/lib/ocre"))
@@ -529,9 +636,8 @@ class Daemon(PackageTest, unittest.TestCase):
 
 
 class Daemonless(PackageTest, unittest.TestCase):
-    package = "ocre-daemonless"
-    other = "ocre-daemon"
-    manuals = MANUALS
+    packages = ("ocre-daemonless",)
+    others = ("ocre-server", "ocre-client")
     section = "Without a daemon"
     service = "ocre@alice.service"
     directory = "/home/alice/.local/share/ocre"
@@ -592,14 +698,200 @@ class Daemonless(PackageTest, unittest.TestCase):
         self.as_alice("ocre rm broken")
         self.assertStarted(no="EXITED")
 
+    def change_mode(self):
+        self.install("ocre-server", "ocre-client")
+        self.assertEqual(set(), self.processes() - {"ocre"})
+        self.run_command(
+            "systemctl enable --now ocred.service && usermod -aG ocre alice")
+
     def check_removal(self):
         # Without the service, the containers belong only to the user
         self.run_command("ocre start bob", user="bob")
-        self.remove()
+        self.remove(*self.packages)
+        self.purge()
         self.assertEqual({"bob"}, self.processes())
         self.run_command("pkill -u bob -x ocre")
         self.wait_for(lambda: not self.processes(),
                       "The container does not stop")
+
+
+class Remote(Machine, unittest.TestCase):
+    """The daemon and its command are on two computers"""
+
+    service = "ocred.service"
+    maxDiff = None
+
+    def setUp(self):
+        network = f"test-packages-{image.replace(':', '-')}"
+        # A test that was interrupted leaves them, and a network that is in use cannot be removed
+        docker("rm", "-f", machine_name("device"),
+               machine_name("laptop"), check=False)
+        docker("network", "rm", network, check=False)
+        docker("network", "create", network)
+        self.addCleanup(docker, "network", "rm", network, check=False)
+        self.device = self.start_machine("device", "--network", network)
+        self.address = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                              self.device).stdout.strip()
+        self.laptop = self.start_machine("laptop", "--network", network)
+
+    @contextlib.contextmanager
+    def on(self, machine):
+        """What is inside happens on this computer"""
+        before, self.machine = self.machine, machine
+        try:
+            yield
+        finally:
+            self.machine = before
+
+    def list_system(self):
+        """The users, the groups, the services and the directories of the system. Not the services that systemd only has
+        in its memory: the installation of any package can start one for a moment."""
+        return self.run_command("getent passwd; getent group; systemctl list-unit-files --no-legend | grep -v ' transient '; "
+                                "ls -d /etc/systemd/system/*.wants/* /usr/lib/sysusers.d/* /var/lib/* /run/ocre* 2> /dev/null; true")
+
+    def test_remote(self):
+        with self.on(self.device):
+            self.assertEqual([], self.install_as_documented("Only the daemon"))
+            self.check_daemon_alone()
+        with self.on(self.laptop):
+            before = self.list_system()
+            # The last block is the message without a daemon
+            message, = self.install_as_documented("Only the command")
+            self.check_client_alone(before, message)
+
+        self.share_key()
+        with self.on(self.laptop):
+            self.check_remote_control()
+        with self.on(self.device):
+            self.check_next_to_daemonless()
+            self.check_order_of_removal()
+        with self.on(self.laptop):
+            self.remove("ocre-client")
+            self.purge()
+            self.assertEqual(set(), self.installed())
+            self.assertEqual(before, self.list_system())
+
+    def check_daemon_alone(self):
+        self.assertEqual({"ocre-server"}, self.installed())
+        self.check_files("ocre-server")
+        self.assertEqual("", self.run_command("command -v ocre || true"))
+        self.assertEqual("active", self.property("ActiveState"))
+        self.assertEqual("enabled", self.property("UnitFileState"))
+        self.assertEqual({"ocre"}, self.processes())
+
+    def check_client_alone(self, before, message):
+        self.assertEqual({"ocre-client"}, self.installed())
+        self.check_files("ocre-client")
+        # It needs nothing of the daemon, and it does not use its libraries
+        self.assertEqual(before, self.list_system())
+        self.assertNotIn("curl", self.run_command("ldd /usr/bin/ocre"))
+        self.assertIn("Mode: daemon\n", self.as_alice("ocre version"))
+        self.fails("ocre ps", message, "alice")
+
+    def share_key(self):
+        """The key and the service, as in the documentation"""
+        with self.on(self.laptop):
+            self.log_in(documentation("RemoteControl.md", "With a key")[0])
+            key = self.as_alice("cat ocre.key").strip()
+
+        install, lines = documentation(
+            "RemoteControl.md", "With the service of the package")
+        with self.on(self.device):
+            self.as_alice(f"umask 077; echo {key} > ocre.key")
+            self.log_in(install)
+            directory = "/etc/systemd/system/ocred.service.d"
+            self.run_command(f"mkdir {directory} && printf '%s' '{lines}' > {directory}/override.conf && "
+                             "systemctl daemon-reload && systemctl restart ocred.service")
+
+    def remote(self, command, check=True):
+        """A command of Alice on her laptop, for the daemon on the device"""
+        with self.on(self.laptop):
+            return self.run_command(
+                f"export OCRE_SOCKET=tcp://{self.address}:7376 OCRE_KEY_FILE=~/ocre.key; {command}", check, "alice")
+
+    def check_remote_control(self):
+        # It listens a moment after it has started
+        with self.on(self.device):
+            self.wait_for(lambda: self.remote("ocre ps", check=False) == "ID\tSTATUS\tIMAGE\n",
+                          "The laptop cannot use the daemon")
+        docker("cp", f"{images.name}/cli.tar", f"{self.laptop}:/srv/cli.tar")
+        self.assertIn("Loaded cli:latest\n",
+                      self.remote("ocre load /srv/cli.tar"))
+        self.assertEqual("hello\n", self.remote("ocre run --rm cli out hello"))
+        self.assertEqual("one\n", self.remote(
+            "echo one | ocre run --rm cli cat"))
+        self.remote("ocre run -d -n web --restart always cli out hello wait")
+        self.wait_for(lambda: self.remote("ocre logs web") == "hello\n",
+                      "There is no output")
+        self.remote("ocre save -o copy.tar cli && test -s copy.tar")
+        # Everything runs there, and nothing here
+        self.assertEqual(set(), self.processes())
+        with self.on(self.device):
+            self.assertEqual({"ocre"}, self.processes())
+
+    def check_untouched(self, pid):
+        """The daemon and its container were not started again, and the laptop still controls them"""
+        self.assertEqual(pid, self.property("MainPID"))
+        self.assertEqual("web\tRUNNING\tcli\t1\n",
+                         self.remote("ocre ps --porcelain"))
+        self.assertEqual("hello\n", self.remote("ocre logs web"))
+
+    def check_next_to_daemonless(self):
+        """They are together on the device, and each one has its own containers"""
+        pid = self.property("MainPID")
+        *_, check = self.install_as_documented("Without a daemon")
+        self.assertEqual({"ocre-server", "ocre-daemonless"}, self.installed())
+        self.assertEqual("ID\tSTATUS\tIMAGE\n", self.log_in(check))
+        self.as_alice(
+            f"ocre load {url()} && ocre run -d -n mine cli wait")
+        self.assertEqual({"mine": "RUNNING"}, self.statuses())
+        self.assertEqual({"alice", "ocre"}, self.processes())
+        self.check_untouched(pid)
+
+        # The client takes the place of daemonless, and also gets to the daemon
+        self.as_alice("ocre kill mine && ocre rm mine")
+        self.install("ocre-client")
+        self.assertEqual({"ocre-server", "ocre-client"}, self.installed())
+        self.assertEqual("web\tRUNNING\tcli\t1\n",
+                         self.run_command("ocre ps --porcelain"))
+
+        # The other way
+        self.install("ocre-daemonless")
+        self.assertEqual({"ocre-server", "ocre-daemonless"}, self.installed())
+        self.check_untouched(pid)
+
+    def check_order_of_removal(self):
+        pid = self.property("MainPID")
+        self.remove("ocre-daemonless")
+        # The two that have the same program, at once
+        output = self.install("ocre-client", "ocre-daemonless", check=False)
+        self.assertIn("onflicts", output)
+        self.assertEqual({"ocre-server"}, self.installed())
+
+        # First the client
+        self.install("ocre-client")
+        self.install("ocre-client", reinstall=True)
+        self.remove("ocre-client")
+        self.check_untouched(pid)
+        self.remove("ocre-server")
+        self.assertEqual(set(), self.processes())
+
+        # First the server
+        self.install("ocre-server", "ocre-client")
+        self.run_command("systemctl enable --now ocred.service")
+        self.wait_for(lambda: "web\tRUNNING" in self.run_command("ocre ps --porcelain", check=False),
+                      "The daemon does not start again")
+        self.wait_for(lambda: self.remote("ocre logs web") == "hello\nhello\n",
+                      "The container does not start again")
+        self.remove("ocre-server")
+        self.assertEqual({"ocre-client"}, self.installed())
+        self.assertEqual(set(), self.processes())
+        self.fails(
+            "ocre ps", "No such file or directory. Is it running?", "alice")
+        self.remove("ocre-client")
+        self.purge()
+        self.assertEqual("", self.run_command(
+            "find /usr/lib/systemd /usr/lib/sysusers.d /usr/bin /usr/share/doc /usr/share/man -name 'ocre*'"))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
