@@ -703,7 +703,14 @@ class General(TestCase):
         images["hello.tar"] = make_image("hello", read_app("cli"), tag="1.0")
         self.addCleanup(images.pop, "hello.tar")
         self.pulled.append("hello:1.0")
+        registry = Registry(target.server)
+        self.addCleanup(registry.stop)
+        path = "project-ocre/samples/hello-world:0.9"
+        digest = registry.add(path, images["hello.tar"])
+        name = f"{registry.host}/{path}"
+        self.addCleanup(first.run, f"ocre image rm {name}")
         expected = {
+            "pull": f"{digest}\n",
             "load": "Loaded hello:1.0\n",
             "images": "\nhello:1.0 ",
             "run": "mycontainer\n",
@@ -714,8 +721,11 @@ class General(TestCase):
         self.assertEqual(list(expected), [command.split()[1]
                          for command in commands])
         for command in commands:
+            # The image of the page is not there before the release
+            command = command.replace(
+                f"ocre pull ghcr.io/{path}", f"ocre pull --plain-http {name}")
             output = self.ok(command.replace(
-                "hello.tar", server.url("hello.tar")))
+                "hello.tar", server.url("hello.tar")), timeout=60)
             self.assertIn(expected[command.split()[1]], output, command)
 
     def test_porcelain(self):
