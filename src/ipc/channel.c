@@ -409,7 +409,7 @@ void ocre_ipc_channel_get_events(const struct ocre_ipc_channel *channel, struct 
 }
 
 /* Write what was received to the file. Returns false if nobody reads the file anymore. */
-static bool write_file(struct ocre_ipc_stream *stream, short revents)
+static bool write_file(struct ocre_ipc_channel *channel, struct ocre_ipc_stream *stream, short revents)
 {
 	if (!stream->len || !(revents & POLLOUT)) {
 		return !(revents & (POLLERR | POLLHUP | POLLNVAL));
@@ -418,8 +418,13 @@ static bool write_file(struct ocre_ipc_stream *stream, short revents)
 	const size_t count = min(min(stream->len, OCRE_IPC_STREAM_WINDOW - stream->start), OCRE_IPC_STREAM_CHUNK);
 
 	ssize_t n = write(stream->fd, stream->data + stream->start, count);
+	if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+		return true;
+	}
+
 	if (n < 0) {
-		return errno == EAGAIN || errno == EINTR;
+		channel->write_error = channel->write_error || errno == EPIPE ? channel->write_error : errno;
+		return false;
 	}
 
 	stream->start = (stream->start + n) % OCRE_IPC_STREAM_WINDOW;
@@ -529,7 +534,7 @@ static void handle_files(struct ocre_ipc_channel *channel, const struct pollfd p
 			continue;
 		}
 
-		const bool is_read = write_file(stream, pfds[i].revents);
+		const bool is_read = write_file(channel, stream, pfds[i].revents);
 
 		if (!is_read || (stream->ended && !stream->len)) {
 			/* If there could be more, tell the other end that nobody wants it */

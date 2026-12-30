@@ -375,6 +375,10 @@ void ocred_helper_run(struct local *local, const struct ocred_client *info, bool
 	const char *name = ocre_ipc_get_info(request.request)->name;
 	const char *id = ocre_ipc_get(&request, "id");
 
+	/* With a new line in it, a client could write other lines into the log */
+
+	id = id && !ocre_is_valid_name(id) ? "?" : id;
+
 	ocre_platform_set_process_name("ocred-request", "ocred: request %s%s%s", name, id ? " " : "", id ? id : "");
 
 	if (verbose) {
