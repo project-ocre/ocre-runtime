@@ -400,12 +400,14 @@ const struct ocre_oci_file *ocre_oci_files_find(const struct ocre_oci_files *fil
 
 			len = file->link[0] == '/' ? 0 : old_len;
 
-			if (++links > MAX_LINKS || follow_link(rest, start + part, file->link)) {
+			if (!*file->link || ++links > MAX_LINKS || follow_link(rest, start + part, file->link)) {
 				file = NULL;
 				break;
 			}
 
-			file = NULL;
+			/* This is the result if the target is only "." */
+
+			file = len ? lookup(files, resolved, len) : NULL;
 			continue;
 		}
 
