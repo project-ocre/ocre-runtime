@@ -90,9 +90,9 @@ struct download {
 };
 
 /* The HTTP client waits with poll(), and its only time limit is for the complete request. A large image on a slow
- * connection needs more than any limit. So the HTTP client gets none, and this waits before it does, with a limit for
- * the next data only. Then the HTTP client finds the data, or the end of the connection, and does not wait. received is
- * what arrived since the last call.
+ * connection needs more than any limit. So this waits before the HTTP client does, with a limit for the next data only.
+ * Then the HTTP client finds the data, or the end of the connection, and does not wait, also if its own limit is over.
+ * That one is only for sending the request. received is what arrived since the last call.
  *
  * With TLS, recv() waits, because of poll(): if the server closes the connection without telling it with TLS, for
  * example because it crashed, then the poll() of Zephyr 4.5.1 finds that there is something to read, but that it is not
@@ -429,7 +429,8 @@ static int configure_tls(int sock, const char *hostname, uint32_t *problems)
 	if (setsockopt(sock, SOL_TLS, TLS_PEER_VERIFY, &verify, sizeof(verify)) ||
 	    setsockopt(sock, SOL_TLS, TLS_HOSTNAME, hostname, strlen(hostname) + 1) ||
 	    setsockopt(sock, SOL_TLS, TLS_CERT_VERIFY_CALLBACK, &callback, sizeof(callback)) ||
-	    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout))) {
+	    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
+	    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))) {
 		fail("Failed to configure TLS: %s", strerror(errno));
 		return -1;
 	}
@@ -834,7 +835,11 @@ static int send_request(struct download *download, const char *url)
 	download->in_value = false;
 	download->speed = (struct speed){0};
 
-	const int st = http_client_req(sock, &req, SYS_FOREVER_MS, download);
+	const int st = http_client_req(sock, &req, TIMEOUT_MS, download);
+
+	if (st == -ETIMEDOUT) {
+		fail(ERROR_TOO_SLOW);
+	}
 
 	if (!download->redirected && !download->answered && (st < 0 || !download->complete)) {
 		fail(ERROR_ANSWER);

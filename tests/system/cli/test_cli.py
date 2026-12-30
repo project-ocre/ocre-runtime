@@ -1361,6 +1361,21 @@ class Redirections(TestCase):
         self.assertPulled("a/old", ["/a/old", "/a/new", "/cli.tar"])
 
     @needs("has_network")
+    def test_unusual_urls(self):
+        # What is after a '#' is not for the server
+        self.assertPulled("cli.tar#end", ["/cli.tar"])
+        self.assertPulled("cli.tar?a=1#end?b=/2", ["/cli.tar?a=1"])
+        # Without a path, it is the main page
+        server.redirections[""] = (302, "/cli.tar")
+        address = server.url("").removesuffix("/")
+        for end, request in {"": "/", "/": "/", "?a=1": "/?a=1", "?a=/1#end": "/?a=/1", "#end": "/"}.items():
+            with self.subTest(end):
+                self.ok(f"ocre load -t moved {address}{end}")
+                self.assertEqual([request, "/cli.tar"], server.requests)
+                self.ok("ocre image rm moved")
+                server.requests.clear()
+
+    @needs("has_network")
     def test_several(self):
         # As many as possible
         for i in range(1, 10):

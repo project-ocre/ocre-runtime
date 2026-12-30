@@ -28,6 +28,7 @@ struct fake_tls {
 	int protocol;
 	int verify;	  /**< -1 if it was not set */
 	bool has_timeout; /**< For recv() */
+	bool has_send_timeout;
 	char hostname[128];
 	int handshakes; /**< The ones that were successful */
 	int waits;	/**< How many times we waited for data */

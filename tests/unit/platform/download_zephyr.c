@@ -346,7 +346,10 @@ static void test_no_limit_for_the_whole_download(void)
 	fake_answer.parts = (const char *const[]){"abc", "def", "ghi", NULL};
 
 	TEST_ASSERT_EQUAL_INT(0, download());
-	TEST_ASSERT_EQUAL_INT(SYS_FOREVER_MS, fake_timeout);
+
+	/* The limit of the HTTP client is for sending the request. After that, it always finds something to read. */
+
+	TEST_ASSERT_EQUAL_INT(60000, fake_timeout);
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 
 	/* So the download waits by itself, before the HTTP client does it: for the answer, and for each part */
@@ -363,6 +366,17 @@ static void test_no_limit_for_the_whole_download(void)
 		TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_DOWNLOAD_TOO_SLOW, result);
 		TEST_ASSERT_EQUAL_INT(i, fake_waits);
 	}
+}
+
+/* The server is connected, but does not take the request */
+static void test_request_is_not_read(void)
+{
+	fake_answer.result = -ETIMEDOUT;
+
+	const int result = download();
+
+	assert_failed(result, "The server is too slow, or does not answer");
+	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_DOWNLOAD_TOO_SLOW, result);
 }
 
 /* But a server that only sends a byte from time to time must not keep the thread forever */
@@ -1237,7 +1251,8 @@ static void test_https_no_limit_for_the_whole_download(void)
 
 	fake_tls = (struct fake_tls){0};
 	TEST_ASSERT_EQUAL_INT(0, download_https());
-	TEST_ASSERT_EQUAL_INT(SYS_FOREVER_MS, fake_timeout);
+	TEST_ASSERT_EQUAL_INT(60000, fake_timeout);
+	TEST_ASSERT_TRUE(fake_tls.has_send_timeout);
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
 
 	/* recv() has the limit, and fails when it is over */
@@ -1393,6 +1408,7 @@ int main(void)
 	RUN_TEST(test_no_space);
 	RUN_TEST(test_no_server);
 	RUN_TEST(test_no_limit_for_the_whole_download);
+	RUN_TEST(test_request_is_not_read);
 	RUN_TEST(test_too_slow);
 	RUN_TEST(test_chunks);
 	RUN_TEST(test_host_header);

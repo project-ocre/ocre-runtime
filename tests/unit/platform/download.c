@@ -7,9 +7,12 @@
 
 /* ocre_platform_download() for Linux */
 
+#define _GNU_SOURCE
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -32,6 +35,7 @@
 #include "fail_alloc.h"
 #include "files.h"
 #include "http_server.h"
+#include "worker.h"
 
 /* Larger than the buffers of the sockets */
 static char data[3 * 1024 * 1024 + 7];
@@ -71,6 +75,54 @@ CURLcode __wrap_curl_easy_perform(CURL *curl)
 	}
 
 	return fake_result == CURLE_OK ? __real_curl_easy_perform(curl) : fake_result;
+}
+
+/* Atomic. libcurl was told not to use the directory with the certificates of the system */
+static bool no_directory;
+
+/* All the options have a value of this size */
+CURLcode __real_curl_easy_setopt(CURL *curl, CURLoption option, void *value);
+
+CURLcode __wrap_curl_easy_setopt(CURL *curl, CURLoption option, void *value)
+{
+	if (option == CURLOPT_CAPATH && !value) {
+		__atomic_store_n(&no_directory, true, __ATOMIC_SEQ_CST);
+	}
+
+	return __real_curl_easy_setopt(curl, option, value);
+}
+
+/* Another thread that starts a download while this one does. Atomic. */
+static struct worker *second_thread;
+static int initializing;
+
+static int open_and_close(void *arg)
+{
+	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(arg);
+
+	ocre_platform_downloads_close(downloads);
+
+	return downloads ? 0 : -1;
+}
+
+CURLcode __real_curl_global_init(long flags);
+
+CURLcode __wrap_curl_global_init(long flags)
+{
+	struct worker *worker = __atomic_exchange_n(&second_thread, NULL, __ATOMIC_SEQ_CST);
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(1, __atomic_add_fetch(&initializing, 1, __ATOMIC_SEQ_CST), "Two at once");
+
+	if (worker) {
+		worker_start(worker, open_and_close, NULL);
+		TEST_ASSERT_TRUE(worker_wait_blocked(worker));
+	}
+
+	const CURLcode rc = __real_curl_global_init(flags);
+
+	__atomic_sub_fetch(&initializing, 1, __ATOMIC_SEQ_CST);
+
+	return rc;
 }
 
 /* libcurl uses all of them, and whoever runs this can have them */
@@ -546,6 +598,7 @@ static void test_ignored_signal(void)
 	struct sigaction action;
 
 	signal(SIGINT, SIG_IGN);
+	signal(SIGTERM, SIG_IGN);
 
 	struct ocre_platform_downloads *downloads = ocre_platform_downloads_open(NULL);
 
@@ -557,7 +610,10 @@ static void test_ignored_signal(void)
 	ocre_platform_downloads_close(downloads);
 	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGINT, NULL, &action));
 	TEST_ASSERT_TRUE(action.sa_handler == SIG_IGN);
+	TEST_ASSERT_EQUAL_INT(0, sigaction(SIGTERM, NULL, &action));
+	TEST_ASSERT_TRUE(action.sa_handler == SIG_IGN);
 	signal(SIGINT, SIG_DFL);
+	signal(SIGTERM, SIG_DFL);
 }
 
 /* The signal is for the process, so its handler is called also if the thread that downloads has it blocked */
@@ -719,8 +775,21 @@ static void test_download_https(void)
 	assert_nothing_left();
 
 	setenv("SSL_CERT_FILE", tmp_path("server.pem"), 1);
+	__atomic_store_n(&no_directory, false, __ATOMIC_SEQ_CST);
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download_https("/file"), captured_stderr);
 	assert_downloaded();
+	TEST_ASSERT_TRUE(__atomic_load_n(&no_directory, __ATOMIC_SEQ_CST));
+}
+
+/* Some versions of libcurl do not allow this at the same time */
+static void test_open_in_two_threads(void)
+{
+	struct worker worker;
+
+	__atomic_store_n(&second_thread, &worker, __ATOMIC_SEQ_CST);
+	TEST_ASSERT_EQUAL_INT(0, open_and_close(NULL));
+	TEST_ASSERT_NULL(__atomic_load_n(&second_thread, __ATOMIC_SEQ_CST));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
 }
 
 /* A registry can have its own authority. The other certificates are still trusted, and it is only for this download. */
@@ -843,6 +912,31 @@ static void *run_proxy(void *arg)
 	return NULL;
 }
 
+/* A server that is not a proxy answers as one */
+static void check_status_of_no_proxy(void)
+{
+	char url[64];
+	char expected[128];
+	pthread_t thread;
+	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	socklen_t len = sizeof(address);
+
+	proxy_socket = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	TEST_ASSERT_EQUAL_INT(0, bind(proxy_socket, (const struct sockaddr *)&address, sizeof(address)));
+	TEST_ASSERT_EQUAL_INT(0, listen(proxy_socket, 1));
+	TEST_ASSERT_EQUAL_INT(0, getsockname(proxy_socket, (struct sockaddr *)&address, &len));
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", ntohs(address.sin_port));
+	snprintf(expected, sizeof(expected), "Failed to download '%s': The server answered with the status 407\n", url);
+
+	TEST_ASSERT_EQUAL_INT(0,
+			      pthread_create(&thread, NULL, run_proxy, "HTTP/1.1 407 No\r\nContent-Length: 0\r\n\r\n"));
+	TEST_ASSERT_NOT_EQUAL_INT(0, download_url(url));
+	TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, NULL));
+	TEST_ASSERT_EQUAL_STRING(expected, captured_stderr);
+	assert_nothing_left();
+	close(proxy_socket);
+}
+
 /* The same text as on the other systems */
 static void test_download_proxy_fails(void)
 {
@@ -885,6 +979,75 @@ static void test_download_proxy_fails(void)
 	}
 
 	close(proxy_socket);
+
+	/* Nobody listens there anymore. The user has to know that it is not the server that refuses. */
+
+	for (int https = 0; https < 2; https++) {
+		TEST_ASSERT_NOT_EQUAL_INT(
+			0, download_url(https ? "https://nothing.invalid/a" : "http://nothing.invalid/a"));
+		snprintf(url, sizeof(url), "127.0.0.1 port %d", ntohs(address.sin_port));
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, url), captured_stderr);
+		TEST_ASSERT_NULL_MESSAGE(strstr(captured_stderr, "password"), captured_stderr);
+		TEST_ASSERT_NULL_MESSAGE(strstr(captured_stderr, "connect to 'nothing.invalid'"), captured_stderr);
+		assert_nothing_left();
+	}
+
+	/* A server that does not need the proxy. Then it is the one that refuses, or that wants a login. */
+
+	static const char *const variables[] = {"no_proxy", "NO_PROXY"};
+
+	for (size_t i = 0; i < 2; i++) {
+		unsetenv("no_proxy");
+		setenv(variables[i], "example.com, 127.0.0.1", 1);
+		snprintf(url, sizeof(url), "http://127.0.0.1:%d/a", ntohs(address.sin_port));
+		TEST_ASSERT_NOT_EQUAL_INT(0, download_url(url));
+		TEST_ASSERT_NOT_NULL_MESSAGE(
+			strstr(captured_stderr, "Failed to connect to '127.0.0.1': Connection refused\n"),
+			captured_stderr);
+		assert_nothing_left();
+	}
+
+	check_status_of_no_proxy();
+}
+
+/* There is no proxy, so the user cannot correct it */
+static void test_download_status_of_a_proxy(void)
+{
+	check_status_of_no_proxy();
+}
+
+/* Nobody reads the progress, for example because the terminal is suspended. This does not stop the download. */
+static void test_download_with_full_terminal(void)
+{
+	static const char full[4096];
+	int terminal[2];
+	char url[64];
+
+	terminal[0] = posix_openpt(O_RDWR | O_NOCTTY);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, terminal[0]);
+	TEST_ASSERT_EQUAL_INT(0, grantpt(terminal[0]));
+	TEST_ASSERT_EQUAL_INT(0, unlockpt(terminal[0]));
+	terminal[1] = open(ptsname(terminal[0]), O_RDWR | O_NOCTTY | O_NONBLOCK);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, terminal[1]);
+
+	while (write(terminal[1], full, sizeof(full)) > 0) {
+	}
+
+	struct pollfd pfd = {.fd = terminal[1], .events = POLLOUT};
+
+	TEST_ASSERT_EQUAL_INT(0, poll(&pfd, 1, 0));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(terminal[1], F_SETFL, O_RDWR));
+	TEST_ASSERT_TRUE(isatty(terminal[1]));
+
+	/* If it waits for the terminal, this ends the test */
+
+	alarm(20);
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/file", port);
+	TEST_ASSERT_EQUAL_INT(0, download_file(url, tmp_path("images/a"), SIZE_MAX, terminal[1], NULL));
+	alarm(0);
+	assert_downloaded();
+	close(terminal[0]);
+	close(terminal[1]);
 }
 
 /* With keep_redirection, and with one more header */
@@ -999,5 +1162,8 @@ int main(void)
 	RUN_TEST(test_download_https_special_certificates);
 	RUN_TEST(test_download_https_redirect);
 	RUN_TEST(test_download_proxy_fails);
+	RUN_TEST(test_open_in_two_threads);
+	RUN_TEST(test_download_status_of_a_proxy);
+	RUN_TEST(test_download_with_full_terminal);
 	return UNITY_END();
 }
