@@ -630,6 +630,9 @@ struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, con
 		.keep_compressed = true,
 #endif
 		.loaded = options ? options->loaded : NULL,
+#ifndef __linux__
+		.warning = options && !options->platform ? options->warning : NULL,
+#endif
 		.context = options ? options->arg : NULL,
 		.nameless = source && !name,
 		.fetch = source ? source->fetch : NULL,

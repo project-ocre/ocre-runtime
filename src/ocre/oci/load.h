@@ -43,7 +43,13 @@ struct ocre_oci_load_options {
 	/** An image is stored now, with this name, or NULL if it has none. The digest has "sha256:". Can be NULL. */
 	void (*loaded)(void *context, const char *name, const char *digest);
 
-	void *context; /**< For loaded */
+	/**
+	 * Something that is not an error: the program of an image does not fit in the memory now. This is only checked
+	 * if the function is not NULL. It comes before loaded.
+	 */
+	void (*warning)(void *context, const char *text);
+
+	void *context; /**< For loaded and warning */
 
 	/**
 	 * Write a part that is needed to a file. The caller checks its content. Returns 0 on success, negative on

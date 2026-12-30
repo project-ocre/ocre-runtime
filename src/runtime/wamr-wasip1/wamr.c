@@ -626,7 +626,9 @@ static bool load_image(struct wamr_context *context, const struct ocre_runtime_c
 		if (saved_errno == ENOENT) {
 			ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Image '%s' does not exist", name);
 		} else if (saved_errno == ENOMEM) {
-			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory to load the image '%s'", name);
+			ocre_error_set(error, OCRE_ERROR_FAILED,
+				       "The program has %zu KB, and no free block of memory is large enough",
+				       (args->img_size + 1023) / 1024);
 		} else {
 			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to load the image '%s': %s", name,
 				       strerror(saved_errno));

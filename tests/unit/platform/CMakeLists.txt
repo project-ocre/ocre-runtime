@@ -14,10 +14,12 @@ foreach(implementation file_mmap file_alloc_read file_alloc_fread)
             ../../../src/platform/posix/free_space.c
             ../../../src/platform/posix/lstat.c
             ../../../src/platform/posix/rename_new.c
+            ../../../src/platform/posix/reserve_space.c
             ../../../src/platform/posix/random.c
             ../../../src/platform/posix/log.c
         WRAP
             read
+            fallocate
     )
 
     target_include_directories(test_${implementation} PRIVATE

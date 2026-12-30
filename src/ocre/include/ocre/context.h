@@ -282,7 +282,11 @@ struct ocre_image_options {
 	 */
 	void (*loaded)(void *arg, const char *name, const char *digest);
 
-	/** @brief Called if a registry has something to say to the user, for example that an image is old */
+	/** @brief Called if there is something to say to the user
+	 *
+	 * For example, a registry can tell that an image is old. On NuttX and Zephyr, this also tells if the program
+	 * does not fit in the free memory now.
+	 */
 	void (*warning)(void *arg, const char *text);
 
 	/** @brief Passed to the functions */

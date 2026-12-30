@@ -862,6 +862,7 @@ static int load_images(const struct local *local, const struct ocre_ipc_message 
 	const struct ocre_image_options options = {
 		.platform = ocre_ipc_get(request, "platform"),
 		.loaded = ocre_answer_add_loaded,
+		.warning = ocre_answer_add_warning,
 		.arg = answer,
 	};
 

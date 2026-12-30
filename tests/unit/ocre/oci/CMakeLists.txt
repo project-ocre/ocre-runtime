@@ -104,7 +104,7 @@ ocre_add_unit_test(oci_without_gzip
 ocre_add_unit_test(oci_load
     SOURCES load.c
     LIBRARIES OcreTestOci
-    WRAP write fsync rename ocre_platform_get_free_space
+    WRAP write fsync rename ocre_platform_get_free_space ocre_platform_malloc ocre_platform_reserve_space
 )
 
 ocre_add_unit_test(oci_save

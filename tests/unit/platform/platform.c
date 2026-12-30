@@ -41,10 +41,27 @@ ssize_t __wrap_read(int fd, void *buffer, size_t size)
 	return __real_read(fd, buffer, short_reads && size > 1000 ? 1000 : size);
 }
 
+/* 0 to really reserve the space */
+static int reserve_error;
+
+int __real_fallocate(int fd, int mode, off_t offset, off_t size);
+int __wrap_fallocate(int fd, int mode, off_t offset, off_t size);
+
+int __wrap_fallocate(int fd, int mode, off_t offset, off_t size)
+{
+	if (reserve_error) {
+		errno = reserve_error;
+		return -1;
+	}
+
+	return __real_fallocate(fd, mode, offset, size);
+}
+
 void setUp(void)
 {
 	tmp_dir_create();
 	short_reads = false;
+	reserve_error = 0;
 }
 
 void tearDown(void)
@@ -289,6 +306,44 @@ static void test_lstat(void)
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 }
 
+static void test_reserve_space(void)
+{
+	struct stat st;
+	const int fd = open(tmp_path("file"), O_WRONLY | O_CREAT, 0644);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+
+	/* The file is still empty. If the file system can do it, it has the space now. */
+
+	const bool can_reserve = !__real_fallocate(fd, 0, 0, 1) && !ftruncate(fd, 0);
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_reserve_space(fd, 1024 * 1024));
+	TEST_ASSERT_EQUAL_INT(0, fsync(fd));
+	TEST_ASSERT_EQUAL_INT(0, fstat(fd, &st));
+	TEST_ASSERT_EQUAL_INT(0, st.st_size);
+
+	if (can_reserve) {
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(1024 * 1024 / 512, st.st_blocks);
+	}
+
+	/* An empty part of an image */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_reserve_space(fd, 0));
+
+	static const struct {
+		int error;
+		int rc;
+	} cases[] = {{ENOSPC, -1}, {EDQUOT, -1}, {EOPNOTSUPP, 0}, {ENOSYS, 0}, {EINTR, 0}};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		reserve_error = cases[i].error;
+		TEST_ASSERT_EQUAL_INT(cases[i].rc, ocre_platform_reserve_space(fd, 1));
+		TEST_ASSERT_EQUAL_INT(cases[i].error, errno);
+	}
+
+	close(fd);
+}
+
 static void test_free_space(void)
 {
 	uint64_t size = 0;
@@ -363,6 +418,7 @@ int main(void)
 	RUN_TEST(test_unload_nothing);
 	RUN_TEST(test_lstat);
 	RUN_TEST(test_free_space);
+	RUN_TEST(test_reserve_space);
 	RUN_TEST(test_rename_new);
 	RUN_TEST(test_random);
 	RUN_TEST(test_user_memory);

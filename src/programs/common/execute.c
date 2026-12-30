@@ -201,6 +201,7 @@ static void load(const struct ocred_execution *execution, const struct ocre_ipc_
 	const struct ocre_image_options options = {
 		.platform = ocre_ipc_get(request, "platform"),
 		.loaded = ocre_answer_add_loaded,
+		.warning = ocre_answer_add_warning,
 		.arg = answer,
 	};
 

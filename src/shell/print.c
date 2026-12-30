@@ -73,3 +73,9 @@ void ocre_shell_message(const struct ocre_shell_session *session, const char *fo
 	print(session->io->err, format, args);
 	va_end(args);
 }
+
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
+void ocre_shell_print_warning(void *session, const char *text)
+{
+	ocre_shell_message(session, "Warning: %s\n", text);
+}
