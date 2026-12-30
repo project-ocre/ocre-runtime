@@ -1942,7 +1942,7 @@ class Https(TestCase):
         # The other way around, everybody could read it
         registry.scheme = "http"
         self.refuses(f"ocre pull {name}",
-                     f"Failed to pull '{name}': The registry does not tell where to get a token")
+                     f"Failed to pull '{name}': The registry wants the login without encryption, which is not allowed")
         registry.scheme = "https"
         # Another server does not get this trust
         https = self.serve(authority)

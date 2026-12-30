@@ -500,6 +500,7 @@ If the reason is the image and not the network, check [this list](../Images.md#i
 |--------|------------|
 | `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not allowed to see it. If it is private, use [`ocre login`](#ocre-login) |
 | `'ghcr.io' does not accept this user and password` | Use `ocre login` again. A token can have expired, or have no permission to read this image |
+| `The registry wants the login without encryption, which is not allowed` | The registry sends the user and the password to a server with http. If you trust the network, use `--plain-http`, or `plain-http` in the file [`registries`](../Images.md#certificates-mirrors-and-http) |
 | `Line 2 of '...' is not valid: '...'` | Correct the file [`registries`](../Images.md#certificates-mirrors-and-http) |
 | `The registry allows no more downloads now. Try again in 60 seconds` | Docker Hub has a limit for each address. Ocre does not try it again by itself |
 | `The registry has another size for a part of the image than its manifest` | The image in the registry is damaged. Push it again, or tell the author |

@@ -42,6 +42,7 @@ struct fake_registry {
 	const char *header;	  /**< One more line in the answer with the manifest */
 	const char *status;	  /**< What the manifest gives instead, such as "500 Error" */
 	const char *redirection;  /**< Where the blobs are, instead of here. The path follows. */
+	int cdn_redirections;	  /**< How many times the storage redirects to itself, before it gives the blob */
 	const char *damaged;	  /**< The first digits of a part that is not what it should be */
 	const char *damaged_path; /**< Only if this is in the path. NULL for all of them */
 	const char *web_page;	  /**< If this is in the path, the answer is a page for a browser */

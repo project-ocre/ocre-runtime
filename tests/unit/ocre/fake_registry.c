@@ -276,6 +276,13 @@ static char *handle(void *arg, const char *request, size_t *size)
 		give_token(registry, authorization);
 	} else if (!strncmp(path, "/cdn/", strlen("/cdn/")) && registry->cdn_header) {
 		respond("401 Unauthorized", registry->cdn_header, "{}", 2, 2);
+	} else if (!strncmp(path, "/cdn/", strlen("/cdn/")) && registry->cdn_redirections) {
+		char header[512];
+
+		registry->cdn_redirections--;
+		snprintf(header, sizeof(header), "Location: http://localhost:%d/cdn/next%.*s\r\n", port,
+			 (int)strcspn(blob, " "), blob);
+		respond("302 Found", header, "", 0, 0);
 	} else if (!strncmp(path, "/cdn/", strlen("/cdn/"))) {
 		/* As the storage of the large providers: it has its own way to know who is allowed */
 
