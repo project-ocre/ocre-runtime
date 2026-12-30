@@ -89,7 +89,7 @@ NuttX has a device for each pin. The board or the application registers it, and 
 
 NuttX itself registers some pins of the boards as `gpio0`, `gpio1` and so on, only as examples. It sets the ones that are outputs to low when it starts. Which ones they are, is in its documentation of the board. For your own pins, use `gpio_pin_register_byname()` or `gpio_pin_register()` of NuttX, as in [pins.c](../../../../src/samples/firmware/nuttx/app/pins.c).
 
-The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge. The pins of an I/O expander, which `gpio_lower_half()` registers, can be changed. `pull` needs a pin that can be changed too. Together with `edge`, it also needs the method `go_setpull`, which is in [our corrections for NuttX](../../../contributing/BuildSystemNuttx.md).
+The one who registers a pin also chooses its type, and many pins cannot be changed. If the type does not fit, the container is not created: `out` needs an output, and `edge` an interrupt for this edge. The pins of an I/O expander, which `gpio_lower_half()` registers, can be changed. `pull` needs a pin that can be changed too. Together with `edge`, it also needs the method `go_setpull`. An output with `low` needs the method `go_setoutput`, or it is active for a moment before it becomes `0`. Both methods are in [our corrections for NuttX](../../../contributing/BuildSystemNuttx.md), and `gpio_lower_half()` has them.
 
 Each open file `edge` of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and there has to be one more. The default of NuttX is only 1. The firmware sample has 8. If there are too few, the log of Ocre says it once, and the pin looks as if it did not change.
 
@@ -155,7 +155,7 @@ For `edge`:
 - Reading `value` does not take a change away.
 - If the level changes more than once between two reads, the container only gets one of them, with the level of this moment. So with `edge=rising`, a read can return `0`: the button was pressed, and is not pressed anymore.
 - With `O_NONBLOCK`, a read fails with `EAGAIN` if there was no change.
-- Mechanical buttons bounce: one press gives several changes. The driver does not filter them. Wait some milliseconds after the first one.
+- Mechanical buttons bounce: one press gives several changes, and so does the release, also with `edge=rising`. The driver does not filter them. Wait some milliseconds after the first one, and then read `value`, as in the [example](#a-button).
 
 If `value` of an output is open more than once in a container, all of them are the same pin, and `toggle` works as expected.
 
@@ -305,28 +305,39 @@ This program counts how many times a button was pressed, and ends after 3 times.
 int main(void)
 {
 	int button = open("/dev/button/edge", O_RDONLY);
+	int value = open("/dev/button/value", O_RDONLY);
+	int count = 0;
 	char level[2];
 
-	if (button < 0) {
-		perror("/dev/button/edge");
+	if (button < 0 || value < 0) {
+		perror("/dev/button");
 		return 1;
 	}
 
-	for (int i = 1; i <= 3; i++) {
+	while (count < 3) {
 		if (read(button, level, sizeof(level)) != sizeof(level)) {
 			perror("/dev/button/edge");
 			return 1;
 		}
 
-		printf("pressed %d\n", i);
-		fflush(stdout);
-
-		/* Ignore the changes of the next 20 ms, because the button bounces */
+		/* The button bounces, so ignore the changes of the next 20 ms */
 
 		usleep(20000);
 		fcntl(button, F_SETFL, O_NONBLOCK);
 		read(button, level, sizeof(level));
 		fcntl(button, F_SETFL, 0);
+
+		if (pread(value, level, sizeof(level), 0) != sizeof(level)) {
+			perror("/dev/button/value");
+			return 1;
+		}
+
+		/* It also bounces when it is released, but then it is not pressed after this time */
+
+		if (level[0] == '1') {
+			printf("pressed %d\n", ++count);
+			fflush(stdout);
+		}
 	}
 
 	return 0;

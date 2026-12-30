@@ -1,4 +1,4 @@
-drivers/ioexpander: Set the resistor of a pin with an interrupt.
+drivers/ioexpander: Set the resistor of an interrupt and the first level of an output.
 
 GPIOC_SETPINTYPE has a type for an input with each resistor, but not for the
 ones with an interrupt. gpio_lower_half.c always gave them a pull-down. So a
@@ -6,6 +6,12 @@ button that connects the pin to the ground never changes the level.
 
 Add GPIOC_SETPULL, which sets the resistor of an input, and the optional
 method go_setpull. The driver for the I/O expanders has it.
+
+An output could only get its level after it became one, so it was low for a
+moment. This is a pulse for everything that is active when the pin is low, such
+as the reset of another chip. Add GPIOC_SETOUTPUT, which also takes the first
+level, and the optional method go_setoutput. The I/O expanders can write a pin
+before it is an output, so for them, it needs no change in the drivers.
 
 The dummy I/O expander refused the inputs with a resistor, and
 gpio_lower_half.c ignores this. So the pin did not become an input. Accept
@@ -18,7 +24,7 @@ Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh h
 diff --git a/drivers/ioexpander/gpio.c b/drivers/ioexpander/gpio.c
 --- a/drivers/ioexpander/gpio.c
 +++ b/drivers/ioexpander/gpio.c
-@@ -923,6 +923,35 @@
+@@ -923,6 +923,68 @@
            }
          break;
  
@@ -51,33 +57,69 @@ diff --git a/drivers/ioexpander/gpio.c b/drivers/ioexpander/gpio.c
 +        }
 +        break;
 +
++      /* Command:     GPIOC_SETOUTPUT
++       * Description: Make the pin an output, which begins with this level.
++       * Argument:    0 (output a low level) or 1 (output a high level)
++       */
++
++      case GPIOC_SETOUTPUT:
++        DEBUGASSERT(arg == 0ul || arg == 1ul);
++
++        if (dev->gp_ops->go_setoutput == NULL)
++          {
++            ret = -ENOSYS;
++          }
++        else if (atomic_read(&dev->register_count) > 0)
++          {
++            /* As for GPIOC_SETPINTYPE */
++
++            ret = -EBUSY;
++          }
++        else
++          {
++            if (dev->gp_pintype >= GPIO_INTERRUPT_PIN)
++              {
++                DEBUGASSERT(dev->gp_ops->go_enable != NULL);
++                ret = dev->gp_ops->go_enable(dev, false);
++              }
++
++            if (ret >= 0)
++              {
++                ret = dev->gp_ops->go_setoutput(dev, (bool)arg);
++              }
++          }
++        break;
++
        /* Command:     GPIOC_SETPINTYPE
         * Description: Set the GPIO pin type.
         * Argument:    The enum gpio_pintype_e type.
 diff --git a/drivers/ioexpander/gpio_lower_half.c b/drivers/ioexpander/gpio_lower_half.c
 --- a/drivers/ioexpander/gpio_lower_half.c
 +++ b/drivers/ioexpander/gpio_lower_half.c
-@@ -84,6 +84,7 @@
+@@ -84,6 +84,8 @@
                              unsigned long duration);
  static int gplh_setmask(FAR struct gpio_dev_s *gpio,
                          bool mask);
 +static int gplh_setpull(FAR struct gpio_dev_s *gpio, enum gpio_pull_e pull);
++static int gplh_setoutput(FAR struct gpio_dev_s *gpio, bool value);
  
  /****************************************************************************
   * Private Data
-@@ -106,6 +107,8 @@
+@@ -106,6 +108,9 @@
    gplh_setdebounce,
    gplh_setmask,
    gplh_toggle,
 +  NULL,        /* describe */
 +  gplh_setpull,
++  gplh_setoutput,
  };
  
  /* Identifies the type of the GPIO pin */
-@@ -462,6 +465,49 @@
+@@ -461,6 +466,79 @@
+   return OK;
  }
  
- /****************************************************************************
++/****************************************************************************
 + * Name: gplh_setpull
 + *
 + * Description:
@@ -121,9 +163,38 @@ diff --git a/drivers/ioexpander/gpio_lower_half.c b/drivers/ioexpander/gpio_lowe
 +}
 +
 +/****************************************************************************
++ * Name: gplh_setoutput
++ *
++ * Description:
++ *   Make the pin an output.  The level is set first, so that the pin never
++ *   has the other one.
++ *
++ ****************************************************************************/
++
++static int gplh_setoutput(FAR struct gpio_dev_s *gpio, bool value)
++{
++  FAR struct gplh_dev_s *priv = (FAR struct gplh_dev_s *)gpio;
++  int ret;
++
++  ret = IOEXP_WRITEPIN(priv->ioe, priv->pin, value);
++
++  if (ret >= 0)
++    {
++      ret = IOEXP_SETDIRECTION(priv->ioe, priv->pin,
++                               IOEXPANDER_DIRECTION_OUT);
++    }
++
++  if (ret >= 0)
++    {
++      gpio->gp_pintype = GPIO_OUTPUT_PIN;
++    }
++
++  return ret;
++}
++
+ /****************************************************************************
   * Name: gpio_lower_half_internal
   *
-  * Description:
 diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
 --- a/drivers/ioexpander/ioe_dummy.c
 +++ b/drivers/ioexpander/ioe_dummy.c
@@ -199,7 +270,7 @@ diff --git a/drivers/ioexpander/ioe_dummy.c b/drivers/ioexpander/ioe_dummy.c
 diff --git a/include/nuttx/ioexpander/gpio.h b/include/nuttx/ioexpander/gpio.h
 --- a/include/nuttx/ioexpander/gpio.h
 +++ b/include/nuttx/ioexpander/gpio.h
-@@ -88,6 +88,12 @@
+@@ -88,6 +88,18 @@
   * Description: Toggle the value of an output GPIO and return the new level.
   * Argument:    A pointer to a bool value to receive the result:
   *              false=low value; true=high value.
@@ -209,18 +280,25 @@ diff --git a/include/nuttx/ioexpander/gpio.h b/include/nuttx/ioexpander/gpio.h
 + *              Do this after GPIOC_SETPINTYPE, which can change it, and
 + *              before GPIOC_REGISTER.
 + * Argument:    The enum gpio_pull_e resistor.
++ *
++ * Command:     GPIOC_SETOUTPUT
++ * Description: Make the pin an output, which begins with this level.  With
++ *              GPIOC_SETPINTYPE and GPIOC_WRITE, it can have the other level
++ *              between them.
++ * Argument:    0=low value; 1=high value.
   */
  
  #define GPIOC_WRITE       _GPIOC(1)
-@@ -99,6 +105,7 @@
+@@ -99,6 +111,8 @@
  #define GPIOC_SETDEBOUNCE _GPIOC(7)
  #define GPIOC_IRQ_SETMASK _GPIOC(8)
  #define GPIOC_TOGGLE      _GPIOCR(9, bool)
 +#define GPIOC_SETPULL     _GPIOC(10)
++#define GPIOC_SETOUTPUT   _GPIOC(11)
  
  /****************************************************************************
   * Public Types
-@@ -132,6 +139,16 @@
+@@ -132,6 +146,16 @@
    GPIO_NPINTYPES
  };
  
@@ -237,20 +315,23 @@ diff --git a/include/nuttx/ioexpander/gpio.h b/include/nuttx/ioexpander/gpio.h
  /* Interrupt callback */
  
  struct gpio_dev_s;
-@@ -154,6 +171,8 @@
+@@ -154,6 +178,10 @@
   *   - go_toggle.  Optional for GPIO_OUTPUT_PIN pin type.  When provided,
   *     performs an atomic toggle and returns the new level.  When NULL,
   *     GPIOC_TOGGLE falls back to go_read + go_write.
 + *   - go_setpull.  Optional.  When NULL, GPIOC_SETPULL fails with ENOSYS.
 + *     For an input without an interrupt, it also changes gp_pintype.
++ *   - go_setoutput.  Optional.  When NULL, GPIOC_SETOUTPUT fails with
++ *     ENOSYS.  It also changes gp_pintype to GPIO_OUTPUT_PIN.
   */
  
  struct gpio_dev_s;
-@@ -189,6 +208,7 @@
+@@ -189,6 +217,8 @@
  
    CODE int (*go_describe)(FAR struct gpio_dev_s *dev, FAR char *extra,
                            size_t len);
 +  CODE int (*go_setpull)(FAR struct gpio_dev_s *dev, enum gpio_pull_e pull);
++  CODE int (*go_setoutput)(FAR struct gpio_dev_s *dev, bool value);
  };
  
  /* Signal information */

@@ -46,6 +46,12 @@ struct ocre_platform_gpio {
 	bool poll_failed; /* It was already in the log */
 	pid_t program;	  /* If it has ended without closing the pin, NuttX has done it */
 	unsigned int changes;
+
+	/* If this has changed an input, it becomes the same again at the end. Its type also decides about its resistor.
+	 */
+
+	bool restores_type;
+	enum gpio_pintype_e first_type;
 };
 
 /* The pins that are in use. Each one has only one owner. */
@@ -82,6 +88,13 @@ static int open_device(const struct ocre_platform_gpio_options *options, const c
 	enum gpio_pintype_e type;
 
 	int fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0 && errno != ENOENT) {
+		const int rc = -errno;
+
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to open '%s': %s", path, strerror(-rc));
+		return rc;
+	}
+
 	if (fd < 0 && options->name) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "This board does not have a pin with the name '%s'",
 			       options->name);
@@ -182,7 +195,18 @@ static void release_pin(struct ocre_platform_gpio *gpio)
 	pthread_mutex_unlock(&used_pins_lock);
 }
 
-static int set_type(const struct ocre_platform_gpio *gpio, const struct ocre_platform_gpio_options *options)
+/* An output is not active at first, also not for a moment. If the pin cannot do this, the caller sets the level later.
+ */
+static int make_output(const struct ocre_platform_gpio *gpio)
+{
+	if (!ioctl(gpio->fd, GPIOC_SETOUTPUT, (unsigned long)gpio->active_low)) {
+		return 0;
+	}
+
+	return errno != ENOSYS || ioctl(gpio->fd, GPIOC_SETPINTYPE, (unsigned long)GPIO_OUTPUT_PIN) < 0 ? -errno : 0;
+}
+
+static int set_type(struct ocre_platform_gpio *gpio, const struct ocre_platform_gpio_options *options)
 {
 	enum gpio_pintype_e type;
 
@@ -198,13 +222,20 @@ static int set_type(const struct ocre_platform_gpio *gpio, const struct ocre_pla
 		return 0;
 	}
 
-	if (ioctl(gpio->fd, GPIOC_SETPINTYPE, (unsigned long)get_type(options)) < 0) {
-		/* The board does not allow to change it */
+	const int rc = options->output								 ? make_output(gpio)
+		       : ioctl(gpio->fd, GPIOC_SETPINTYPE, (unsigned long)get_type(options)) < 0 ? -errno
+												 : 0;
 
-		return errno == ENOSYS && suitable && options->pull == OCRE_PLATFORM_GPIO_PULL_NONE ? 0 : -errno;
+	/* The board does not allow to change it */
+
+	if (rc == -ENOSYS && suitable && options->pull == OCRE_PLATFORM_GPIO_PULL_NONE) {
+		return 0;
 	}
 
-	return 0;
+	gpio->first_type = type;
+	gpio->restores_type = !rc && !options->output && type != GPIO_OUTPUT_PIN && type != GPIO_OUTPUT_PIN_OPENDRAIN;
+
+	return rc;
 }
 
 /* The types with an interrupt do not say which resistor the pin has */
@@ -246,6 +277,13 @@ static int configure_pin(struct ocre_platform_gpio *gpio, const struct ocre_plat
 
 		if (gpio->edge_fd < 0 || ioctl(gpio->edge_fd, GPIOC_REGISTER, 0UL) < 0) {
 			rc = -errno;
+
+			/* It is not registered, so close_files() must not take this back */
+
+			if (gpio->edge_fd >= 0) {
+				close(gpio->edge_fd);
+				gpio->edge_fd = -1;
+			}
 		}
 	}
 
@@ -254,11 +292,24 @@ static int configure_pin(struct ocre_platform_gpio *gpio, const struct ocre_plat
 
 static void close_files(const struct ocre_platform_gpio *gpio)
 {
-	close(gpio->fd);
-
 	if (gpio->edge_fd >= 0) {
+		ioctl(gpio->edge_fd, GPIOC_UNREGISTER, 0UL);
 		close(gpio->edge_fd);
 	}
+
+	/* The next container can have the option "name", and then it expects what the board has chosen. NuttX does
+	 * nothing if the type is still the same, but the resistor can be another one.
+	 */
+
+	if (gpio->restores_type) {
+		const enum gpio_pintype_e other =
+			gpio->first_type == GPIO_INPUT_PIN ? GPIO_INPUT_PIN_PULLDOWN : GPIO_INPUT_PIN;
+
+		(void)ioctl(gpio->fd, GPIOC_SETPINTYPE, (unsigned long)other);
+		(void)ioctl(gpio->fd, GPIOC_SETPINTYPE, (unsigned long)gpio->first_type);
+	}
+
+	close(gpio->fd);
 }
 
 int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, struct ocre_platform_gpio **pin,
@@ -311,10 +362,6 @@ int ocre_platform_gpio_open(const struct ocre_platform_gpio_options *options, st
 
 void ocre_platform_gpio_close(struct ocre_platform_gpio *pin)
 {
-	if (pin->edge_fd >= 0) {
-		ioctl(pin->edge_fd, GPIOC_UNREGISTER, 0UL);
-	}
-
 	close_files(pin);
 	release_pin(pin);
 	free(pin);
