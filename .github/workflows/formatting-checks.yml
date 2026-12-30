@@ -65,3 +65,6 @@ jobs:
 
       - name: Test the script for the trusted certificates
         run: python3 tests/unit/platform/test_ca_certificates.py
+
+      - name: Test the script for the trusted keys
+        run: python3 tests/unit/ocre/oci/test_trusted_keys.py

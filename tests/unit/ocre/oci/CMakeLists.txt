@@ -44,6 +44,22 @@ ocre_add_unit_test(oci_signatures
     LIBRARIES OcreTestOci
 )
 
+add_custom_command(OUTPUT trusted_keys.inc
+    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../../../src/ocre/oci/trusted_keys.py
+        ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc ${CMAKE_CURRENT_LIST_DIR}/data/trusted.pem
+        ${CMAKE_CURRENT_LIST_DIR}/data/other.pem
+    DEPENDS ../../../../src/ocre/oci/trusted_keys.py data/trusted.pem data/other.pem
+    VERBATIM
+)
+
+ocre_add_unit_test(oci_firmware_keys
+    SOURCES firmware_keys.c ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc
+    LIBRARIES OcreTestOci
+)
+
+target_include_directories(test_oci_firmware_keys PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(test_oci_firmware_keys PRIVATE OCRE_HAS_FIRMWARE_KEYS)
+
 ocre_add_unit_test(oci_settings
     SOURCES settings.c
     LIBRARIES OcreTestOci

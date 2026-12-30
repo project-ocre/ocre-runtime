@@ -102,6 +102,18 @@ generated/ca_certificates.inc: ocre FORCE
 context:: generated/ca_certificates.inc
 endif
 
+# The public keys that sign the images, in the same way
+
+TRUST_FILES = $(subst ",,$(CONFIG_OCRE_TRUST_FILES))
+CFLAGS += ${DEFINE_PREFIX}OCRE_HAS_FIRMWARE_KEYS ${INCDIR_PREFIX}$(CURDIR)/generated
+
+generated/trusted_keys.inc: ocre FORCE
+	$(Q) mkdir -p generated
+	$(Q) python3 $(SRC)/ocre/oci/trusted_keys.py $@.new $(TRUST_FILES)
+	$(Q) if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+
+context:: generated/trusted_keys.inc
+
 # Virtual files. They use internal parts of WAMR. Each driver has its own option.
 
 ifeq ($(CONFIG_OCRE_VFS),y)

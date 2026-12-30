@@ -29,10 +29,10 @@
 static const uint8_t header[] = {0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06,
 				 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04};
 
-/* The build makes this file. It has the text of all the keys, with a zero at the end. */
+/* The build makes this file with trusted_keys.py. It has the text of all the keys, with a zero at the end. */
 
 static const char firmware_keys[] = {
-#ifdef CONFIG_OCRE_TRUSTED_KEYS
+#ifdef OCRE_HAS_FIRMWARE_KEYS
 #include "trusted_keys.inc"
 #else
 	'\0',
