@@ -23,6 +23,7 @@
 #include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
 #include <ocre/platform/local.h>
+#include <ocre/platform/process_name.h>
 
 #include "../../common/answer.h"
 #include "../../common/bridge.h"
@@ -139,6 +140,7 @@ struct bridge_process {
 	int client;
 	int helper; /* The connection to the process of the helper */
 	const char *key_file;
+	bool remote;
 	bool verbose;
 	char name[OCRE_PLATFORM_TLS_NAME_MAX + 1]; /* What the client says that its name is */
 	char address[80];
@@ -147,6 +149,10 @@ struct bridge_process {
 /* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int connect_helper(void *arg)
 {
+	/* The request is here. From now on, the client gets its answer, also if the daemon ends. */
+
+	signal(SIGTERM, SIG_IGN);
+
 	return ((const struct bridge_process *)arg)->helper;
 }
 
@@ -191,6 +197,7 @@ static void get_address(struct bridge_process *process)
 	}
 
 	snprintf(process->address, sizeof(process->address), "%s, port %s", host, port);
+	ocre_platform_set_process_name("ocred-remote", "ocred: remote %s", host);
 }
 
 static void print_client(void *arg, enum ocre_platform_tls_status status)
@@ -215,8 +222,11 @@ static void run_bridge(struct bridge_process *process, const struct ocre_ipc_mes
 	struct ocre_platform_tls *tls = NULL;
 	const struct ocre_bridge_ops ops = {connect_helper, open_pipe, print_client, process};
 
-	if (process->key_file) {
+	if (process->remote) {
 		get_address(process);
+	}
+
+	if (process->key_file) {
 		tls = ocre_platform_tls_open(process->client, NULL, find_key, process);
 
 		if (!tls) {
@@ -331,8 +341,11 @@ void ocred_helper_run(struct local *local, const struct ocred_client *info, bool
 	struct ocre_ipc_message request = {0};
 	struct ocre_ipc_message answer = {0};
 
+	ocre_platform_set_process_name("ocred-request", "ocred: request");
+
 	if (info->remote) {
-		struct bridge_process process = {.client = client, .key_file = info->key_file, .verbose = verbose};
+		struct bridge_process process = {
+			.client = client, .key_file = info->key_file, .remote = true, .verbose = verbose};
 
 		ocre_ipc_tcp_prepare(client);
 
@@ -360,10 +373,11 @@ void ocred_helper_run(struct local *local, const struct ocred_client *info, bool
 	alarm(0);
 
 	const char *name = ocre_ipc_get_info(request.request)->name;
+	const char *id = ocre_ipc_get(&request, "id");
+
+	ocre_platform_set_process_name("ocred-request", "ocred: request %s%s%s", name, id ? " " : "", id ? id : "");
 
 	if (verbose) {
-		const char *id = ocre_ipc_get(&request, "id");
-
 		fprintf(stderr, "Request: %s (id=%s)\n", name, id ? id : "none");
 	}
 

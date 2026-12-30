@@ -333,7 +333,7 @@ class Machine:
 
     def processes(self):
         """The users of the processes of Ocre"""
-        return set(self.run_command("ps -e -o user:20=,comm= | awk '$2 ~ /^ocred?$/ {print $1}'").split())
+        return set(self.run_command("ps -e -o user:20=,comm= | awk '$2 ~ /^ocred?(-|$)/ {print $1}'").split())
 
 
 class PackageTest(Machine):
@@ -622,12 +622,12 @@ class Daemon(PackageTest, unittest.TestCase):
     def check_failures(self):
         # The containers do not notice that the daemon crashes, and the next one controls them
         pid = self.property("MainPID")
-        before = self.run_command("pgrep -x ocred").split()
+        before = self.run_command("pgrep '^ocre'").split()
         self.run_command(f"kill -KILL {pid}")
         self.wait_for(lambda: self.property("MainPID") not in (
             "0", pid) and self.property("ActiveState") == "active", "The daemon does not start again")
         self.assertStarted(no="EXITED")
-        after = self.run_command("pgrep -x ocred").split()
+        after = self.run_command("pgrep '^ocre'").split()
         self.assertEqual(set(before) - {pid},
                          set(after) - {self.property("MainPID")})
 
@@ -727,7 +727,7 @@ class Daemonless(PackageTest, unittest.TestCase):
         self.remove(*self.packages)
         self.purge()
         self.assertEqual({"bob"}, self.processes())
-        self.run_command("pkill -u bob -x ocre")
+        self.run_command("pkill -u bob -x ocre-supervisor")
         self.wait_for(lambda: not self.processes(),
                       "The container does not stop")
 

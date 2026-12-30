@@ -2271,6 +2271,21 @@ class Containers(TestCase):
                 first.run("ocre start c")
                 self.assertEqual("3\n", self.ok("ocre wait c"))
 
+    @needs("can_signal_processes")
+    def test_process_names(self):
+        self.ok("ocre run -d -n web -e SECRET=1 cli wait")
+        names = {}
+        for process in target.supervisors() | target.container_processes():
+            with open(f"/proc/{process}/cmdline", encoding="utf-8") as f:
+                line = f.read().rstrip("\0")
+            with open(f"/proc/{process}/comm", encoding="utf-8") as f:
+                names[f.read().strip()] = line
+            # The variables of the user are not in the place of the name anymore
+            with open(f"/proc/{process}/environ", encoding="utf-8") as f:
+                self.assertNotIn("=", f.read())
+        self.assertEqual({"ocre-supervisor": "ocre: supervisor web",
+                          "ocre-container": "ocre: container web (cli)"}, names)
+
     # NuttX and Zephyr read the settings only once, when the device starts
     @needs("can_change_files")
     def test_unreadable_container(self):

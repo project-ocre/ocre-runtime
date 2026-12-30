@@ -39,6 +39,7 @@ add_library(OcreContainerProcess STATIC
     store.c
     supervisor.c
     ../daemon/ocred/server.c
+    ../../platform/linux/process_name.c
     ${OCRE_CORE_SOURCES}
     ../../ocre/image_download.c
     ../../ocre/image_pull.c

@@ -46,6 +46,7 @@ ocre_add_unit_test(process
     SOURCES
         process.c
         ../../../src/programs/common/process.c
+        ../../../src/platform/linux/process_name.c
         ../../../src/ocre/util/string_array.c
     LIBRARIES OcreIpc OcreCommon OcrePlatform
     WRAP fork pipe2

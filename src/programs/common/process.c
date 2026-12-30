@@ -23,6 +23,7 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
+#include <ocre/platform/process_name.h>
 
 /* The functions of the Ocre Library API used here are the ones of the library, and not the ones of the client. Check
  * CMakeLists.txt in this directory.
@@ -355,6 +356,9 @@ pid_t ocre_process_start(const struct process_params *params, int *messages)
 		/* Nobody could control the container without the supervisor. It could have ended just before this. */
 
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
+
+		ocre_platform_set_process_name("ocre-container", "ocre: container %s (%s)", params->id,
+					       params->config->image);
 
 		ocre_process_end(getppid() == supervisor ? run(params, ends[1]) : 1);
 	}

@@ -174,8 +174,10 @@ class ImageTest(unittest.TestCase):
         self.wait_for(lambda: list(self.statuses()) ==
                       ["running"], "There are still containers")
         # The daemon, and the two of the container. Nothing that has ended stays as a zombie.
-        self.wait_for(lambda: self.execute("ps", "-o", "user,args").splitlines()[1:-1] == ["ocre     ocred"] * 3,
-                      "There are other processes")
+        expected = ["ocred", "{ocre-container} ocre: container running (cli)",
+                    "{ocre-supervisor} ocre: supervisor running"]
+        self.wait_for(lambda: sorted(self.execute("ps", "-o", "user,args").splitlines()[1:-1]) ==
+                      [f"ocre     {name}" for name in expected], "There are other processes")
 
     def test_stop(self):
         self.run_image("-v", f"{self.name}:/var/lib/ocre")
