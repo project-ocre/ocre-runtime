@@ -378,10 +378,11 @@ config OCRE_VFS_RANDOM_TEST
     bool "Driver 'random' for tests, with numbers that can be predicted"
     default n
     depends on OCRE_VFS_RANDOM
+    depends on ARCH_POSIX || QEMU_TARGET
     help
-      Only for tests, for example in the simulator: the driver also works
-      without its option "nowait" if the numbers can be predicted. Never use
-      this in a device.
+      Only for tests: the driver also works without its option "nowait" if
+      the numbers can be predicted. It only exists in the simulator and in
+      QEMU, and not for a device.
 
 config OCRE_VFS_TIMER
     bool "Driver 'timer'"

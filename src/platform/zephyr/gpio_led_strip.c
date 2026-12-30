@@ -141,6 +141,7 @@ static int led_strip_gpio_init(const struct device *dev)
 	BUILD_ASSERT(DT_INST_PROP(inst, ngpios) >= 1 &&                                                                \
 			     DT_INST_PROP(inst, ngpios) <= DT_PROP(DT_INST_PHANDLE(inst, led_strip), chain_length),    \
 		     "ngpios has to be the number of LEDs of the strip, or less");                                     \
+	BUILD_ASSERT(DT_INST_PROP(inst, ngpios) <= GPIO_MAX_PINS_PER_PORT, "A GPIO port can have at most 32 pins");    \
 	BUILD_ASSERT(IN_RANGE(DT_INST_PROP(inst, brightness), 1, 255), "brightness has to be 1 to 255");               \
                                                                                                                        \
 	static struct led_rgb led_strip_gpio_pixels_##inst[DT_INST_PROP(inst, ngpios)];                                \

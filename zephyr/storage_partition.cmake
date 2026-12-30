@@ -5,12 +5,25 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 
+# The targets of the images only say what has to be done first. This file changes when an image is another one, so that
+# the next build in the same directory has the new images.
+if(OCRE_IMAGES)
+    set(stored_names ${CMAKE_CURRENT_BINARY_DIR}/stored_names)
+
+    add_custom_target(ocre_stored_names
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ocre-core/var/lib/ocre/images/names ${stored_names}
+        BYPRODUCTS ${stored_names}
+        VERBATIM
+    )
+    add_dependencies(ocre_stored_names ${OCRE_IMAGES})
+endif()
+
 add_custom_command(OUTPUT user_data.bin
     COMMAND littlefs-python create
         --block-size ${CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE}
         --fs-size ${CONFIG_OCRE_STORAGE_PARTITION_SIZE}
         ocre-core/var/lib user_data.bin
-    DEPENDS ${OCRE_IMAGES} ${OCRE_PRELOADED_IMAGES} OcreCore
+    DEPENDS ${OCRE_IMAGES} ${OCRE_PRELOADED_IMAGES} ${stored_names} OcreCore
     COMMENT "Generating user_data.bin"
     VERBATIM
 )

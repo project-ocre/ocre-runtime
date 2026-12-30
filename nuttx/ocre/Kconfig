@@ -38,7 +38,8 @@ config SYSTEM_OCRE_VERSION
 	string "Version of Ocre"
 	default "main"
 	---help---
-		Commit or tag of https://github.com/project-ocre/ocre-runtime
+		Commit or tag of https://github.com/project-ocre/ocre-runtime. In
+		the sources of a release, it is the tag of the release.
 
 config SYSTEM_OCRE_WAMR_VERSION
 	string "Version of WAMR"
@@ -395,10 +396,11 @@ config OCRE_VFS_RANDOM_TEST
 	bool "Driver 'random' for tests, with numbers that can be predicted"
 	default n
 	depends on OCRE_VFS_RANDOM && DEV_URANDOM
+	depends on ARCH_SIM || ARCH_CHIP_MPS2_AN521
 	---help---
-		Only for tests, for example in the simulator: the driver also works
-		without its option "nowait" if the numbers can be predicted. Never
-		use this in a device.
+		Only for tests: the driver also works without its option "nowait" if
+		the numbers can be predicted. It only exists in the simulator and in
+		QEMU, and not for a device.
 
 config OCRE_VFS_TIMER
 	bool "Driver 'timer'"

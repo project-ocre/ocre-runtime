@@ -103,7 +103,7 @@ west build -p always -b native_sim/native/64 src/samples/demo/zephyr/
 west build -t run
 ```
 
-Ctrl-C ends the simulator. For a [board](../Zephyr.md#boards), replace `native_sim/native/64` with its name, such as `b_u585i_iot02a`. For the Pico Plus 2 W, also add the option that puts the images in the [file to flash](#flashing):
+The simulator ends together with the sample. For a [board](../Zephyr.md#boards), replace `native_sim/native/64` with its name, such as `b_u585i_iot02a`. For the Pico Plus 2 W, also add the option that puts the images in the [file to flash](#flashing):
 
 ```sh
 west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/demo/zephyr/ -- -DCONFIG_OCRE_MERGE_HEX=y

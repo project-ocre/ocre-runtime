@@ -9,7 +9,8 @@
 # Usage: check_release.sh [NOTES_FILE]
 #
 # CHANGELOG.md must have a section for the version in src/common/version.h, with a date, and nothing left in the one of
-# the changes that are not released. The notes are the section of the version, and where to get Ocre.
+# the changes that are not released. The notes are the section of the version, and where to get Ocre. The application for
+# NuttX must download the sources of this version.
 #
 # The version must be new: there must be no tag for it in the remote repository "origin".
 
@@ -56,6 +57,9 @@ grep -q "^## \[$(echo "$VERSION" | sed 's/\./\\./g')\] - $DATE\$" CHANGELOG.md |
 [ -z "$(section Unreleased)" ] || fail "CHANGELOG.md still has changes in the section 'Unreleased'"
 
 [ -n "$(section "$VERSION")" ] || fail "The section of $VERSION in CHANGELOG.md is empty"
+
+grep -A 2 '^config SYSTEM_OCRE_VERSION$' nuttx/ocre/Kconfig | grep -qxF "	default \"v$VERSION\"" ||
+    fail "The default of SYSTEM_OCRE_VERSION in nuttx/ocre/Kconfig is not 'v$VERSION'"
 
 REPOSITORY="${GITHUB_REPOSITORY:-project-ocre/ocre-runtime}"
 URL="https://github.com/$REPOSITORY/blob/v$VERSION"

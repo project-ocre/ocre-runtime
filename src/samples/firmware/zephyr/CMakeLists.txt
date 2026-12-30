@@ -48,6 +48,13 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
 project (ocre_sample_firmware)
 
+# "west build -t run" makes only the program, and not the file with the images
+foreach(target run_qemu debugserver_qemu)
+    if(TARGET ${target} AND TARGET mergehex)
+        add_dependencies(${target} mergehex)
+    endif()
+endforeach()
+
 if(OCRE_FIRMWARE_DEFAULT_CA_FILES AND CONFIG_OCRE_DOWNLOAD_HTTPS)
     list(LENGTH OCRE_HTTPS_CA_FILES count)
     set(text "It trusts ${count} certificate authorities for https, from src/samples/firmware/certificates.conf")

@@ -108,33 +108,44 @@ static void check_random_numbers(void)
 
 #ifdef CONFIG_OCRE_FIRMWARE_FLASH_FILE
 
+/* It only gets its name when it is complete, so the next start of the simulator never finds a part of it */
+static int create_flash_file(const char *path)
+{
+	static const char new_path[] = HOST_DIRECTORY "/" CONFIG_OCRE_FIRMWARE_FLASH_FILE ".new";
+	char data[4096];
+	bool complete = true;
+	const int fd = open(new_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+	if (fd < 0) {
+		return -1;
+	}
+
+	memset(data, 0xff, sizeof(data));
+
+	for (size_t size = 0; complete && size < CONFIG_OCRE_FIRMWARE_FLASH_FILE_SIZE; size += sizeof(data)) {
+		complete = write(fd, data, sizeof(data)) == sizeof(data);
+	}
+
+	if (close(fd) || !complete || rename(new_path, path)) {
+		unlink(new_path);
+		return -1;
+	}
+
+	return 0;
+}
+
 /* Only for the simulator, where NuttX can use the files of the computer */
 static struct mtd_dev_s *open_flash_file(void)
 {
 	static const char path[] = HOST_DIRECTORY "/" CONFIG_OCRE_FIRMWARE_FLASH_FILE;
 	struct stat st;
-	char data[4096];
 
 	if (mount(NULL, HOST_DIRECTORY, "hostfs", 0, "fs=.")) {
 		return NULL;
 	}
 
-	/* If the simulator is ended before the file is complete, the file system is only smaller */
-
-	if (stat(path, &st)) {
-		const int fd = open(path, O_WRONLY | O_CREAT, 0644);
-
-		memset(data, 0xff, sizeof(data));
-
-		for (size_t size = 0; fd >= 0 && size < CONFIG_OCRE_FIRMWARE_FLASH_FILE_SIZE; size += sizeof(data)) {
-			if (write(fd, data, sizeof(data)) != sizeof(data)) {
-				break;
-			}
-		}
-
-		if (fd >= 0) {
-			close(fd);
-		}
+	if (stat(path, &st) && create_flash_file(path)) {
+		return NULL;
 	}
 
 	return filemtd_initialize(path, 0, CONFIG_FILEMTD_BLOCKSIZE, CONFIG_FILEMTD_ERASESIZE);

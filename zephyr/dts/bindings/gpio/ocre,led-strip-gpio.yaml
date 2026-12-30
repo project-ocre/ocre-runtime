@@ -46,7 +46,9 @@ properties:
 
   ngpios:
     required: true
-    description: The number of LEDs. It cannot be more than chain-length of the strip
+    description: |
+      The number of LEDs. It cannot be more than chain-length of the strip, and
+      not more than 32
 
   brightness:
     type: int

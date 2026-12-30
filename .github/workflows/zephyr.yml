@@ -187,8 +187,7 @@ jobs:
           chmod +x zephyr/zephyr.exe
           STATUS=0
           stdbuf -oL -eL timeout 30s ./zephyr/zephyr.exe | tee zephyr_run.log || STATUS=$?
-          # The demo does not end the simulator, so there the limit does it
-          if [ $STATUS -ne 0 ] && { [ "${{ matrix.app }}" != demo ] || [ $STATUS -ne 124 ]; }; then
+          if [ $STATUS -ne 0 ]; then
             echo "[ERROR] The sample ended with the status $STATUS"
             exit 1
           fi
