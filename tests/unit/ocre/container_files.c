@@ -320,6 +320,24 @@ static void test_needs(void)
 	TEST_ASSERT_NULL(create(NULL, NULL, NULL));
 }
 
+/* The path is there, but only its driver knows what it serves */
+
+static void test_protocols(void)
+{
+	fake.checks_files = true;
+	store_files((struct ocre_oci_info){.needs = LIST("a=/dev/a=timer", "b=/dev/b=random")});
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(NULL, LIST("/dev/a=timer", "/dev/b=random"), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("", warnings);
+	remove_it();
+
+	/* All of them are told */
+
+	TEST_ASSERT_NULL(create(NULL, LIST("/dev/a=random", "/dev/b=timer"), NULL));
+	TEST_ASSERT_EQUAL_STRING("The image needs 'timer' in '/dev/a', and the driver 'random' gives 'random' ('a')\n"
+				 "The image needs 'random' in '/dev/b', and the driver 'timer' gives 'timer' ('b')",
+				 error.text);
+}
+
 /* The ones of the user and of the image count */
 
 static void test_variables(void)
@@ -596,6 +614,7 @@ int main(void)
 	RUN_TEST(test_volumes);
 	RUN_TEST(test_own_volumes);
 	RUN_TEST(test_needs);
+	RUN_TEST(test_protocols);
 	RUN_TEST(test_variables);
 	RUN_TEST(test_race);
 	RUN_TEST(test_leftovers);

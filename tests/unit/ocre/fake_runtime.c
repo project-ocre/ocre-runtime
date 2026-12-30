@@ -11,6 +11,7 @@
 #include <ocre/error.h>
 #include <ocre/runtime/wamr/wasip1.h>
 
+#include "../../../src/vfs/vfs_container.h"
 #include "fake_runtime.h"
 
 struct fake_runtime fake = {
@@ -145,8 +146,30 @@ static void join(char *out, size_t size, const char **strings)
 	}
 }
 
+/* As the real one does it */
+static bool has_right_files(const struct ocre_runtime_create_args *args)
+{
+	if (!fake.checks_files || !args->check_files) {
+		return true;
+	}
+
+	struct ocre_vfs *vfs = ocre_vfs_create_with_image((const char *const *)args->devices, args->image_files,
+							  args->context_workdir, NULL, args->error);
+	const bool right = vfs && !args->check_files(args->check_files_arg, vfs);
+
+	if (vfs) {
+		ocre_vfs_destroy(vfs);
+	}
+
+	return right;
+}
+
 static void *create(const struct ocre_runtime_vtable *runtime, const struct ocre_runtime_create_args *args)
 {
+	if (!has_right_files(args)) {
+		return NULL;
+	}
+
 	pthread_mutex_lock(&fake.mutex);
 
 	if (fake.count == FAKE_CONTAINERS) {

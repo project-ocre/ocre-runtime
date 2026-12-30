@@ -516,6 +516,15 @@ static void test_program_of_another_engine(void)
 	}
 }
 
+static void test_huge_file(void)
+{
+	tar_add_record(&tar, 'x', "size", "9223372036854775799");
+	tar_add(&tar, '0', "blobs/sha256/x", "");
+	tar_end(&tar);
+	ASSERT_FAILS("The file is not valid: it is too large", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
 static void test_artifact(void)
 {
 	tar = read_archive("ocre-image-artifact.tar.gz");
@@ -1274,6 +1283,7 @@ int main(void)
 	RUN_TEST(test_early_parts);
 	RUN_TEST(test_free_space);
 	RUN_TEST(test_program_of_another_engine);
+	RUN_TEST(test_huge_file);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);
 	RUN_TEST(test_share);
