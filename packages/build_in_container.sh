@@ -39,7 +39,9 @@ esac
 
 # The build of the runtime engine writes to the directory with the source, so use a copy
 mkdir /source
-tar -C /ocre --exclude=./build -cf - . | tar -C /source -xf -
+tar -C /ocre --exclude=./build -cf /source.tar .
+tar -C /source -xf /source.tar
+rm /source.tar
 
 # The files belong to another user
 git config --global --add safe.directory '*'

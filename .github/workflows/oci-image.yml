@@ -46,7 +46,19 @@ jobs:
         with:
           submodules: true
 
+      # The older image store of Docker pushes manifests in its own format, and then the index has no annotations
+      - name: Use the image store of containerd in Docker
+        if: matrix.engine == 'docker'
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json > daemon.json
+          sudo mv daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+
       - name: Build
+        env:
+          # Otherwise, Docker adds a second manifest for a platform with the name "unknown"
+          BUILDX_NO_DEFAULT_ATTESTATIONS: 1
         run: packages/oci/build.sh ocre:test
 
       - name: Test
@@ -60,6 +72,9 @@ jobs:
           cmake --build build/client --parallel "$(nproc)" --target ocre_cli
 
       - name: End-to-end tests
+        env:
+          # Less than the limit of this job, so that the test can tell where it hangs
+          OCRE_CLI_TIMEOUT: 900
         run: tests/system/cli/test_cli.py oci build/client/src/programs/daemon/ocre ocre:test
 
       - name: Get the version
@@ -115,8 +130,9 @@ jobs:
           VERSION: ${{ needs.image.outputs.version }}
         run: |
           # Not if this is repeated for an older version
+          LATEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           set --
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION" ]; then
+          if [ "$LATEST" = "v$VERSION" ]; then
             set -- -t "$IMAGE:latest"
           fi
           docker buildx imagetools create -t "$IMAGE:$VERSION" "$@" \
@@ -125,4 +141,6 @@ jobs:
             --annotation "index:org.opencontainers.image.version=$VERSION" \
             "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
           docker buildx imagetools inspect "$IMAGE:$VERSION"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" |
+            jq -e '.annotations["org.opencontainers.image.description"]'
           echo "Published \`$IMAGE:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"

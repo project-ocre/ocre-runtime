@@ -36,8 +36,15 @@ shift 2
 # A test that hangs should fail instead of blocking the CI
 TIMEOUT="${OCRE_TEST_TIMEOUT:-${OCRE_TEST_DEFAULT_TIMEOUT:-300}}"
 
+case "$TIMEOUT" in
+    '' | *[!0-9]*) echo "The limit of a test is a number of seconds, and not '$TIMEOUT'"; exit 2 ;;
+esac
+
 # The end-to-end tests have their own limit, and then tell where they are and clean up. So it has to be before this one.
-if [ "$TIMEOUT" -gt 120 ]; then
+# With 0, there is no limit, for example for a debugger.
+if [ "$TIMEOUT" -eq 0 ]; then
+    export OCRE_CLI_TIMEOUT="${OCRE_CLI_TIMEOUT:-0}"
+elif [ "$TIMEOUT" -gt 120 ]; then
     export OCRE_CLI_TIMEOUT="${OCRE_CLI_TIMEOUT:-$((TIMEOUT - 60))}"
 else
     export OCRE_CLI_TIMEOUT="${OCRE_CLI_TIMEOUT:-$((TIMEOUT / 2 + 1))}"
@@ -71,14 +78,14 @@ STATUS=$?
 SECONDS_USED=$(($(date +%s) - START))
 
 # A sanitizer looks for leaks when its process ends, which can be after the end of the test. All of these processes have
-# inherited the variables above.
+# inherited the variables above. On a slow computer, this can take some time.
 running() {
     grep -lsF "$REPORTS" /proc/[0-9]*/environ
 }
 
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    [ -n "$(running)" ] || break
-    sleep 1
+DEADLINE=$(($(date +%s) + 30))
+while [ -n "$(running)" ] && [ "$(date +%s)" -lt "$DEADLINE" ]; do
+    sleep 0.2
 done
 
 # If the test has crashed, its daemon can still be there. The next test could not start its own one.
@@ -124,7 +131,7 @@ if [ -n "$LEFT" ]; then
     echo "$LEFT"
 fi
 
-if [ $STATUS -eq 124 ] || { [ $STATUS -eq 137 ] && [ "$SECONDS_USED" -ge "$TIMEOUT" ]; }; then
+if [ "$TIMEOUT" -gt 0 ] && { [ $STATUS -eq 124 ] || { [ $STATUS -eq 137 ] && [ "$SECONDS_USED" -ge "$TIMEOUT" ]; }; }; then
     echo "===== $NAME did not finish in $TIMEOUT seconds ====="
 elif [ $STATUS -eq 137 ]; then
     echo "===== $NAME was killed after $SECONDS_USED seconds, for example because there was not enough memory ====="

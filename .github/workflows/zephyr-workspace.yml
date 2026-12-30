@@ -20,8 +20,8 @@ jobs:
   download:
     name: Download
     runs-on: ubuntu-24.04
-    # All the other jobs wait for this one, and sometimes a download hangs
-    timeout-minutes: 15
+    # Enough for all the attempts below
+    timeout-minutes: 35
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
     steps:
@@ -43,28 +43,42 @@ jobs:
           . /opt/zephyr-venv/bin/activate
           west update --narrow --fetch-opt=--depth=1
 
-      # They only change with the version of Zephyr, and GitHub often refuses to send some of them
-      - name: Cache of the blobs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # They only change with the version of Zephyr, and GitHub often refuses to send some of them. The ones of another
+      # version, or of a download that failed, are also useful: west only downloads what is different or missing.
+      - name: Get the blobs from the cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: modules/hal/espressif/zephyr/blobs
           key: zephyr-blobs-${{ hashFiles('ocre-runtime/west.yml') }}
+          restore-keys: zephyr-blobs-
 
       # The libraries for the Wi-Fi of the ESP32-S3. The build wants the ones of all the chips. west checks their
       # checksums, also of the ones from the cache, and the build again.
       - name: West blobs
+        id: blobs
         run: |
           . /opt/zephyr-venv/bin/activate
           # GitHub sometimes refuses up to half of them. The next attempt only downloads the ones that are missing.
+          # Without the limit, it waits forever if a server does not send anything.
           for _ in 1 2 3 4 5 6 7 8 9; do
-            west blobs fetch hal_espressif && exit 0
+            timeout 120 west blobs fetch hal_espressif && exit 0
             sleep 20
           done
-          west blobs fetch hal_espressif
+          timeout 120 west blobs fetch hal_espressif
+
+      # Also after a failure, with a name that nobody uses again
+      - name: Put the blobs in the cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' && steps.blobs.outcome != 'skipped' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: modules/hal/espressif/zephyr/blobs
+          key: zephyr-blobs-${{ hashFiles('ocre-runtime/west.yml') }}${{ steps.blobs.outcome != 'success' && format('-part-{0}-{1}', github.run_id, github.run_attempt) || '' }}
 
       # A single file, because an artifact with many small files is slow, and does not keep the permissions
       - name: Create the archive
-        run: tar -c --exclude=./ocre-runtime . | gzip -1 > "$RUNNER_TEMP/zephyr-workspace.tar.gz"
+        # Not with a pipe, because then an error of tar would be lost
+        run: tar -c -I 'gzip -1' --exclude=./ocre-runtime -f "$RUNNER_TEMP/zephyr-workspace.tar.gz" .
 
       - name: Upload the archive
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

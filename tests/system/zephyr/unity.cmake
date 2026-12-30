@@ -5,6 +5,16 @@
 
 # Unity, built for the board. Include it after project().
 
+# The program that QEMU loads is merged.hex: check qemu.cmake. Zephyr only knows that QEMU needs zephyr.elf, so without
+# this "west build -t run" would run the program from before the last change.
+if(TARGET mergehex)
+    foreach(target run_qemu debugserver_qemu)
+        if(TARGET ${target})
+            add_dependencies(${target} mergehex)
+        endif()
+    endforeach()
+endif()
+
 add_library(Unity STATIC
     ${CMAKE_CURRENT_LIST_DIR}/../../Unity/src/unity.c
 )

@@ -74,7 +74,9 @@ jobs:
 
       - name: Check that there are no images in the default build
         working-directory: build-samples
-        run: test -z "$(ls src/ocre/var/lib/ocre/images)"
+        run: |
+          IMAGES=$(ls src/ocre/var/lib/ocre/images)
+          test -z "$IMAGES"
 
       - name: Run mini
         working-directory: build-samples
@@ -128,7 +130,7 @@ jobs:
 
   programs:
     name: ${{ matrix.name }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -202,7 +204,8 @@ jobs:
         env:
           IMAGE: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
         run: |
-          docker run --rm --privileged -v /dev:/dev -v /sys/kernel/config:/sys/kernel/config \
+          # With the limit, each test can tell where it hangs, before the one of this job
+          docker run --rm --privileged -v /dev:/dev -v /sys/kernel/config:/sys/kernel/config -e OCRE_CLI_TIMEOUT=300 \
             -v "$PWD:/work" -w /work "$IMAGE" sh -ec '
               git config --global --add safe.directory /work
               cmake -S . -B build

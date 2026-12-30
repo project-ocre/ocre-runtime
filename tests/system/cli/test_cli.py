@@ -6660,7 +6660,8 @@ def main():
     seconds = int(os.environ.get("OCRE_CLI_TIMEOUT", limit))
     timer = threading.Timer(seconds, give_up, [seconds])
     timer.daemon = True
-    timer.start()
+    if seconds:
+        timer.start()
 
     test = unittest.main(argv=[sys.argv[0], *others], verbosity=2, exit=False)
     timer.cancel()

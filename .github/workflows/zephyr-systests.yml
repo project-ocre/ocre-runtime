@@ -17,7 +17,8 @@ on:
 jobs:
   zephyr-systests:
     name: Build and Run System Tests
-    timeout-minutes: 25
+    # Four suites can need up to 10 minutes each, and the time to build them
+    timeout-minutes: 55
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-zephyr:${{ inputs.devcontainer-tag }}
@@ -125,6 +126,9 @@ jobs:
           ocre-runtime/tests/system/cli/build.sh ${{ matrix.board }}
 
       - name: Run test
+        env:
+          # Less than the limit of this job, so that the test can tell where it hangs
+          OCRE_CLI_TIMEOUT: 1200
         run: |
           . /opt/zephyr-venv/bin/activate
           ocre-runtime/tests/system/cli/test_cli.py firmware build
@@ -132,6 +136,8 @@ jobs:
       # With the same firmware, and the ocre command of this computer
       - name: Run test with the remote control
         if: startsWith(matrix.board, 'native_sim')
+        env:
+          OCRE_CLI_TIMEOUT: 1200
         run: |
           . /opt/zephyr-venv/bin/activate
           cmake -S ocre-runtime -B build.client
