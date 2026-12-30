@@ -990,9 +990,14 @@ static int read_config(struct document *document, const char *text, size_t size,
 		config->created = NULL;
 	}
 
-	/* An artifact has no settings, also if somebody writes them there */
+	/* An artifact has no settings, also if somebody writes them there. wkg says "wasip2" for modules too, and only
+	 * the file tells what it is: later, a component is refused. */
 
-	if (!manifest->is_artifact) {
+	if (manifest->is_artifact) {
+		if (config->platform && !strcmp(config->platform, "wasip2/wasm")) {
+			strcpy(config->platform, "wasip1/wasm");
+		}
+	} else {
 		if (!config->platform) {
 			return invalid(document, NULL, "it does not say its platform");
 		}

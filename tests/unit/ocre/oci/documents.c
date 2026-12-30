@@ -715,6 +715,14 @@ static void test_artifact_config(void)
 	TEST_ASSERT_NULL(config.entrypoint[0]);
 	TEST_ASSERT_EQUAL_size_t(0, config.needs_count);
 	ocre_oci_config_free(&config);
+
+	/* What wkg writes for a module. In an image, it is really the platform. */
+
+	static const char wkg[] = "{\"architecture\":\"wasm\",\"os\":\"wasip2\",\"component\":{\"exports\":[]}}";
+
+	ASSERT_WORKS(parse_config(copy_text(wkg), &artifact, NULL, &config));
+	TEST_ASSERT_EQUAL_STRING("wasip1/wasm", config.platform);
+	ocre_oci_config_free(&config);
 }
 
 /* The labels of these tests: the needs from 0 to count - 1 */
