@@ -45,6 +45,8 @@ struct client {
 	int fds[OCRE_IPC_STDIO_COUNT]; /**< File descriptors received from the client */
 	size_t fd_count;
 	enum ocre_ipc_request request; /**< Set when the full request is there */
+	int64_t end_time; /**< When the supervisor kills the container, or gives up on it. Only while this waits for its
+			     end. */
 
 	/* Answer */
 	char *tx;	/**< The encoded answer */

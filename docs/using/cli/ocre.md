@@ -274,7 +274,9 @@ Options:
 
 The container gets an emulated `SIGTERM`. A program can have a [handler](../../containers/WritingContainers.md#stop) for it, to save its data and close its connections. Then it ends by itself, and `container wait` prints its exit code. Without a handler, it ends immediately, and `container wait` prints 143.
 
-This returns when the container has ended. As with `container kill`, it does not start again because of its `--restart` policy.
+The command returns 0 when the container has ended. If somebody else starts the container again in the meantime, the new run is not killed. If the connection to the daemon or to the device is lost, the command fails, and the container possibly still runs.
+
+The program gets the signal only once, also if somebody else stops the container at the same time. If the container is paused, it continues, so that it can end. As with `container kill`, it does not start again because of its `--restart` policy.
 
 ### ocre container kill
 
@@ -284,7 +286,7 @@ Usage: `ocre container kill CONTAINER`
 
 The container must be in RUNNING or PAUSED status to be killed, or be about to start again because of its `--restart` policy. It does not start again after this.
 
-This returns when the container has ended, so `ocre container rm` and `ocre container start` work right after it. If this takes too long, press Ctrl-C. This only ends the command, and the container still ends as soon as possible.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, this can happen with [AOT images](../../containers/WritingContainers.md#aot-images). With MCUmgr on Zephyr there is no keyboard, so the command gives up by itself after 10 seconds. `container stop` does the same after it has killed the container.<!-- end -->
+This returns when the container has ended, so `ocre container rm` and `ocre container start` work right after it. If this takes too long, press Ctrl-C. This only ends the command, and the container still ends as soon as possible.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, this can happen with [AOT images](../../containers/WritingContainers.md#aot-images). The command gives up by itself after 10 seconds, and fails.<!-- end -->
 
 ### ocre container pause
 

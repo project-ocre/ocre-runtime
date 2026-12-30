@@ -8,6 +8,7 @@
 #ifndef OCRE_ANSWER_H
 #define OCRE_ANSWER_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -66,6 +67,35 @@ static inline void ocre_answer_add_container(struct ocre_ipc_message *answer, co
 	ocre_ipc_add(answer, "image", image);
 	ocre_ipc_add(answer, "status", ocre_answer_status_name(status));
 	ocre_ipc_add(answer, "detached", detached ? "1" : NULL);
+}
+
+/**
+ * @brief Get the field "wait" of a request to stop or kill a container
+ *
+ * @param request The request
+ * @param error Set if this is not a number of milliseconds
+ *
+ * @return The milliseconds. Negative without the field, or if it is not valid.
+ */
+static inline int ocre_answer_get_wait(const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	const char *text = ocre_ipc_get(request, "wait");
+	int64_t value = 0;
+
+	if (!text) {
+		return -1;
+	}
+
+	for (const char *digit = text; *digit && value <= INT_MAX; digit++) {
+		value = *digit >= '0' && *digit <= '9' ? 10 * value + *digit - '0' : INT64_MAX;
+	}
+
+	if (!*text || value > INT_MAX) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' is not a number of milliseconds", text);
+		return -1;
+	}
+
+	return (int)value;
 }
 
 /**

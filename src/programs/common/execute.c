@@ -131,6 +131,26 @@ static void attach(const struct ocred_execution *execution, struct ocre_containe
 	ocre_ipc_add(answer, "left", rc > 0 ? "1" : NULL);
 }
 
+/* Stop or kill a container. With "wait", the answer comes when it has ended. */
+static void end(const struct ocred_execution *execution, struct ocre_container *container,
+		const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	const bool kill = request->request == OCRE_IPC_KILL;
+	const int wait_ms = ocre_answer_get_wait(request, error);
+
+	if (error->code) {
+		return;
+	}
+
+	if (wait_ms < 0) {
+		(kill ? ocre_container_kill : ocre_container_stop)(container, error);
+	} else if (kill) {
+		ocre_container_kill_and_wait(container, execution->input, error);
+	} else {
+		ocre_container_stop_and_wait(container, wait_ms, execution->input, error);
+	}
+}
+
 /* Execute a request for one container */
 static void call_container(const struct ocred_execution *execution, const struct ocre_ipc_message *request,
 			   struct ocre_ipc_message *answer, struct ocre_error *error)
@@ -172,10 +192,8 @@ static void call_container(const struct ocred_execution *execution, const struct
 			}
 			break;
 		case OCRE_IPC_STOP:
-			ocre_container_stop(container, error);
-			break;
 		case OCRE_IPC_KILL:
-			ocre_container_kill(container, error);
+			end(execution, container, request, error);
 			break;
 		case OCRE_IPC_PAUSE:
 			ocre_container_pause(container, error);

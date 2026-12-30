@@ -384,6 +384,7 @@ static void get_failure(struct ocre_error *error)
 
 static void container_ended(void)
 {
+	const struct ocre_error none = {0};
 	struct ocre_error error = {0};
 	const int64_t run_ms = ocred_server_now() - start_time;
 
@@ -400,9 +401,11 @@ static void container_ended(void)
 
 	save_status();
 
-	/* If it cannot be started, there is only another try if it has already run */
+	/* If it cannot be started, there is only another try if it has already run, and if the user does not know about
+	 * the failure
+	 */
 
-	if (!stopped && !terminated && started_before &&
+	if (!stopped && !terminated && started_before && (started || !started_by_user) &&
 	    ocre_restart_next(&restart, started ? exit_status : -1, run_ms)) {
 		restart_time = ocred_server_now() + restart.delay_ms;
 
@@ -431,6 +434,8 @@ static void container_ended(void)
 
 	respond_waiting(OCRE_IPC_START, &error, config.detached ? NULL : &exit_status);
 	respond_waiting(OCRE_IPC_WAIT, &error, &exit_status);
+	respond_waiting(OCRE_IPC_STOP, &none, NULL);
+	respond_waiting(OCRE_IPC_KILL, &none, NULL);
 	ocre_error_clear(&error);
 }
 
@@ -543,7 +548,57 @@ static void send_stop_signal(struct ocre_error *error)
 	}
 }
 
-/* Ask the container to end. Who requests this has to kill it if it takes too long. */
+/* The answer comes when the container has ended. When this time is over, it is killed. After "kill", the time is always
+ * the same. */
+static void wait_for_end(struct client *client, const struct ocre_ipc_message *request, struct ocre_error *error)
+{
+	const int wait_ms = ocre_answer_get_wait(request, error);
+
+	if (wait_ms >= 0 && !error->code && running) {
+		client->state = CLIENT_WAITING;
+		client->end_time =
+			ocred_server_now() + (request->request == OCRE_IPC_KILL ? OCRE_KILL_TIMEOUT_MS : wait_ms);
+	}
+}
+
+/* Look if somebody has waited for too long. Returns when this is next. */
+static int64_t check_waiting(void)
+{
+	int64_t next = NEVER;
+	struct client *client;
+	const int64_t now = ocred_server_now();
+
+	LL_FOREACH(server.clients, client)
+	{
+		if (client->state != CLIENT_WAITING ||
+		    (client->request != OCRE_IPC_STOP && client->request != OCRE_IPC_KILL)) {
+			continue;
+		}
+
+		if (client->end_time <= now && client->request == OCRE_IPC_STOP) {
+			stop();
+			client->request = OCRE_IPC_KILL;
+			client->end_time = now + OCRE_KILL_TIMEOUT_MS;
+		} else if (client->end_time <= now) {
+			struct ocre_error error = {0};
+			struct ocre_ipc_message answer = {0};
+
+			ocre_error_set(&error, OCRE_ERROR_FAILED, "Container '%s' was killed, but it has not ended yet",
+				       container_id);
+			ocre_answer_set_error(&answer, &error);
+			ocred_server_respond(client, &answer);
+			ocre_ipc_clear(&answer);
+			ocre_error_clear(&error);
+			continue;
+		}
+
+		next = client->end_time < next ? client->end_time : next;
+	}
+
+	return next;
+}
+
+/* Ask the container to end. Without "wait", who requests this has to kill it if it takes too long. */
 static void handle_stop(struct ocre_error *error)
 {
 	if (!pid) {
@@ -618,6 +673,7 @@ static void handle_request(struct client *client, const struct ocre_ipc_message 
 			break;
 		case OCRE_IPC_KILL:
 			handle_kill(&error);
+			wait_for_end(client, request, &error);
 			break;
 		case OCRE_IPC_PAUSE:
 			handle_pause(&error);
@@ -627,6 +683,7 @@ static void handle_request(struct client *client, const struct ocre_ipc_message 
 			break;
 		case OCRE_IPC_STOP:
 			handle_stop(&error);
+			wait_for_end(client, request, &error);
 			break;
 		default:
 			answer.error = OCRE_IPC_ERROR_UNKNOWN_REQUEST;
@@ -803,9 +860,13 @@ static int run(int client, bool boot)
 	while (step()) {
 		struct pollfd pfds[1 + OCRE_OUTPUT_PFDS] = {{.fd = messages, .events = POLLIN}};
 
+		int64_t next = check_waiting();
+
+		next = kill_time < next ? kill_time : next;
+		next = restart_time < next ? restart_time : next;
+
 		ocre_output_get_pfds(output, pfds + 1);
-		ocred_server_process(&server, pfds, 1 + OCRE_OUTPUT_PFDS,
-				     kill_time < restart_time ? kill_time : restart_time);
+		ocred_server_process(&server, pfds, 1 + OCRE_OUTPUT_PFDS, next);
 	}
 
 	if (server.listener >= 0) {

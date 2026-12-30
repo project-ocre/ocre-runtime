@@ -347,6 +347,45 @@ static void test_containers(void)
 	ASSERT_ANSWER("ok\nid=b\nimage=image.wasm\nstatus=stopped\ndetached=1", "containers\nid=b");
 }
 
+/* With "wait", the answer comes when the container has ended */
+static void test_stop_and_wait(void)
+{
+	struct worker worker;
+
+	ASSERT_ANSWER("ok\nid=a", "create\nimage=image.wasm\nid=a\ndetached=1");
+
+	struct fake_container *f = fake_last();
+
+	ASSERT_ANSWER("ok", "start\nid=a");
+	ASSERT_ERROR("failed", "'1x' is not a number of milliseconds", "stop\nid=a\nwait=1x");
+	ASSERT_ERROR("failed", "'-1' is not a number of milliseconds", "kill\nid=a\nwait=-1");
+	ASSERT_ERROR("failed", "'99999999999999999999' is not a number of milliseconds",
+		     "stop\nid=a\nwait=99999999999999999999");
+	ASSERT_ERROR("failed", "'' is not a number of milliseconds", "stop\nid=a\nwait=");
+	TEST_ASSERT_EQUAL_INT(0, f->stopped + f->killed);
+
+	/* It does not end by itself */
+
+	ASSERT_ANSWER("ok", "stop\nid=a\nwait=10");
+	TEST_ASSERT_EQUAL_INT(1, f->stopped);
+	TEST_ASSERT_EQUAL_INT(1, f->killed);
+	ASSERT_ANSWER("ok\nid=a\nimage=image.wasm\nstatus=stopped\ndetached=1", "containers\nid=a");
+	ASSERT_ERROR("not_running", "Container 'a' is not running", "stop\nid=a\nwait=10");
+
+	ASSERT_ANSWER("ok", "start\nid=a");
+	ASSERT_ANSWER("ok", "kill\nid=a\nwait=0");
+	ASSERT_ANSWER("ok\nid=a\nimage=image.wasm\nstatus=stopped\ndetached=1", "containers\nid=a");
+
+	/* The user is gone, so it is not killed anymore */
+
+	ASSERT_ANSWER("ok", "start\nid=a");
+	worker_start(&worker, execute_worker, "stop\nid=a\nwait=60000");
+	leave();
+	assert_worker_answer("ok", &worker);
+	TEST_ASSERT_EQUAL_INT(2, f->killed);
+	fake_exit(f, 0);
+}
+
 /* The files are the ones of the client, and who asked learns which container it is */
 static void test_start(void)
 {
@@ -801,6 +840,7 @@ int main(void)
 	RUN_TEST(test_create_settings);
 	RUN_TEST(test_create_errors);
 	RUN_TEST(test_containers);
+	RUN_TEST(test_stop_and_wait);
 	RUN_TEST(test_start);
 	RUN_TEST(test_start_and_keep);
 	RUN_TEST(test_start_detached);

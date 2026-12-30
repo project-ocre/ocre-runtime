@@ -274,6 +274,47 @@ int ocre_container_stop(struct ocre_container *container, struct ocre_error *err
 int ocre_container_kill(struct ocre_container *container, struct ocre_error *error);
 
 /**
+ * @brief Stop a container, and wait until it has ended
+ * @memberof ocre_container
+ *
+ * The same as ocre_container_stop(), but if the container takes too long, it is killed. This only is about the current
+ * run: if somebody else starts the container again after it has ended, nothing happens to the new run.
+ *
+ * If the wait is cancelled, the container is not killed anymore, but it was already asked to end.
+ *
+ * @param container A pointer to the container to stop
+ * @param timeout_ms How long the container has until it is killed, in milliseconds. With 0, it is killed directly after
+ * it was asked to end.
+ * @param cancel_fd A file descriptor to cancel the wait, as in ocre_container_wait(). -1 if this cannot be cancelled.
+ * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_RUNNING if it is not running. It is
+ * empty if this was cancelled
+ *
+ * @return Zero if it has ended, 1 if the wait was cancelled, negative on failure, also if the container was killed and
+ * has not ended #OCRE_KILL_TIMEOUT_MS later
+ */
+int ocre_container_stop_and_wait(struct ocre_container *container, int timeout_ms, int cancel_fd,
+				 struct ocre_error *error);
+
+/**
+ * @brief Forcefully terminate a container, and wait until it has ended
+ * @memberof ocre_container
+ *
+ * The same as ocre_container_kill(), but then the container can be removed or started again.
+ *
+ * @param container A pointer to the container to terminate
+ * @param cancel_fd A file descriptor to cancel the wait, as in ocre_container_wait(). -1 if this cannot be cancelled.
+ * @param[out] error Why it failed, or NULL if you do not need it. The same as in ocre_container_stop_and_wait()
+ *
+ * @return The same as ocre_container_stop_and_wait()
+ */
+int ocre_container_kill_and_wait(struct ocre_container *container, int cancel_fd, struct ocre_error *error);
+
+/** How long a container that was killed can take until it has ended, in milliseconds. A container that is a thread can
+ * take forever, for example if it is an AOT image that never calls a function of the system.
+ */
+#define OCRE_KILL_TIMEOUT_MS 10000
+
+/**
  * @brief Wait for a container to exit
  * @memberof ocre_container
  *

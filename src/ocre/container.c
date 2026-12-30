@@ -2649,21 +2649,19 @@ static int end_locked(struct ocre_container *container, int (*end)(void *runtime
 	return rc;
 }
 
-int ocre_container_end(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error)
+static int end_container_locked(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error)
 {
 	int ret = -1;
-
-	if (!container) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
-		return -1;
-	}
-
-	lock(container);
 
 	if (cancel_restart_locked(container)) {
 		ret = 0;
 	} else if (!is_running_or_paused(container)) {
 		set_status_error(error, container, OCRE_ERROR_NOT_RUNNING, "is not running");
+	} else if (!kill && container->stopped) {
+		/* It already got the signal, and a program does not expect a second one. It could be paused since. */
+
+		wait_until_ready_locked(container);
+		ret = continue_locked(container, error);
 	} else if (!kill && !container->runtime->stop) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' does not support stop", container->id);
 	} else {
@@ -2680,7 +2678,122 @@ int ocre_container_end(struct ocre_container *container, bool kill, bool by_user
 		ret = set_start_at_boot_locked(container, ocre_restart_at_boot(&container->restart, true, true), error);
 	}
 
+	return ret;
+}
+
+int ocre_container_end(struct ocre_container *container, bool kill, bool by_user, struct ocre_error *error)
+{
+	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
+		return -1;
+	}
+
+	lock(container);
+
+	const int ret = end_container_locked(container, kill, by_user, error);
+
 	unlock(container);
+
+	return ret;
+}
+
+/* Wait until the run of this waiter has ended. When the time is over, it is killed, except if it already was. Returns 1
+ * if this was cancelled.
+ */
+static int wait_for_end_locked(struct ocre_container *container, const struct waiter *waiter, bool killed,
+			       int timeout_ms, int cancel_fd, struct ocre_error *error)
+{
+	int64_t interval_ms = CANCEL_INTERVAL_MS;
+	int64_t deadline = ocre_now_ms() + timeout_ms;
+
+	while (!waiter->exited) {
+		/* Reading can call a function of the caller, which could use the container */
+
+		unlock(container);
+		const bool cancelled = is_cancelled(cancel_fd);
+		lock(container);
+
+		const int64_t now = ocre_now_ms();
+
+		/* cppcheck-suppress knownConditionTrueFalse ; another thread can change it while this one has no lock
+		 */
+		if (waiter->exited || cancelled) {
+			return waiter->exited ? 0 : 1;
+		}
+
+		if (now >= deadline && killed) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' was killed, but it has not ended yet",
+				       container->id);
+			return -1;
+		}
+
+		if (now >= deadline) {
+			/* If this fails, it has just ended */
+
+			end_container_locked(container, true, true, NULL);
+			killed = true;
+			deadline = ocre_now_ms() + OCRE_KILL_TIMEOUT_MS;
+			continue;
+		}
+
+		const int64_t next = cancel_fd < 0 || now + interval_ms > deadline ? deadline : now + interval_ms;
+		const int rc = wait_until_locked(container, next);
+
+		if (rc && rc != ETIMEDOUT) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to wait for container '%s'", container->id);
+			return -1;
+		}
+
+		interval_ms = 2 * interval_ms < LAST_CANCEL_INTERVAL_MS ? 2 * interval_ms : LAST_CANCEL_INTERVAL_MS;
+	}
+
+	return 0;
+}
+
+static int end_and_wait(struct ocre_container *container, bool kill, int timeout_ms, int cancel_fd,
+			struct ocre_error *error)
+{
+	if (error) {
+		*error = (struct ocre_error){0};
+	}
+
+	if (!container) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "There is no container");
+		return -1;
+	}
+
+	lock(container);
+
+	/* It can be removed before this thread runs again */
+
+	container->references++;
+
+	/* Before anything else: somebody could start it again as soon as it has ended */
+
+	struct waiter waiter = {.exited = !is_running_or_paused(container)};
+
+	if (!waiter.exited) {
+		/* cppcheck-suppress autoVariables ; it is not in the list anymore when this function returns */
+		LL_PREPEND(container->waiting, &waiter);
+	}
+
+	/* A runtime engine can return any number, but here 1 means that it was cancelled */
+
+	int ret = end_container_locked(container, kill, true, error) ? -1 : 0;
+
+	if (!ret) {
+		ret = wait_for_end_locked(container, &waiter, kill, timeout_ms, cancel_fd, error);
+	}
+
+	if (!waiter.exited) {
+		LL_DELETE(container->waiting, &waiter);
+	} else {
+		/* This frees the stack of its thread. On a device, the next container can need the memory. */
+
+		ocre_container_status_locked(container);
+	}
+
+	release_locked(container);
 
 	return ret;
 }
@@ -2701,6 +2814,17 @@ int ocre_container_kill(struct ocre_container *container, struct ocre_error *err
 	}
 
 	return ocre_container_end(container, true, true, error);
+}
+
+int ocre_container_stop_and_wait(struct ocre_container *container, int timeout_ms, int cancel_fd,
+				 struct ocre_error *error)
+{
+	return end_and_wait(container, false, timeout_ms, cancel_fd, error);
+}
+
+int ocre_container_kill_and_wait(struct ocre_container *container, int cancel_fd, struct ocre_error *error)
+{
+	return end_and_wait(container, true, OCRE_KILL_TIMEOUT_MS, cancel_fd, error);
 }
 
 /* Pause or unpause a container that has the status from, which then gets the status to */

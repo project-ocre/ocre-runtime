@@ -1169,11 +1169,159 @@ static void test_stop(void)
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->stopped);
 	TEST_ASSERT_EQUAL_INT(0, fake_last()->killed);
 
+	/* It already got the signal. Somebody has paused it since, and then it could not end. */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_pause(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(container, NULL));
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->stopped);
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->unpaused);
+	ASSERT_STATUS(RUNNING, container);
+
 	/* It decides to exit */
 
 	fake_exit(fake_last(), 2);
 	ASSERT_EXIT_CODE(2, container);
 	ASSERT_STATUS(STOPPED, container);
+}
+
+/* For the threads that stop a container and wait. The time is short enough for a test. */
+
+static int stop_timeout_ms;
+static int stop_cancel_fd;
+static struct ocre_error stop_error;
+
+static int stop_worker(void *arg)
+{
+	return ocre_container_stop_and_wait(arg, stop_timeout_ms, stop_cancel_fd, &stop_error);
+}
+
+static int kill_worker(void *arg)
+{
+	return ocre_container_kill_and_wait(arg, stop_cancel_fd, &stop_error);
+}
+
+/* Until the runtime engine was called. The other thread keeps the mutex from then on until it waits. */
+static void wait_for_count(atomic_int *count, int expected)
+{
+	while (*count < expected) {
+		usleep(1000);
+	}
+}
+
+static void test_stop_and_wait(void)
+{
+	struct worker stop;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	stop_timeout_ms = 60000;
+	stop_cancel_fd = -1;
+	worker_start(&stop, stop_worker, container);
+	wait_for_count(&f->stopped, 1);
+	fake_exit(f, 2);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&stop));
+	TEST_ASSERT_EQUAL_INT(0, f->killed);
+
+	/* The stack is free, also if nobody asks for the status. On a device, the next container can need the memory.
+	 */
+
+	TEST_ASSERT_EQUAL_INT(0, threads);
+	ASSERT_STATUS(STOPPED, container);
+
+	/* It does not want to end */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop_and_wait(container, 20, -1, &stop_error));
+	TEST_ASSERT_EQUAL_INT(1, fake_last()->killed);
+	TEST_ASSERT_EQUAL_INT(0, threads);
+	ASSERT_STATUS(STOPPED, container);
+
+	/* This is not a success, because nobody knows what the user expects */
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_stop_and_wait(container, 20, -1, &stop_error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_RUNNING, stop_error.code);
+	ocre_error_clear(&stop_error);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill_and_wait(container, -1, &stop_error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_RUNNING, stop_error.code);
+	ocre_error_clear(&stop_error);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_stop_and_wait(NULL, 20, -1, NULL));
+
+	/* The number of a runtime engine that fails must not look as if this was cancelled */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	fake.stop_result = fake.kill_result = 1;
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_stop_and_wait(container, 20, -1, &stop_error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_RUNNING, stop_error.code);
+	ocre_error_clear(&stop_error);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_kill_and_wait(container, -1, &stop_error));
+	TEST_ASSERT_EQUAL_INT(OCRE_ERROR_NOT_RUNNING, stop_error.code);
+	ocre_error_clear(&stop_error);
+	fake.stop_result = fake.kill_result = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill_and_wait(container, -1, &stop_error));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill_and_wait(container, -1, &stop_error));
+	TEST_ASSERT_EQUAL_INT(0, threads);
+	ASSERT_STATUS(STOPPED, container);
+}
+
+/* It ends, and somebody starts it again before the other thread could look. The new run must not be killed. */
+static void test_stop_and_wait_for_one_run(void)
+{
+	struct worker stop;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	stop_timeout_ms = 300;
+	stop_cancel_fd = -1;
+	worker_start(&stop, stop_worker, container);
+	wait_for_count(&f->stopped, 1);
+	fake_exit(f, 0);
+
+	while (ocre_container_start(container, NULL)) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&stop));
+	usleep(400000);
+	ASSERT_STATUS(RUNNING, container);
+	TEST_ASSERT_EQUAL_INT(0, fake_last()->killed);
+	finish_container(container, fake_last());
+}
+
+static void test_cancel_stop(void)
+{
+	int ends[2];
+	struct worker stop;
+	struct ocre_container *container = start_container("c");
+	struct fake_container *f = fake_last();
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+	stop_timeout_ms = 60000;
+	stop_cancel_fd = ends[0];
+
+	worker_start(&stop, stop_worker, container);
+	wait_for_count(&f->stopped, 1);
+	TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&stop));
+	TEST_ASSERT_NULL(stop_error.text);
+	ASSERT_STATUS(RUNNING, container);
+
+	/* Its thread takes some time after it was killed */
+
+	fake.ignores_kill = true;
+	worker_start(&stop, kill_worker, container);
+	wait_for_count(&f->killed, 1);
+	TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&stop));
+	fake.ignores_kill = false;
+
+	fake_exit(f, 0);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_wait(container, NULL, -1, NULL));
+	TEST_ASSERT_EQUAL_INT(1, f->killed);
+	close(ends[0]);
+	close(ends[1]);
 }
 
 static void test_stop_reports_failure(void)
@@ -1435,6 +1583,9 @@ int main(void)
 	RUN_TEST(test_kill_reports_failure);
 	RUN_TEST(test_kill_race_with_exit);
 	RUN_TEST(test_stop);
+	RUN_TEST(test_stop_and_wait);
+	RUN_TEST(test_stop_and_wait_for_one_run);
+	RUN_TEST(test_cancel_stop);
 	RUN_TEST(test_stop_reports_failure);
 	RUN_TEST(test_pause_and_unpause);
 	RUN_TEST(test_pause_failure_keeps_it_running);

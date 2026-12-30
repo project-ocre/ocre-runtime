@@ -660,81 +660,18 @@ static void test_stop(void)
 		ASSERT_REFUSED(invalid[i]);
 	}
 
-	/* It is only killed if it does not end in time */
+	ASSERT_ACCEPTED("stop c", "stop(c) ");
+	TEST_ASSERT_EQUAL_INT(10000, fake.stop_timeout_ms);
+	TEST_ASSERT_EQUAL_STRING("c\n", captured_stdout);
 
-	ASSERT_ACCEPTED("stop -t 60 c", "stop(c) ");
+	/* All the ways to write an option */
 
-	fake.ignores_stop = true;
-	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
-	ASSERT_ACCEPTED("stop -t 0 c", "stop(c) kill(c) ");
-	TEST_ASSERT_EQUAL_INT(0, fake.time_ms);
-
-	/* Exactly after this time, also if it does not look all the time */
-
-	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
-	ASSERT_ACCEPTED("stop -t 3 c", "stop(c) kill(c) ");
-	TEST_ASSERT_EQUAL_INT(3000, fake.time_ms);
-
-	/* The other ways to write an option */
-
-	fake.ignores_stop = false;
-	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
+	ASSERT_ACCEPTED("stop -t 3 c", "stop(c) ");
+	TEST_ASSERT_EQUAL_INT(3000, fake.stop_timeout_ms);
 	ASSERT_ACCEPTED("stop -t60 c", "stop(c) ");
-
-	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
-	ASSERT_ACCEPTED("stop -t 1 -- c", "stop(c) ");
-}
-
-static void test_kill_waits(void)
-{
-	int ends[2];
-	struct ocre_shell_io io = {.in = -1, .cancel = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
-	char *argv[] = {"ocre", "kill", "c", NULL};
-
-	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
-	fake.kill_delay_ms = 7000;
-	ASSERT_ACCEPTED("kill c", "kill(c) ");
-	TEST_ASSERT_EQUAL_INT(7000, fake.time_ms);
-
-	/* Also if "ocre stop" has to kill it */
-
-	fake.ignores_stop = true;
-	fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
-	ASSERT_ACCEPTED("stop -t 1 c", "stop(c) kill(c) ");
-	TEST_ASSERT_EQUAL_INT(15000, fake.time_ms);
-
-	/* It does not end. The first time, nobody can tell that this takes too long. The second time, the user has
-	 * done it.
-	 */
-
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
-	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
-
-	for (int i = 0; i < 2; i++) {
-		fake.kill_delay_ms = 1000000;
-		fake.time_ms = 0;
-		fake.calls[0] = '\0';
-		fake.containers[0].status = OCRE_CONTAINER_STATUS_RUNNING;
-
-		if (i) {
-			io.in = io.cancel = ends[0];
-			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
-		}
-
-		optind = 0;
-		capture_start();
-		int rc = ocre_shell(fake_context, &io, 3, argv);
-		capture_stop();
-
-		TEST_ASSERT_EQUAL_INT(i ? 130 : 1, rc);
-		TEST_ASSERT_EQUAL_STRING("kill(c) ", fake.calls);
-		TEST_ASSERT_EQUAL_STRING("", captured_stdout);
-		TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "has not ended yet"));
-		TEST_ASSERT_EQUAL_INT(i ? 0 : 10000, fake.time_ms);
-	}
-
-	close(ends[0]);
-	close(ends[1]);
+	TEST_ASSERT_EQUAL_INT(60000, fake.stop_timeout_ms);
+	ASSERT_ACCEPTED("stop -t 0 -- c", "stop(c) ");
+	TEST_ASSERT_EQUAL_INT(0, fake.stop_timeout_ms);
 }
 
 /* The user does not want to wait anymore. A container that is not detached ends too, as on Linux. */
@@ -751,6 +688,7 @@ static void test_cancel(void)
 		{"wait c", "wait(c) ", 1, 0},
 		{"logs -f c", "logs(c follow=1) ", 1, 0},
 		{"stop c", "stop(c) ", 1, 0},
+		{"kill c", "kill(c) ", 1, 0},
 		{"start c", "start(c) kill(c) wait(c) ", 1, 3000},
 		{"start c", "start(c) kill(c) wait(c) ", 2, 0},
 		{"run image", "start(random) kill(random) wait(random) ", 1, 3000},
@@ -760,24 +698,16 @@ static void test_cancel(void)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		int ends[2];
 		const char *command = cases[i].command;
-		const bool stop = !strcmp(command, "stop c");
+		const bool kill = !strcmp(command, "kill c");
 
 		fake_ocre_reset();
 		fake.cancelled = cases[i].times;
-		fake.ignores_stop = true;
 		fake.kill_delay_ms = 3000;
 		add_container("c", !strcmp(command, "start c") ? OCRE_CONTAINER_STATUS_EXITED
 							       : OCRE_CONTAINER_STATUS_RUNNING);
 
 		TEST_ASSERT_EQUAL_INT(0, pipe(ends));
 		TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
-
-		/* This one does not wait in the library */
-
-		if (stop) {
-			TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
-		}
-
 		cancel_fd = ends[0];
 		const int rc = run(command);
 		cancel_fd = -1;
@@ -790,7 +720,8 @@ static void test_cancel(void)
 		TEST_ASSERT_GREATER_OR_EQUAL_size_t(len, strlen(fake.calls));
 		TEST_ASSERT_EQUAL_STRING(cases[i].calls, fake.calls + strlen(fake.calls) - len);
 		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stdout, command);
-		TEST_ASSERT_EQUAL_STRING_MESSAGE("", captured_stderr, command);
+		TEST_ASSERT_EQUAL_STRING_MESSAGE(kill ? "Container 'c' was killed, but it has not ended yet\n" : "",
+						 captured_stderr, command);
 		TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].time_ms, fake.time_ms, command);
 	}
 
@@ -1910,7 +1841,6 @@ int main(void)
 	RUN_TEST(test_missing_value);
 	RUN_TEST(test_container_commands_in_each_status);
 	RUN_TEST(test_stop);
-	RUN_TEST(test_kill_waits);
 	RUN_TEST(test_cancel);
 	RUN_TEST(test_container_commands_report_failure);
 	RUN_TEST(test_container_commands_wrong_arguments);

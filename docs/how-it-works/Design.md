@@ -83,7 +83,7 @@ An Ocre container can be in one of the following states:
 - **Error**: The container was [kept](StateInformation.md#ocre-library) and cannot be used anymore, for example because its runtime engine is not in this version. It can only be removed. An error in the code of the container does not lead to this state, but to **Exited**, and its exit status is `OCRE_SIGNAL_ABORT`. And if a container cannot be started because of an internal error, for example without memory for its thread, `ocre_container_start()` fails and the state stays the same, so it can be started later.
 - **Unknown**: The container was removed, but somebody still holds a pointer to it, from `ocre_context_hold_container()`. Only its ID and its image can still be read.
 
-`ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. Both return before the container has ended, so use `ocre_container_wait()` before you remove it or start it again. After `ocre_container_stop()`, it is possible that it never ends, so wait for some time and then kill it.
+`ocre_container_stop()` asks the container to end, and `ocre_container_kill()` ends it immediately. Both return before the container has ended, so use `ocre_container_wait()` before you remove it or start it again. After `ocre_container_stop()`, it is possible that it never ends, so wait for some time and then kill it. `ocre_container_stop_and_wait()` does all of this, and `ocre_container_kill_and_wait()` kills and waits. Prefer these two if other threads or clients use the same container: they never touch a run that somebody else has started in the meantime.
 
 Both also work for a paused container: it continues, so that it can end.
 
