@@ -1243,21 +1243,24 @@ static void test_image_save(void)
 	TEST_ASSERT_EQUAL_INT(1, run(command));
 	TEST_ASSERT_EQUAL_STRING("Failed to save image: " FAKE_OCRE_REASON "\n", captured_stderr);
 	assert_file("a.tar", "the old file");
-	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-0"));
 	fake.result = 0;
 	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 	assert_file("a.tar", "content");
-	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-0"));
 
-	/* What has the temporary name is only removed, also if it is a link to something else */
+	/* Another one can save to the same file now. Its file could also be a link to something else. */
 
 	tmp_write("other", "of the user", 11);
-	TEST_ASSERT_EQUAL_INT(0, symlink("other", tmp_path("a.tar.partial")));
+	TEST_ASSERT_EQUAL_INT(0, symlink("other", tmp_path("a.tar.partial-0")));
+	tmp_write("a.tar.partial-1", "not complete", 12);
 	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
 	assert_file("a.tar", "content");
 	assert_file("other", "of the user");
-	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
+	assert_file("a.tar.partial-1", "not complete");
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-2"));
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a.tar.partial-0")));
 
 	/* The standard output, but not a terminal */
 
@@ -1271,7 +1274,7 @@ static void test_image_save(void)
 	fake.result = -1;
 	TEST_ASSERT_EQUAL_INT(1, run("save -o /dev/null a"));
 	TEST_ASSERT_EQUAL_INT(0, access("/dev/null", W_OK));
-	TEST_ASSERT_EQUAL_INT(-1, access("/dev/null.partial", F_OK));
+	TEST_ASSERT_EQUAL_INT(-1, access("/dev/null.partial-0", F_OK));
 	TEST_ASSERT_EQUAL_INT(1, run("save a"));
 
 	snprintf(command, sizeof(command), "save -o %s a", tmp_path("missing/a.tar"));
