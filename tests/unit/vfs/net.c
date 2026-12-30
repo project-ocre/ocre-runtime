@@ -281,17 +281,32 @@ void tearDown(void)
 
 /* Listens on 127.0.0.HOST, with a new port if it is 0 */
 
-static int listen_on(int host, int *port)
+/* Returns negative if somebody has this port */
+
+static int bind_to(int host, int port)
 {
-	struct sockaddr_in address = {
+	const struct sockaddr_in address = {
 		.sin_family = AF_INET,
 		.sin_addr.s_addr = htonl(INADDR_LOOPBACK - 1 + host),
-		.sin_port = htons(*port),
+		.sin_port = htons(port),
 	};
-	socklen_t len = sizeof(address);
 	int fd = __real_socket(AF_INET, SOCK_STREAM, 0);
 
-	TEST_ASSERT_EQUAL_INT(0, bind(fd, (struct sockaddr *)&address, len));
+	if (bind(fd, (const struct sockaddr *)&address, sizeof(address))) {
+		close(fd);
+		return -1;
+	}
+
+	return fd;
+}
+
+static int listen_on(int host, int *port)
+{
+	struct sockaddr_in address;
+	socklen_t len = sizeof(address);
+	int fd = bind_to(host, *port);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 	TEST_ASSERT_EQUAL_INT(0, listen(fd, 8));
 	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&address, &len));
 	*port = ntohs(address.sin_port);
@@ -1030,13 +1045,23 @@ static void test_dns(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
-/* A port that is free */
+/* A port that is free. Until the test uses it, the system must not give it to another program. So it is not one of
+ * those that the system chooses, which begin at 32768 on Linux.
+ */
 
 static int find_port(void)
 {
+	int fd;
 	int port = 0;
 
 	close(listen_on(1, &port));
+	port = 20000 + port % 10000;
+
+	while ((fd = bind_to(1, port)) < 0) {
+		TEST_ASSERT_LESS_THAN_INT(32768, ++port);
+	}
+
+	close(fd);
 
 	return port;
 }
