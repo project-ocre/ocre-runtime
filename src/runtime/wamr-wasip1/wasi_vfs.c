@@ -106,7 +106,6 @@ struct fd_entry_vfs {
 	enum ocre_vfs_type file_type;
 	uint64_t inode;
 	wasi_fdflags_t flags;
-	uint64_t offset;
 };
 
 struct wasi_vfs {
@@ -914,12 +913,12 @@ static wasi_errno_t end_transfer(wasm_exec_env_t exec_env, const struct iovec_ap
 
 /* offset is NULL to use the position of the file. Releases the entry. */
 
-static wasi_errno_t transfer_file(struct wasi_vfs *wasi, wasm_exec_env_t exec_env, struct fd_entry_vfs *entry,
+static wasi_errno_t transfer_file(wasm_exec_env_t exec_env, struct fd_entry_vfs *entry,
 				  const struct iovec_app *iovecs, uint32_t count, bool writing, const uint64_t *offset,
 				  uint32_t *done)
 {
 	bool nonblock = entry->flags & __WASI_FDFLAG_NONBLOCK;
-	uint64_t position = offset ? *offset : entry->offset;
+	uint64_t position = 0;
 	struct transfer transfer;
 	ssize_t rc = 0;
 	wasi_errno_t err = __WASI_ESUCCESS;
@@ -934,16 +933,20 @@ static wasi_errno_t transfer_file(struct wasi_vfs *wasi, wasm_exec_env_t exec_en
 		goto finish;
 	}
 
-	err = begin_transfer(exec_env, iovecs, count, writing, &transfer);
-	if (err) {
+	if (offset && *offset > INT64_MAX) {
+		err = __WASI_EINVAL;
 		goto finish;
 	}
 
-	if (writing && !offset && (entry->flags & __WASI_FDFLAG_APPEND) && entry->file_type == OCRE_VFS_REGULAR_FILE) {
-		struct ocre_vfs_stat st;
+	if (offset) {
+		position = *offset;
+	} else if (entry->file_type == OCRE_VFS_REGULAR_FILE) {
+		position = writing && (entry->flags & __WASI_FDFLAG_APPEND) ? OCRE_VFS_END : OCRE_VFS_POSITION;
+	}
 
-		rc = ocre_vfs_file_stat(entry->file, &st);
-		position = st.size;
+	err = begin_transfer(exec_env, iovecs, count, writing, &transfer);
+	if (err) {
+		goto finish;
 	}
 
 	if (writing && transfer.cut && entry->file_type == OCRE_VFS_SOCKET_DGRAM) {
@@ -974,17 +977,6 @@ static wasi_errno_t transfer_file(struct wasi_vfs *wasi, wasm_exec_env_t exec_en
 
 	*done = (uint32_t)rc;
 
-	if (!offset && entry->file_type == OCRE_VFS_REGULAR_FILE) {
-		pthread_mutex_lock(&wasi->lock);
-
-		struct fd_entry_vfs *current = find_fd_locked(wasi, entry->fd);
-		if (current && current->file == entry->file) {
-			current->offset = position + rc;
-		}
-
-		pthread_mutex_unlock(&wasi->lock);
-	}
-
 finish:
 	ocre_vfs_put(entry->file);
 
@@ -999,7 +991,7 @@ WASI_FUNCTION(fd_read,
 
 	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(wasi, exec_env, &entry, iovecs, count, false, NULL, done);
+			return transfer_file(exec_env, &entry, iovecs, count, false, NULL, done);
 		case KIND_DIRECTORY:
 			return __WASI_EISDIR;
 		case KIND_CLOSED:
@@ -1017,7 +1009,7 @@ WASI_FUNCTION(fd_write,
 
 	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(wasi, exec_env, &entry, iovecs, count, true, NULL, done);
+			return transfer_file(exec_env, &entry, iovecs, count, true, NULL, done);
 		case KIND_DIRECTORY:
 		case KIND_CLOSED:
 			return __WASI_EBADF;
@@ -1034,7 +1026,7 @@ WASI_FUNCTION(fd_pread, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct io
 
 	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(wasi, exec_env, &entry, iovecs, count, false, &offset, done);
+			return transfer_file(exec_env, &entry, iovecs, count, false, &offset, done);
 		case KIND_DIRECTORY:
 			return __WASI_EISDIR;
 		case KIND_CLOSED:
@@ -1052,7 +1044,7 @@ WASI_FUNCTION(fd_pwrite, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct i
 
 	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
-			return transfer_file(wasi, exec_env, &entry, iovecs, count, true, &offset, done);
+			return transfer_file(exec_env, &entry, iovecs, count, true, &offset, done);
 		case KIND_DIRECTORY:
 		case KIND_CLOSED:
 			return __WASI_EBADF;
@@ -1095,7 +1087,7 @@ WASI_FUNCTION(sock_recv, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct i
 
 	*out_flags = 0;
 
-	return transfer_file(wasi, exec_env, &entry, iovecs, count, false, NULL, done);
+	return transfer_file(exec_env, &entry, iovecs, count, false, NULL, done);
 }
 
 WASI_FUNCTION(sock_send, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct iovec_app *iovecs, uint32_t count,
@@ -1120,7 +1112,7 @@ WASI_FUNCTION(sock_send, (wasm_exec_env_t exec_env, wasi_fd_t fd, const struct i
 		return __WASI_ENOTSOCK;
 	}
 
-	return transfer_file(wasi, exec_env, &entry, iovecs, count, true, NULL, done);
+	return transfer_file(exec_env, &entry, iovecs, count, true, NULL, done);
 }
 
 /* Only to reserve the numbers before the container gets its first descriptor */
@@ -1205,8 +1197,10 @@ WASI_FUNCTION(fd_seek, (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_filedelta_t
 {
 	struct wasi_vfs *wasi = enter_wasi_vfs(exec_env);
 	struct fd_entry_vfs entry;
-	wasi_errno_t err = __WASI_ESUCCESS;
-	int64_t base = 0;
+	static const int positions[] = {[__WASI_WHENCE_SET] = SEEK_SET, [__WASI_WHENCE_CUR] = SEEK_CUR,
+					[__WASI_WHENCE_END] = SEEK_END};
+	uint64_t position = 0;
+	wasi_errno_t err;
 
 	switch (get_fd(wasi, fd, &entry)) {
 		case KIND_FILE:
@@ -1222,32 +1216,14 @@ WASI_FUNCTION(fd_seek, (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_filedelta_t
 		err = __WASI_EFAULT;
 	} else if (entry.file_type != OCRE_VFS_REGULAR_FILE) {
 		err = __WASI_ESPIPE;
-	} else if (whence == __WASI_WHENCE_CUR) {
-		base = (int64_t)entry.offset;
-	} else if (whence == __WASI_WHENCE_END) {
-		struct ocre_vfs_stat st;
-
-		err = to_wasi_errno(ocre_vfs_file_stat(entry.file, &st));
-		base = (int64_t)st.size;
-	} else if (whence != __WASI_WHENCE_SET) {
+	} else if (whence >= sizeof(positions) / sizeof(positions[0])) {
 		err = __WASI_EINVAL;
-	}
-
-	if (!err && (delta > 0 ? base > INT64_MAX - delta : base + delta < 0)) {
-		err = __WASI_EINVAL;
+	} else {
+		err = to_wasi_errno(ocre_vfs_seek(entry.file, delta, positions[whence], &position));
 	}
 
 	if (!err) {
-		pthread_mutex_lock(&wasi->lock);
-
-		struct fd_entry_vfs *current = find_fd_locked(wasi, fd);
-		if (current && current->file == entry.file) {
-			current->offset = (uint64_t)(base + delta);
-		}
-
-		pthread_mutex_unlock(&wasi->lock);
-
-		*new_offset = (uint64_t)(base + delta);
+		*new_offset = position;
 	}
 
 	ocre_vfs_put(entry.file);
@@ -1269,19 +1245,24 @@ WASI_FUNCTION(fd_tell, (wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_filesize_t 
 			return host_fd_tell(exec_env, fd, offset);
 	}
 
-	ocre_vfs_put(entry.file);
+	uint64_t position = 0;
+	wasi_errno_t err;
 
 	if (!is_valid(exec_env, offset, sizeof(*offset))) {
-		return __WASI_EFAULT;
+		err = __WASI_EFAULT;
+	} else if (entry.file_type != OCRE_VFS_REGULAR_FILE) {
+		err = __WASI_ESPIPE;
+	} else {
+		err = to_wasi_errno(ocre_vfs_seek(entry.file, 0, SEEK_CUR, &position));
 	}
 
-	if (entry.file_type != OCRE_VFS_REGULAR_FILE) {
-		return __WASI_ESPIPE;
+	if (!err) {
+		*offset = position;
 	}
 
-	*offset = entry.offset;
+	ocre_vfs_put(entry.file);
 
-	return __WASI_ESUCCESS;
+	return err;
 }
 
 /* Information */

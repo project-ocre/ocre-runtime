@@ -166,7 +166,7 @@ static void test_access(void)
 			TEST_ASSERT_EQUAL_INT(-EINVAL, read_at(file, data, width + 1, 0));
 			TEST_ASSERT_EQUAL_INT(-EINVAL, write_at(file, data, width, 1));
 			TEST_ASSERT_EQUAL_INT(-EINVAL, write_at(file, data, 1, 0));
-			TEST_ASSERT_EQUAL_INT(-EINVAL, write_at(file, data, width, UINT64_MAX));
+			TEST_ASSERT_EQUAL_INT(-EINVAL, write_at(file, data, width, (UINT64_C(1) << 63) + 1));
 		}
 
 		ocre_vfs_close(file);

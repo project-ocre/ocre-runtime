@@ -202,7 +202,7 @@ static void test_read_write(void)
 
 	/* These do not exist in the host */
 
-	TEST_ASSERT_EQUAL_INT(-EFBIG, ocre_vfs_read(file, buffer, 1, UINT64_MAX, false, NULL));
+	TEST_ASSERT_EQUAL_INT(-EFBIG, ocre_vfs_read(file, buffer, 1, UINT64_C(1) << 63, false, NULL));
 	TEST_ASSERT_EQUAL_INT(-EFBIG, ocre_vfs_write(file, buffer, 1, UINT64_C(1) << 63, false, NULL));
 	TEST_ASSERT_EQUAL_INT(-EFBIG, ocre_vfs_truncate(file, UINT64_MAX));
 
@@ -445,7 +445,7 @@ static void test_device(void)
 
 	/* The offset does not matter */
 
-	TEST_ASSERT_EQUAL_INT(4, ocre_vfs_write(file, "pong", 4, UINT64_MAX, false, NULL));
+	TEST_ASSERT_EQUAL_INT(4, ocre_vfs_write(file, "pong", 4, UINT64_C(1) << 63, false, NULL));
 	TEST_ASSERT_EQUAL_INT(4, read(master, buffer, sizeof(buffer)));
 	TEST_ASSERT_EQUAL_STRING("pong", buffer);
 
