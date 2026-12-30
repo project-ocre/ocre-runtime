@@ -58,6 +58,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc-arm-none-eabi \
     git \
     gperf \
+    jq \
     kconfig-frontends-nox \
     libcurl4-openssl-dev \
     libelf-dev \

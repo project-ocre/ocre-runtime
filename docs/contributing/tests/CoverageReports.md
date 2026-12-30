@@ -14,7 +14,7 @@ CI creates one report for each pull request, with all the systems together: chec
 
 A line counts as executed if it was executed on one of the systems. The tests of the OCI image, in QEMU and on the real boards are not in the report. What only they execute looks as if it had no test.
 
-Ocre needs other compile options for this, so the tests have their own builds. They use `gcov`, which is part of `gcc`, and [gcovr](https://gcovr.com). Both are in the [Devcontainers](../../building/Devcontainers.md). They do not use clang as the other tests on Linux do: its report only has one version of each function, but a function can be different on each system.
+Ocre needs other compile options for this, so the tests have their own builds. They use `gcov`, which is part of `gcc`, [gcovr](https://gcovr.com) and `jq`. All of them are in the [Devcontainers](../../building/Devcontainers.md). They do not use clang as the other tests on Linux do: its report only has one version of each function, but a function can be different on each system.
 
 ## Linux
 
@@ -38,6 +38,8 @@ make
 ```
 
 If the command was successful, the coverage report is inside `coverage` in the `build` directory. Open `coverage/index.html`. `coverage/summary.md` has the numbers of each file.
+
+You can run `make` again in the same directory. It only uses the data of the last run.
 
 `make coverage.json` runs the same tests, but only collects the data for the [report with the other systems](#one-report).
 
@@ -81,6 +83,8 @@ CI fails if there is a function that no test executes on any of the systems. The
 ```sh
 tests/coverage/report.sh check tests/coverage/build/coverage.json nuttx.json zephyr-suites.json zephyr-cli.json
 ```
+
+If a function has several versions with `#ifdef`, for example for NuttX and for Zephyr, each one needs a test.
 
 Add a test for each of them, or remove the function if nothing uses it. With the data of only some of the systems, it knows only the functions that these build, and it can fail for one that is only tested on another system. There is no limit for the lines and the branches.
 

@@ -24,7 +24,11 @@ function(add_coverage_tests name directory target)
     get_property(previous GLOBAL PROPERTY OCRE_COVERAGE_TESTS)
     list(TRANSFORM previous APPEND -configure)
 
+    # gcc adds to the counts of the last time. So remove them, and run all the tests again. Otherwise, a function would
+    # still count as executed after its test is gone.
     add_custom_target(${name}-configure
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${name}
+        COMMAND find ${name} ( -name *.gcda -o -name *.testpass ) -delete
         COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_LIST_DIR}/../${directory} -B ${name}
             -DCMAKE_C_COMPILER=${COVERAGE_COMPILER} -DCMAKE_C_FLAGS=${COVERAGE_C_FLAGS}
             -DCMAKE_EXE_LINKER_FLAGS=${COVERAGE_LINKER_FLAGS} -DSANITIZER=OFF
