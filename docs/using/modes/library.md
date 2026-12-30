@@ -29,7 +29,7 @@ Your application calls the functions of the library, for example to create a con
 | Start at boot | Your code asks for it, with [one function](../../building/application/ContainerLifetime.md#containers-after-a-restart) |
 | When the application ends | All the containers end too |
 | After a restart of the application or the device | The images are still there. The containers are gone, if you do not [keep them](../../building/application/ContainerLifetime.md#containers-after-a-restart) with an option of the build |
-| [Images](../../building/application/OcreLibrary.md#images) | Your code downloads or loads them. Creating a container never downloads anything |
+| [Images](../../building/application/OcreLibrary.md#images) | Your code pulls or loads them. Creating a container never downloads anything |
 | Output of a container | By default, it goes to the standard output and the standard error of your application. You can choose other files. If the build has logs in RAM, which is possible on NuttX and Zephyr, the output of a detached container only goes there |
 | Messages of Ocre | On Linux and NuttX, they go to the standard error of your application. On Zephyr, they are in its log |
 

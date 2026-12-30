@@ -59,7 +59,7 @@ docker exec -i ocre ocre load < hello.tar
 docker exec ocre ocre run hello:1.0
 ```
 
-With `ocre load URL`, the image is downloaded by Ocre, and not by Docker. For a web server on your own computer, the address is `host.docker.internal` in Docker Desktop, and `host.containers.internal` in Podman.
+An image from a registry is downloaded by Ocre, and not by Docker. For a registry or a web server on your own computer, the address is `host.docker.internal` in Docker Desktop, and `host.containers.internal` in Podman.
 
 To remove everything, also the containers of Ocre:
 
@@ -109,7 +109,7 @@ ocre -H ~/ocre/run/ocre.sock ps
 - **The user must be the same.** `ocre` only trusts a daemon that runs as your own user, or as root. This is why there is `--user`, and why the state is in a directory of yours. With Podman without root, use `--userns keep-id:uid=1000,gid=1000` instead of `--user`.
 - **Mount the directory of the socket,** and not the socket. The daemon creates a new one each time that it starts.
 - **The paths are the ones in the OCI container.** With `ocre run -v /path:/data`, the daemon looks for `/path` there, and not on your computer. In the example, `~/ocre/data` has the same path on both sides, so it does not matter.
-- **The daemon does the downloads.** So `ocre load URL` uses the proxy and the certificates of the [OCI container](#network), and `localhost` is not your computer.
+- **The daemon does the downloads.** So `ocre pull` uses the proxy and the certificates of the [OCI container](#network), and `localhost` is not your computer.
 
 ## Run it as a service
 
@@ -195,7 +195,7 @@ docker exec ocre ocre run -d -n web -k networking ghcr.io/user/web:1.0
 
 They share this network, so only one of them can use each port.
 
-`ocre load` accepts the servers with a certificate of a public authority. For your own authority, mount a file with its certificate, which replaces all the others: `-v /path/to/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro`. For a proxy, set `-e https_proxy=http://proxy.example.com:3128`.
+`ocre pull` accepts the servers with a certificate of a public authority. For your own authority, mount a file with its certificate, which replaces all the others: `-v /path/to/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro`. For a proxy, set `-e https_proxy=http://proxy.example.com:3128`.
 
 ## An image with your programs
 

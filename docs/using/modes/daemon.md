@@ -107,7 +107,7 @@ What it does depends on the command:
 | `ocre attach` with an input that is not a terminal, and `ocre logs -f` | Only stop showing the output |
 | `ocre wait` | Stops waiting, and the container keeps running |
 | `ocre stop` | Stops waiting. The container was asked to end, but if it takes too long, nobody kills it |
-| `ocre load` | Cancels it. Nothing of the image is left, except if Ocre had already read all of it. Check it with `ocre images` |
+| `ocre pull`, and `ocre load` | Cancels it. Nothing of the image is left, except if Ocre had already read all of it. Check it with `ocre images` |
 | Any other | Ends the command |
 
 If this kills the container, you get the shell back when it has ended. If this takes too long, press Ctrl-C again. In all the other cases, you get the shell back at once. This is the same if the command is a part of a pipeline, such as `ocre logs -f web | cat`. The exit status is 130, but not always for `ocre attach`.
@@ -161,7 +161,7 @@ On another terminal, run the client:
 
 The commands are the ones in the page of [`ocre`](../cli/ocre.md). Just replace `ocre` with `./src/programs/daemon/ocre`.
 
-The build does not include any images. [Load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
+The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
 
 ## Your own programs
 

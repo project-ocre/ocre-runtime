@@ -13,7 +13,7 @@ There are two ways. The result is the same kind of image:
 |---|---|---|
 | What it needs | Python 3.8 or newer | Docker with buildx, or Podman |
 | Writes the settings that fit a board by default | Yes, for example without compression | With an option |
-| Checks the program, and what the image needs | Yes | No. A mistake is found when the image is loaded |
+| Checks the program, and what the image needs | Yes | No. A mistake is found when the image is pulled or loaded |
 | The same files always make the same image | Yes, except with gzip and another version of zlib | No, because the time is in it |
 | Compiles the program too | No | Possible |
 
@@ -162,7 +162,7 @@ ocre load hello.tar
 | `-f Containerfile` | The name of the file. Without it, Docker only looks for a `Dockerfile` |
 | `--platform wasip1/wasm` | The [platform](ImageFormat.md#platform). Without it, the image would be for Linux, and Ocre refuses it |
 | `--provenance=false` | Without it, some builders add a record about the build, as one more entry of the image. Ocre ignores it, but it needs space |
-| `compression=uncompressed` | A board needs less memory to load the image, and can save it |
+| `compression=uncompressed` | A board needs less memory to pull or load the image, and can save it |
 | `name=...` | The name of the image in the file |
 
 Or with Podman:
@@ -250,7 +250,7 @@ With `clang -mcpu=lime1`, the program uses more instructions of WebAssembly, and
 
 ## Push it to a registry
 
-`ocre` itself cannot push an image. `ocre-image` pushes the file that it has built. The name of the image must begin with the registry, and you have to [log in](#log-in-to-push) before:
+`ocre` itself cannot push an image: it only downloads them. `ocre-image` pushes the file that it has built. The name of the image must begin with the registry, and you have to [log in](#log-in-to-push) before:
 
 ```sh
 ocre-image push hello.tar
@@ -264,7 +264,7 @@ ocre-image push hello.tar ghcr.io/user/hello:1.0 ghcr.io/user/hello:latest
 
 The file can also come from Docker, Podman, skopeo or `ocre save`. For a registry without https, add `--plain-http`. The page of the command has [the errors](../using/cli/ocre-image.md#if-ocre-image-push-fails).
 
-A new package on GitHub can be private. Then make it public in its settings, so that everybody can download it without a password. [Get an image from a registry](../using/Images.md#get-an-image-from-a-registry) explains how it comes to Ocre.
+A new package on GitHub can be private. Then make it public in its settings, so that everybody can pull it without a password.
 
 With Docker, `docker buildx build --push` also works. Replace the option `--output` with `--output type=registry,compression=uncompressed,name=ghcr.io/user/hello:1.0`.
 
@@ -279,6 +279,8 @@ There are three ways to give `ocre-image push` your user and password:
 | [The token of the workflow](#in-github-actions) | In GitHub Actions |
 
 For `ghcr.io`, the user is your name on GitHub, and the password is a token with the permission `write:packages`, and not the password of your account.
+
+`ocre login` is not for this. It saves a password for `ocre pull`, which should only be able to read.
 
 #### With Docker or Podman
 
@@ -313,6 +315,63 @@ steps:
     env:
       TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+## Sign an image
+
+With a signature, a user can be sure that the image comes from you. [Only run signed images](../using/Images.md#only-run-signed-images) explains how Ocre checks it.
+
+First create a key pair, once. This asks for a new password:
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes256 -out release.key
+openssl pkey -in release.key -pubout -out release.pem
+```
+
+`release.key` is the private key. Keep it secret, and keep a copy: without it, you cannot sign new versions for the devices that trust it. `release.pem` is the public key, for everybody who should trust your images.
+
+Then sign the image when you build it, and push both:
+
+```sh
+ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key release.key hello.wasm
+ocre-image push hello.tar
+```
+
+- `ocre-image` never reads the private key. It gives the name of the file to `openssl`, which asks for the password.
+- With `--sign-with cosign`, it uses the program `cosign` instead. Then `--sign-key` can also be the address of a key in a cloud or on a USB device, as `cosign` accepts it.
+- The signature is for the digest. After each change of the image, sign it again.
+
+An image that is already in a registry, for example one that you built with Docker, can be signed with [cosign](https://github.com/sigstore/cosign) 3. Use the digest, and not the tag:
+
+```sh
+openssl pkey -in release.key -out plain.key
+cosign import-key-pair --key plain.key --output-key-prefix release-cosign
+rm plain.key
+cosign sign --key release-cosign.key --use-signing-config=false --tlog-upload=false ghcr.io/user/hello@sha256:DIGEST
+```
+
+The first three commands are only needed once: `cosign` has its own format for a key with a password, so it needs the key without one for a moment. The two options of the last one mean that there is no entry in a public log, which a key of your own does not need.
+
+The images in `ghcr.io/project-ocre/samples` are not signed yet.
+
+## A registry for tests
+
+To try an image on a board, you do not need a real registry. `ocre-image` can be one, for the images in one or more files:
+
+```sh
+ocre-image serve hello.tar
+```
+
+It prints the commands for the board, with the address of your computer, and runs until you press Ctrl-C:
+
+```text
+ocre pull --plain-http 192.168.1.10:5000/user/hello:1.0
+```
+
+The name is the one of the image, with your computer as the registry. The [options](../using/cli/ocre-image.md#ocre-image-serve) choose another port or address. Everybody in the network can read the images, but nobody can change them.
+
+Docker can pull from it too. If it says `server gave HTTP response to HTTPS client`, add the address to `insecure-registries` in its `daemon.json`.
+
+To load the file without a registry, a [web server](../using/Images.md#to-a-device) is enough.
 
 ## Run it in other programs
 

@@ -26,7 +26,7 @@ On Linux, there is no firmware. Use the [daemon](../../using/modes/daemon.md) or
 
 Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre has this sample ready to flash, in one `.zip` file for each system and board: `ocre-firmware-VERSION-SYSTEM-BOARD.zip`. Its `README.txt` explains how to flash it.
 
-It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre load` works with https:
+It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre pull` works with the usual registries:
 
 | Authority | Certificates | For example, who uses it |
 |-----------|--------------|--------------------------|
@@ -42,7 +42,7 @@ The list is in `src/samples/firmware/certificates.conf`. It is not the complete 
 
 | Trusted | Flash | Heap during a download |
 |---------|-------|------------------------|
-| Two, as for [GitHub](../boards/zephyr/pico_plus2_w.md#download-from-github) | 3 KB | 4 to 6 KB |
+| Two, as for [`ghcr.io`](../boards/zephyr/pico_plus2_w.md#download-from-a-registry) | 3 KB | 4 to 6 KB |
 | The list of the release | 17 KB | 26 to 29 KB |
 | The complete list of Mozilla | 222 KB | 326 KB or more |
 
@@ -118,7 +118,7 @@ For more information about build customization, please refer to the [NuttX build
 
 ### https with NuttX
 
-The downloads always support http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
+The downloads always support http. For https, which almost all the registries need, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
 
 - **For the simulator and QEMU,** you do not have to choose any. The build takes the [list of a release](#the-firmware-of-a-release), without the files that your computer does not have, and says it at its end. If you choose some, it only takes yours.
 - **For a real board,** choose them, because each one needs memory during a download.
@@ -180,7 +180,7 @@ west flash --hex-file build/zephyr/merged.hex
 
 For the ESP32-S3, use `west flash --bin-file build/zephyr/merged.bin`.
 
-After this, `west flash` is enough. Without preloaded images, flash only the firmware, and download the images with `ocre load`.
+After this, `west flash` is enough. Without preloaded images, flash only the firmware, and download the images with `ocre pull`.
 
 If you update the firmware without its storage partition, for example with `west flash`, the containers stay. `merged.hex` replaces the storage partition, so then all the containers are gone.
 
@@ -205,7 +205,7 @@ For more information about build customization, please refer to the [Zephyr buil
 
 ### https with Zephyr
 
-The downloads always support http. For https, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
+The downloads always support http. For https, which almost all the registries need, the firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS`, which is enabled for all the boards of this sample, and the certificates of the authorities that you trust. Without them, all the downloads with https fail.
 
 - **For the simulator and QEMU,** you do not have to choose any. The build takes the [list of a release](#the-firmware-of-a-release), without the files that your computer does not have, and says it after the configuration. If you choose some, it only takes yours.
 - **For a real board,** choose them, because each one needs memory during a download.
@@ -259,7 +259,14 @@ cat:latest          84bf32fd1ecb  wasip1/wasm  12 KB  1970-01-01
 hello-world:latest  8632daf513a6  wasip1/wasm  19 KB  1970-01-01
 ```
 
-If there are no images, [build one](../../containers/BuildingImages.md#convert-a-compiled-wasm-file), and [bring it to the device](../../using/Images.md#to-a-device).
+If there are no images, download one, and give it [this short name](../../using/Images.md#give-a-long-name-a-short-one). This needs https in the firmware:
+
+```
+ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+ocre image tag ghcr.io/project-ocre/samples/hello-world:0.9 hello-world
+```
+
+[Images](../../using/Images.md) has all the ways to get an image.
 
 Start a container with the `hello-world` image:
 

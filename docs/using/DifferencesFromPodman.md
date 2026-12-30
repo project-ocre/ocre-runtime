@@ -11,21 +11,20 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## In short
 
-- The images have the same format. But the program in them is WebAssembly, and not a program for Linux.
+- The images have the same format, and come from the same registries. But the program in them is WebAssembly, and not a program for Linux.
 - The files of an image are not a system: there is no shell, no `/bin` and no `/etc`. An image has one program.
 - An image can say what it [needs](Images.md#what-an-image-needs). Ocre checks this before the container is created.
 - A container has nothing from outside: no network, no files and no environment of the host, until you give it.
 - Ocre never completes a name with a registry.
-- Ocre does not download from a registry yet. [Another program](Images.md#get-an-image-from-a-registry) does this.
 
 ## What an image can contain
 
 | | Podman | Ocre | What to do |
 |---|---|---|---|
-| Platform | `linux/amd64`, `linux/arm64` and others | `wasip1/wasm`, `wasip1/wasm/lime1`, and [compiled programs](../containers/ImageFormat.md#aot) for the processor. `linux/...` is refused | Build the program for `wasip1/wasm` |
+| Platform | `linux/amd64`, `linux/arm64` and others | `wasip1/wasm`, `wasip1/wasm/lime1`, and [compiled programs](../containers/ImageFormat.md#aot) for the processor. `linux/...` is refused before the download | Build the program for `wasip1/wasm` |
 | A component (WASI preview 2) | `crun` decides | Refused | Build a module, with the target `wasm32-wasip1` |
 | An image of `FROM alpine` or another system | Usual | Refused, because its platform is `linux/...` and its program is not WebAssembly | Use `FROM scratch` |
-| Programs in an image | Any number, and one can start another one | Any number, but only the one of `ENTRYPOINT` or `CMD` runs | Make an image for each program |
+| Programs in an image | Any number, and one can start another one | Any number, but a container only runs one | Create a container for each program, with `--entrypoint` |
 | Other files in an image | Yes | Yes, at most 4096 on Linux and 256 on a board | |
 | Layers with zstd | Yes | Refused | `compression=gzip`, or `uncompressed` for boards |
 | Layers with gzip | Usual | Yes. On a board, they need more memory, and cannot be saved | `compression=uncompressed` |
@@ -37,8 +36,9 @@ The tables say `Podman` for both, except where Docker does something else.
 
 | | Podman | Ocre | What to do |
 |---|---|---|---|
-| `CMD` and arguments of `run` | The arguments replace `CMD`. Without `ENTRYPOINT`, the first one is the program | The arguments replace `CMD`. Without `ENTRYPOINT`, they are an error | Use `ENTRYPOINT` for the program |
-| `ENTRYPOINT` | `--entrypoint` replaces it | There is no such option | Make an image for each program |
+| `CMD` and arguments of `run` | The arguments replace `CMD`. Without `ENTRYPOINT`, the first one is the program | The same | |
+| `ENTRYPOINT` | `--entrypoint` replaces it, and `CMD` is then ignored | The same | |
+| `--entrypoint` with a list in JSON | Possible, to give arguments too | One word, as in Docker | Write the arguments after the name of the image |
 | A program without a `/` | Looked for in the directories of `PATH` | It is relative to `WORKDIR` | Write the complete path |
 | `ENV` | `-e` replaces it | The same | |
 | `-e NAME` without a value | Takes it from the host | An error. It must be `-e NAME=VALUE` | `-e NAME="$NAME"` |
@@ -93,7 +93,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 | | Podman | Ocre | What to do |
 |---|---|---|---|
-| `run hello`, and there is no such image | Docker: downloads `docker.io/library/hello`. Podman: asks, or looks in a list of registries | An error, with an explanation | Load the image first |
+| `pull hello` | Docker: `docker.io/library/hello`. Podman: asks, or looks in a list of registries | An error, with an explanation | Write the full name |
 | `docker.io/hello` | The same as `docker.io/library/hello` | Refused, and the message has the right name | `docker.io/library/hello` |
 | The name of an image that was built or loaded as `hello:1.0` | Podman: `localhost/hello:1.0`. Docker: `docker.io/library/hello:1.0` in its files | `hello:1.0`. The two others are found too, if they are here | |
 | An image that `ocre-image` or `ocre save` has written with the name `hello:1.0` | Podman: `localhost/hello:1.0`. Docker: loads it, but does not find it | `hello:1.0` | For Docker, use a full name |
@@ -103,7 +103,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## Commands
 
-These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `ps`, `rm`, `logs`, `attach`, `images`, `load`, `save`, `volume ls` and `volume rm`.
+These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `ps`, `rm`, `logs`, `attach`, `images`, `pull`, `load`, `save`, `volume ls` and `volume rm`.
 
 | | Podman | Ocre | What to do |
 |---|---|---|---|
@@ -118,8 +118,6 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `ps --format`, `images --format` | A template | There is no such option | [`--porcelain`](cli/ocre.md#output-for-programs) |
 | `images -q` | Prints the IDs | Prints the names, or the digest if an image has none | |
 | `build` | Builds an image | There is no such command | [`ocre-image build`](cli/ocre-image.md), or `podman build` |
-| `pull` | Downloads an image from a registry | There is no such command yet, and `run` and `create` do not download either | [Get the image as a file](Images.md#get-an-image-from-a-registry), then `ocre load` |
-| `login`, `logout` | For a registry | They do not exist | The ones of the program that downloads |
 | `push` | Sends an image to a registry | There is no such command | [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `podman push` |
 | `exec` | Runs another program in the container | There is no such command, because an image has only one program | |
 | `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |
@@ -128,10 +126,14 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same | |
 | `--memory`, `--cpus` and other limits | Yes | They do not exist | The [program itself](../containers/WritingContainers.md#memory) can have a maximum memory |
 
-### Load and save
+### Pull, load and save
 
 | | Podman | Ocre | What to do |
 |---|---|---|---|
+| `pull` for another platform | `--platform` | The same. There is only one platform of an image at a time | |
+| `--pull` of `run` and `create` | `missing`, `always`, `never`. Podman also has `newer` | `missing`, `always`, `never` | |
+| `--pull always`, and the registry does not answer | An error | The same | |
+| A registry without https | Podman: `--tls-verify=false`. Docker: in its configuration | `ocre pull --plain-http`. `run` and `create` do not have it | |
 | `load` for another platform | There is no such option | `--platform`. There is only one platform of an image at a time | |
 | `load` from a URL | Podman: with `-i URL`. Docker: not possible | `ocre load URL`, with http and https | |
 | `load` of a file with a layer that is not compressed | Yes | The same | |
@@ -141,9 +143,19 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `save` in the format of OCI | Podman: only with `--format oci-archive` | Always | |
 | The digest after `save` | Podman: another one, except with `--uncompressed` for an image that is not compressed. Docker: the same | Always the same. On a board, an image that was compressed cannot be saved | `compression=uncompressed` |
 
-## Signatures
+## Registries and signatures
 
-Ocre does not check signatures yet, and `ocre save` does not keep them. If you need them, check the image with another program, such as `cosign`, before you load it.
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| `login` | `-u`, `-p`, `--password-stdin` | `-u` and `--password-stdin`. There is no `-p`, because others can see it | |
+| Where the login is saved | Podman: `$XDG_RUNTIME_DIR/containers/auth.json`. Docker: `~/.docker/config.json` | `auth.json` in the working directory, in the same format. On Linux, the two others are read too | |
+| Programs for passwords, `credHelpers` | Yes | No | `ocre login` |
+| Mirrors, http, and certificates of a registry | Podman: `registries.conf` and `certs.d`. Docker: `daemon.json` and `certs.d` | The file [`registries`](Images.md#certificates-mirrors-and-http), and `/etc/containers/certs.d` on Linux | |
+| A list of registries for names without one | Podman: `unqualified-search-registries` | There is none | Write the full name |
+| Signatures | Podman: `policy.json`. Docker: with other programs | Of `cosign`, with [public keys](Images.md#only-run-signed-images) in a directory | |
+| Signatures with an account and the public log of Sigstore | Podman: yes | No, only with a key pair | `cosign sign --key` |
+| Without any setting | Everything is accepted | The same | |
+| The signature after `save` | Lost | Kept | |
 
 ## Run the same image in both
 

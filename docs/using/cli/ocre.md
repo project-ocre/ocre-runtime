@@ -72,12 +72,15 @@ ocre [-v] COMMAND [ARG...]
 | [`ocre container ps`](#ocre-container-ps) | `ocre ps` | Lists the containers |
 | [`ocre container rm`](#ocre-container-rm) | `ocre rm` | Removes a container |
 | [`ocre image ls`](#ocre-image-ls) | `ocre images` | Lists the images |
+| [`ocre image pull`](#ocre-image-pull) | `ocre pull` | Downloads an image from a registry |
 | [`ocre image load`](#ocre-image-load) | `ocre load` | Loads an image from a file or a URL |
 | [`ocre image save`](#ocre-image-save) | `ocre save` | Saves an image to a file |
 | [`ocre image inspect`](#ocre-image-inspect) | | Shows what an image is, and what it needs |
 | [`ocre image tag`](#ocre-image-tag) | | Gives an image another name, such as a short one |
 | [`ocre image rm`](#ocre-image-rm) | | Removes an image |
 | [`ocre image prune`](#ocre-image-prune) | | Removes the images that nobody uses |
+| [`ocre login`](#ocre-login) | | Saves the password for a registry |
+| [`ocre logout`](#ocre-logout) | | Removes it |
 | [`ocre volume ls`](#ocre-volume-ls) | | Lists the volumes |
 | [`ocre volume rm`](#ocre-volume-rm) | | Removes a volume |
 | [`ocre boot`](#ocre-boot) | | For the service of the system: starts the containers <!-- only: daemonless --> |
@@ -161,6 +164,7 @@ Options:
   -i                       Keeps the input of a detached container open, for 'attach'
   -n CONTAINER_ID          Specifies a container ID
   -r RUNTIME               Specifies the runtime engine to use
+  --entrypoint PROGRAM     Runs another program of the image
   -v VOLUME:MOUNTPOINT[:ro]
                            Adds a volume to be mounted into the container
   -v /ABSPATH:MOUNTPOINT[:ro]
@@ -174,11 +178,12 @@ Options:
                            on-failure[:MAX_RETRIES], always or unless-stopped.
                            Needs '-d', and cannot be used with '--rm'
   --no-need NAME           Ignores something that the image needs, or 'all'
+  --pull POLICY            Downloads the image: missing (default), always or never
 ```
 
 Options '-v', '-D', '-e', '-k', and '--no-need' can be supplied multiple times.
 
-`IMAGE` is the [name of an image](../Images.md#names), such as `ghcr.io/user/hello:1.0`, or its digest. It must be here already: [load it](#ocre-image-load) first. `ARG` replaces the default arguments of the image. This is not possible if the image has [only `CMD`](../../containers/ImageFormat.md#entrypoint-and-cmd).
+`IMAGE` is the [name of an image](../Images.md#names), such as `ghcr.io/user/hello:1.0`, or its digest. If it is not here, it is [downloaded](../Images.md#download-an-image). `ARG` replaces the default arguments of the image. If the image has [only `CMD`](../../containers/ImageFormat.md#entrypoint-and-cmd), the first `ARG` is the program, as in Docker.
 
 | Option | More about it |
 |--------|---------------|
@@ -187,8 +192,10 @@ Options '-v', '-D', '-e', '-k', and '--no-need' can be supplied multiple times.
 | `-k` | `filesystem`, `networking` or `ocre:shared_heap`. [Capabilities](../../containers/WritingContainers.md#capabilities) explains them. The container is not created with `ocre:api`, which older versions had: [use virtual files](../../containers/FromOcreApi.md) instead.<!-- only: nuttx, zephyr --> It is also not created with `ocre:shared_heap`, if the build does not have it.<!-- end --> Any other one that does not exist is ignored without an error |
 | `-e` | The text must have a `=`. It replaces a variable of the image with the same name |
 | `-r` | Without it, Ocre [chooses the runtime engine](../../containers/ImageFormat.md#the-runtime-engine) for the image. The built-in one is `wamr/wasip1`, which runs WebAssembly. There are only others if the program has a [custom runtime engine](../../building/application/CustomRuntime.md) |
+| `--entrypoint` | The path of the program in the image, such as `/other.wasm`. It replaces `ENTRYPOINT`, and then the default arguments of the image are not used either. Its own arguments come after the name of the image. [The program and its arguments](../../containers/ImageFormat.md#entrypoint-and-cmd) has examples |
 | `--rm` | The container is also removed if it fails to start. `container wait` only tells how it ended if it was already waiting when the container exited |
 | `--no-need` | Ocre does not check this [need](../Images.md#what-an-image-needs) of the image, and does not mount anything for it by itself. `ocre image inspect` shows the names |
+| `--pull` | `missing` downloads the image if it is not here, `always` asks the registry each time, and `never` does not download anything. An image with a [local name](../Images.md#full-names-and-local-names) is never downloaded |
 
 On Linux, the user that runs the container must be allowed to read the source of `-v`, and to enter it. Otherwise the container is not created, and the command tells which user cannot read which directory. This is checked again each time that the container starts. <!-- only: daemon -->With the daemon of the package, this user is [`ocre`](../Packages.md#mount-a-directory).<!-- end -->
 
@@ -440,33 +447,31 @@ When called without arguments, lists all images. When called with an image, show
 
 In a script, use [`--porcelain`](#output-for-programs).
 
-### ocre image load
+### ocre image pull
 
-Loads one or more images from a file with the image layout of OCI, and prints a line for each one, such as `Loaded hello:1.0`.
+Downloads an image from a registry to the local storage, and prints its digest.
 
-Usage: `ocre image load [-t NAME] [--platform PLATFORM] [FILE|URL]`
+Usage: `ocre image pull [--plain-http] [--platform PLATFORM] NAME`
 
 Options:
 
-- `-i FILE`: The same as `FILE`, as in Docker.
-- `-t NAME`: The name for the image, instead of the one in the file. Only for a file with one image.
-- `--platform PLATFORM`: Stores the program for another platform, such as `wasip1/arm/v8m`, to save it for another device. If the image is already here with another program, this is refused: remove the image first.
+- `--plain-http`: Uses http and not https. Without it, only `localhost` and the addresses that begin with `127.` use http.
+- `--platform PLATFORM`: Downloads the program for another platform, such as `wasip1/arm/v8m`, to save it for another device. If the image is already here with another program, this is refused: remove the image first.
 
-Without a file, it reads the standard input, except if this is a terminal. With `http://` or `https://`, it downloads the file. [Load an image from a file](../Images.md#load-an-image-from-a-file) says which programs make such files.
+The name must be a [full name](../Images.md#full-names-and-local-names), such as `ghcr.io/user/hello:1.0`. If the image is already here, this only checks if the tag has moved, and downloads what is new. [Download an image](../Images.md#download-an-image) explains what happens with the old version, and with the space.
 
-With the daemon, `ocre` opens the file, so it is on your computer, and your own permissions count. But a URL is downloaded by the daemon. <!-- only: daemon -->
+With https, the certificate of the server and its name are always verified, and there is no option to disable this. Use https if you do not trust the network, because with http anybody in it can change the image.
 
-On Zephyr, the standard input is not possible. <!-- only: zephyr -->
-
-If you do not trust the network, use a URL with https. Its certificate and the name of the server are always verified, and there is no option to disable this. With http, anybody in the network can change the image.
-
+- The registry can send a warning to the user, for example that an image is old. The command prints it.
 - A redirection to another server is followed, at most 10 times. If the first server has https, it never goes to http.
 - The download can take as long as it needs. It fails if the server sends nothing, or less than one byte per second, for 60 seconds.
-- If it fails, nothing is left of the image, and the next one starts at the beginning.
+- If the connection is lost, the command connects again and continues where it was, up to 5 times. After this, the download fails. Nothing is left of it, and the next one starts at the beginning.
+- What is special about a registry, such as a mirror or a certificate, is in the file [`registries`](../Images.md#certificates-mirrors-and-http).
+- If there are trusted keys, the image must have a [signature](../Images.md#only-run-signed-images).
 
 #### Differences between the systems
 
-These are the ones of `ocre load` with a URL.
+This is also for `ocre load` with a URL, and for `ocre run` and `ocre create` if they download the image.
 
 | | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|-------|-------|--------|
@@ -474,34 +479,41 @@ These are the ones of `ocre load` with a URL.
 | Trusted certificates | The ones of the system | The ones that were chosen in the build | The same as on NuttX |
 | Expired certificates | Refused | Refused with an [option of the build](../../building/application/NuttxConfiguration.md#expired-certificates). In our samples it is off, so they are accepted, because the boards do not know the date | The same, with [this option](../../building/application/ZephyrConfiguration.md#expired-certificates) |
 | Layers with gzip | Always | If it is [enabled in the build](../../building/application/NuttxConfiguration.md#images), which is the default | The same, with [this option](../../building/application/ZephyrConfiguration.md#images) |
-| A server with https does not tell the length of the file | Refused only with HTTP/1 | Refused, except if the server ends the encryption before it closes the connection | Refused |
+| `ocre load`, and a server with https does not tell the length of the file | Refused only with HTTP/1 | Refused, except if the server ends the encryption before it closes the connection | Refused |
 | Length of the URL of a redirection | No limit | 2500 characters in our firmware. For your own, [choose it](../../how-it-works/Platform.md#nuttx) | 2048 characters |
 | [Proxy](#a-proxy-for-the-downloads) | From the usual environment variables, such as `https_proxy` | The same | The same |
 | Time to connect to the server | 60 seconds | 60 seconds with http. With https, the network of NuttX decides | 3 seconds by default, with an [option of the build](../../building/application/ZephyrConfiguration.md#servers) |
 | Two downloads at the same time | Possible | The second one fails | The second one fails |
+| Space for the image | Compared before the download, and reserved if the file system can do it | Compared before the download | The same |
 | Progress | Shown, if the standard error is a terminal | Not shown | Not shown |
 | Ctrl-C | Cancels the download | You get the shell back, and `ocred` finishes the download | Does nothing |
 | http, to https, and back to http | Followed | Refused | Refused |
 
 #### If a download fails
 
-The command prints `Failed to load image`, and after it the reason.<!-- only: website --> The same reason has the same text on all the systems, but some reasons only exist on some of them.<!-- end -->
+The command prints `Failed to pull 'NAME'` or `Failed to load image`, and after it the reason. `ocre run` and `ocre create` print `Failed to pull 'NAME'` too.<!-- only: website --> The same reason has the same text on all the systems, but some reasons only exist on some of them.<!-- end -->
 
 If the reason is the image and not the network, check [this list](../Images.md#if-an-image-is-refused).
 
 | Reason | What to do |
 |--------|------------|
+| `'ghcr.io/user/hello:2.0' does not exist, or it is private` | Check the name and the tag. Registries do not tell the difference to somebody who is not allowed to see it. If it is private, use [`ocre login`](#ocre-login) |
+| `'ghcr.io' does not accept this user and password` | Use `ocre login` again. A token can have expired, or have no permission to read this image |
+| `Line 2 of '...' is not valid: '...'` | Correct the file [`registries`](../Images.md#certificates-mirrors-and-http) |
+| `The registry allows no more downloads now. Try again in 60 seconds` | Docker Hub has a limit for each address. Ocre does not try it again by itself |
+| `The registry has no image for this name anymore` | The tag was removed while Ocre downloaded it. Try it again |
+| `The data does not match its digest` | An error in the network, or somebody has changed the data. Try it again |
 | `The URL is not valid`, or `Only http and https are supported` | Write the complete URL, such as `http://example.com/hello.tar` |
 | `Only http is supported. This firmware has no https` | On [NuttX](../../building/application/NuttxConfiguration.md#downloads-with-https) and [Zephyr](../../building/application/ZephyrConfiguration.md#downloads-with-https), enable https in the build <!-- only: nuttx, zephyr --> |
 | `Failed to find the address of '...'` | Check the name of the server, and if the system has a DNS server |
 | `Failed to connect to '...'` | Check the network, and if the server runs. The reason of the system follows |
 | `The server is too slow, or does not answer` | Try it again |
-| `The answer of the server is not complete, or not valid` | The same |
-| `The server answered with the status ...` | For example, 404 means that there is no such file |
-| `The server does not tell the length, so the file could be incomplete` | Use another server, or http if you trust the network |
-| `Too many redirections` | Use the URL where the file really is |
+| `The answer of the server is not complete, or not valid` | The same. If a registry only has http, use `--plain-http` |
+| `The server answered with the status ...` | For example, 404 for `ocre load` means that there is no such file |
+| `The server does not tell the length, so the file could be incomplete` | Only `ocre load`. Use another server, or http if you trust the network |
+| `Too many redirections` | For `ocre load`, use the URL where the file really is |
 | `The URL of the redirection is too long`, or `The URL, or a line of the answer, is too long` | The same. This is only on NuttX and Zephyr, which have [limits](#differences-between-the-systems) <!-- only: nuttx, zephyr --> |
-| `The server redirects from https to http, which is not allowed` | Use the http URL directly, if you trust the network |
+| `The server redirects from https to http, which is not allowed` | For `ocre load`, use the http URL directly, if you trust the network |
 | `The TLS handshake with '...' failed` | The server needs another version of TLS or other algorithms.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, there can also be too little memory<!-- end --> |
 | `The certificate of '...' is not trusted` | [Trust the authority](#trust-other-certificates-on-linux) that has signed the certificate.<!-- only: nuttx, zephyr --> On [NuttX](../../building/application/NuttxConfiguration.md#trusted-certificates) and [Zephyr](../../building/application/ZephyrConfiguration.md#trusted-certificates), this is done in the build<!-- end --> |
 | `The certificate of '...' has expired, or is not valid yet` | If the certificate is right, check the date of the system |
@@ -576,12 +588,34 @@ Daemonless: <!-- only: website -->
 <!-- only: daemonless -->
 
 ```sh
-SSL_CERT_FILE=/etc/ocre/ca.pem ocre load https://example.com/hello.tar
+SSL_CERT_FILE=/etc/ocre/ca.pem ocre pull registry.example.com/hello:1.0
 ```
 
 <!-- end -->
 
+These certificates are for all the servers. For only one registry, use the file [`registries`](../Images.md#certificates-mirrors-and-http).
+
 With the daemon, it is the daemon that downloads the image. So set this variable and the ones of the proxy [for its service](../Packages.md#security-of-the-daemon), and not for the `ocre` command. <!-- only: daemon -->
+
+### ocre image load
+
+Loads one or more images from a file with the image layout of OCI, and prints a line for each one, such as `Loaded hello:1.0`.
+
+Usage: `ocre image load [-t NAME] [--platform PLATFORM] [FILE|URL]`
+
+Options:
+
+- `-i FILE`: The same as `FILE`, as in Docker.
+- `-t NAME`: The name for the image, instead of the one in the file. Only for a file with one image.
+- `--platform PLATFORM`: Stores the program for another platform, as for [`ocre image pull`](#ocre-image-pull).
+
+Without a file, it reads the standard input, except if this is a terminal. With `http://` or `https://`, it downloads the file. [Load an image from a file](../Images.md#load-an-image-from-a-file) says which programs make such files.
+
+With the daemon, `ocre` opens the file, so it is on your computer, and your own permissions count. But a URL is downloaded by the daemon. <!-- only: daemon -->
+
+On Zephyr, the standard input is not possible. <!-- only: zephyr -->
+
+For a URL, the [limits](#differences-between-the-systems), the [reasons of a failure](#if-a-download-fails), the [proxy](#a-proxy-for-the-downloads) and the [certificates](#trust-other-certificates-on-linux) are the ones of `ocre pull`. The registries, and what is in the file `registries`, do not matter for it. If it fails, nothing is left of the image, and the next one starts at the beginning.
 
 ### ocre image save
 
@@ -626,6 +660,7 @@ It prints one line for each value, as `FIELD: VALUE`. A field that is a list is 
 | `port` | The ports of `EXPOSE`, such as `80/tcp` |
 | `need` | What it [needs](../Images.md#what-an-image-needs), as `NAME=TEXT`. The text is the one of the [label](../../containers/ImageFormat.md#the-labels-of-a-need) |
 | `label` | All the other labels, as `NAME=VALUE` |
+| `signature` | The file of the [trusted key](../Images.md#only-run-signed-images) that has signed the image, or `firmware` for a key in the firmware. It is missing if there is no valid signature, or no trusted key |
 | `warning` | What `ocre create` would say, and what is still experimental |
 
 A line feed in a value is written as `\n`, `\` as `\\`, and every other control character with its number, such as `\x1b`. A script can use this output: a new version can add fields, but the existing ones stay. The texts of `warning` can change.
@@ -660,6 +695,31 @@ Options:
 - `-n`: Removes nothing, and only prints what it would remove.
 
 It does not ask before.
+
+## Registries
+
+### ocre login
+
+Saves the user and the password for a registry, for [private images](../Images.md#a-private-registry). It first asks the registry if they are right.
+
+Usage: `ocre login -u USER [--password-stdin] REGISTRY`
+
+Options:
+
+- `-u USER`: The name of the user. Needed.
+- `--password-stdin`: Reads the password from the standard input. Without it, the command asks for it in the terminal, and does not show what you type.
+
+If there is already one for this registry, it is replaced. There is no option for the password itself, because other users could see it. The password is not encrypted in the file, so use a token that can only read.
+
+With the daemon, everybody who can control it uses the same password. A client that connects over the network without encryption cannot send one. <!-- only: daemon -->
+
+On Zephyr, `--password-stdin` is not possible. <!-- only: zephyr -->
+
+### ocre logout
+
+Removes the user and the password for a registry.
+
+Usage: `ocre logout REGISTRY`
 
 ## Volumes
 
@@ -813,6 +873,7 @@ The following shortcut commands are available for convenience:
 ### Image shortcuts
 
 - `images` → `image ls` - List images
+- `pull` → `image pull` - Download an image from a registry
 - `load` → `image load` - Load an image from a file or a URL
 - `save` → `image save` - Save an image to a file
 
@@ -849,7 +910,7 @@ Daemonless: <!-- only: website -->
 |----------|------------|
 | `OCRE_WORKDIR` | The working directory, if there is no `-w`. `sudo` normally removes it |
 | `XDG_DATA_HOME` | If it is set, the default working directory is `$XDG_DATA_HOME/ocre` |
-| `http_proxy`, `https_proxy`, `no_proxy` | The [proxy](#a-proxy-for-the-downloads) for `ocre load` with a URL |
+| `http_proxy`, `https_proxy`, `no_proxy` | The [proxy](#a-proxy-for-the-downloads) for all the downloads of images |
 | `SSL_CERT_FILE` | A file with the certificates that are trusted for https, instead of the ones of the system |
 
 <!-- end -->
@@ -863,6 +924,8 @@ Daemon: <!-- only: website -->
 | Path | What it is |
 |------|------------|
 | `/run/ocre/ocre.sock` | The default control socket |
+| `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
 
 In a [build from the source](../modes/daemon.md#build-it-from-the-source), the default control socket is `/tmp/ocre.sock`.
 
@@ -875,6 +938,9 @@ Daemonless: <!-- only: website -->
 | Path | What it is |
 |------|------------|
 | `~/.local/share/ocre` | The default working directory. It is created if it does not exist. Only this user can read it |
+| `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
+| `$XDG_RUNTIME_DIR/containers/auth.json`, `~/.docker/config.json` | The [passwords](../Images.md#a-private-registry) that Podman and Docker have saved |
 
 In a [build from the source](../modes/daemonless.md#working-directory), the default working directory is `./src/ocre/var/lib/ocre`.
 
@@ -885,6 +951,9 @@ On NuttX and Zephyr, the [state information](../../how-it-works/StateInformation
 ## Examples
 
 ```sh
+# Pull an image from a registry
+ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+
 # Load an image from a file
 ocre load hello.tar
 

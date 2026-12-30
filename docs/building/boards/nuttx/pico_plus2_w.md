@@ -14,7 +14,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | 16 MB of flash | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 520 KB of internal RAM | Used by NuttX |
 | 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the [containers](#memory) |
-| Wi-Fi | For `ocre load URL` and for the containers |
+| Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not supported by NuttX |
 | LED, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
 
@@ -110,12 +110,12 @@ python3 -m http.server 8000
 
 To use the shell over the network, and not only with the serial port, use [SSH](../../../using/RemoteShell.md#nuttx). The server is already in the firmware.
 
-### Download from GitHub
+### Download from a registry
 
-GitHub only has [https](../../samples/firmware.md#https-with-nuttx). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+Almost all registries, such as `ghcr.io` of GitHub, only have [https](../../samples/firmware.md#https-with-nuttx). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for `ghcr.io`: the first one for the server with the programs, and the second one for the registry itself. They can change, and then the message has the name of the server. [This table](../../samples/firmware.md#the-firmware-of-a-release) has the ones of other registries. The Devcontainer already has the files of these two:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem pimoroni-pico-plus-2-w
+src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem pimoroni-pico-plus-2-w
 ```
 
 After you flash it and connect to the network:

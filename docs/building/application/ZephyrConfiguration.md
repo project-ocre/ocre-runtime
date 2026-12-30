@@ -49,7 +49,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#zephyr), with an option for each driver. Without it, a container that needs them is not created | None. Use the option `-D` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
-| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_download_image()`, to download images with http. Link the application to `OcrePull` | None |
+| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()` and `ocre_context_download_image()`, to download images with http. Link the application to `OcrePull` | None |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None |
 | `CONFIG_OCRE_IMAGE_GZIP` | [Images](#images) that are compressed with gzip. It is enabled by default | None |
 
@@ -143,16 +143,19 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
-| `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs 4 to 5 KB of flash, and 41 KB of the [C library heap](#memory) while an image is loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
+| `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs 4 to 5 KB of flash, and 41 KB of the [C library heap](#memory) while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
-While an image is loaded, Ocre also needs about 5 KB of memory, and the size of its three JSON files: the index, the manifest and the config. Together they usually have less than 5 KB, and each one can have up to 64 KB. All of it is in the [C library heap](#memory), also if there is [external RAM](#external-ram). So this heap needs enough free space, or the image cannot be loaded.
+While an image is pulled or loaded, Ocre also needs about 5 KB of memory, and the size of its three JSON files: the index, the manifest and the config. Together they usually have less than 5 KB, and each one can have up to 64 KB. All of it is in the [C library heap](#memory), also if there is [external RAM](#external-ram). So this heap needs enough free space, or the image cannot be stored.
+
+To only accept [signed images](../../using/Images.md#only-run-signed-images), give the public keys to the build, as absolute paths. They are then a part of the firmware. This needs no other library:
 
 ```sh
+west build -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_TRUST_FILES=/absolute/path/release.pem"
 ```
 
 ### Downloads with https
 
-By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, they also support https. It needs `CONFIG_OCRE_DOWNLOAD`, which `CONFIG_OCRE_SHELL` enables, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
+By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, they also support https, which almost all the registries need. It needs `CONFIG_OCRE_DOWNLOAD`, which `CONFIG_OCRE_SHELL` enables, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
 
 This has a cost. For the `firmware` sample, it is about:
 
@@ -178,7 +181,7 @@ west build -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_
 
 They are part of the firmware, so to change them, the firmware has to be updated. Only choose the ones that your servers need, and not a complete list as the one of a Linux distribution: each download reads all of them into RAM, and fails if one of them uses an algorithm that is not enabled.
 
-If a server redirects to another one, you need the authorities of both. For example, the files of the releases of GitHub are not on `github.com`, but on `release-assets.githubusercontent.com`. If one is missing, the message has the name of the server.
+If a server redirects to another one, you need the authorities of both. Almost all the registries do this. For example, the programs of `ghcr.io` are on `pkg-containers.githubusercontent.com`. If one is missing, the message has the name of the server.
 
 An application can also [add its own certificates](CustomZephyrApplication.md#certificates-for-https) while it runs.
 

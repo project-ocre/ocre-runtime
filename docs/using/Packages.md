@@ -246,7 +246,9 @@ Then run `sudo systemctl restart ocred.service`. This is for all the containers 
 
 To control the daemon from another computer, use [SSH, or a key](RemoteControl.md).
 
-The daemon downloads the images of `ocre load URL`. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#trust-other-certificates-on-linux), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
+To only allow images that somebody has signed, add the [trusted keys](Images.md#only-run-signed-images).
+
+The daemon downloads the images, also for `ocre run` and `ocre load URL`. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#trust-other-certificates-on-linux), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
 
 ## Files
 
@@ -254,6 +256,8 @@ The daemon downloads the images of `ocre load URL`. If it needs a proxy, add it 
 |------|------------|
 | `~/.local/share/ocre` | With `ocre-daemonless`: [images, containers and volumes](../how-it-works/StateInformation.md) of the user, who is the only one who can see them. It is `$XDG_DATA_HOME/ocre` if this variable is set. It is created when it is needed |
 | `/var/lib/ocre` | With `ocre-server`: the same, for the daemon. Only the user `ocre` and root can see it |
+| `/etc/ocre/registries` | [Mirrors, certificates and http](Images.md#certificates-mirrors-and-http) of registries. The packages do not create it |
+| `/etc/ocre/trust` | The [trusted keys](Images.md#only-run-signed-images) for signed images. The packages do not create it |
 | `/run/ocre/ocre.sock` | With `ocre-server`: control socket, for the group `ocre` |
 
 With `sudo`, some configurations keep the environment of the user who types the command, for example with `sudo -E`. `ocre` notices if the directory belongs to somebody else, and then uses the home directory of root. So it never leaves files of root in your home directory.

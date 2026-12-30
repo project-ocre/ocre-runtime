@@ -55,7 +55,7 @@ For more information, check [State information](../../how-it-works/StateInformat
 
 ### Network
 
-Ocre needs the network of NuttX with local sockets, but not a network interface. However, it is recommended to have one for running networked containers and downloading new images, with the `ocre image load` command from the [firmware](../samples/firmware.md) sample.
+Ocre needs the network of NuttX with local sockets, but not a network interface. However, it is recommended to have one for running networked containers and pulling new images from a registry, with the `ocre image pull` command from the [firmware](../samples/firmware.md) sample.
 
 Ocre does not interfere in the network stack. It does not wait for the network to be ready before starting up.
 

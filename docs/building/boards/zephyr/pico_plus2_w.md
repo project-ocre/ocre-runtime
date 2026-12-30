@@ -14,7 +14,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | 16 MB of flash | 4160 KB for the firmware, and 8 MB for the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition) |
 | 520 KB of internal RAM | Used by the firmware, and for the stacks of the [containers](#memory) |
 | 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers |
-| Wi-Fi | In the `firmware` sample, for `ocre load URL` and for the containers |
+| Wi-Fi | In the `firmware` sample, for `ocre pull` and for the containers |
 | Bluetooth | Not used |
 | LED, and the BOOT button | Used by the containers, as [`led0`](#led) and `sw0` |
 
@@ -129,12 +129,12 @@ The channels and the power of the radio depend on the country. The default of Ze
 
 To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
-### Download from GitHub
+### Download from a registry
 
-GitHub only has [https](../../samples/firmware.md#https-with-zephyr). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+Almost all registries, such as `ghcr.io` of GitHub, only have [https](../../samples/firmware.md#https-with-zephyr). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for `ghcr.io`: the first one for the server with the programs, and the second one for the registry itself. They can change, and then the message has the name of the server. [This table](../../samples/firmware.md#the-firmware-of-a-release) has the ones of other registries. The Devcontainer already has the files of these two:
 
 ```sh
-west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem"
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem"
 ```
 
 After you flash it and connect to the network:
@@ -143,7 +143,7 @@ After you flash it and connect to the network:
 ocre:~$ ocre load https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.tar
 ```
 
-It takes less than a second to connect to each server, and there are two for GitHub releases. An image of 150 KB needs about 9 seconds in total. The [memory](#memory) for it is in the internal RAM.
+It takes less than a second to connect to each server. `ghcr.io` has two: one for the list of what is in the image, and one for the program. Other registries have a third one, which gives the permission to read it. The download of 150 KB takes about 9 seconds. The [memory](#memory) for it is in the internal RAM.
 
 ### Save the password
 

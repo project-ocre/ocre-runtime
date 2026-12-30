@@ -74,7 +74,9 @@ The simulator uses the sockets of your computer. So `127.0.0.1` is your computer
 nsh> ocre load http://127.0.0.1:8000/hello.tar
 ```
 
-The simulator finds the servers in the internet by their names, with the DNS servers in the file `/etc/resolv.conf` of your computer. It only reads the file when it starts. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre load` works with files from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+The simulator finds the servers in the internet by their names, with the DNS servers in the file `/etc/resolv.conf` of your computer. It only reads the file when it starts. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+
+A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests).
 
 A container that is a server uses the port of your computer. There are only sockets for TCP and UDP, without `ifconfig` and `ping`.
 

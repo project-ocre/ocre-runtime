@@ -19,7 +19,7 @@ ocre-image COMMAND [OPTION...] [ARGUMENT...]
 
 | Command | What it does |
 |---------|--------------|
-| [`ocre-image build`](#ocre-image-build) | Makes a file with an image from a WebAssembly file |
+| [`ocre-image build`](#ocre-image-build) | Makes a file with an image from a WebAssembly file, and can sign it |
 | [`ocre-image store`](#ocre-image-store) | Writes the images of files into a working directory of Ocre |
 | [`ocre-image push`](#ocre-image-push) | Sends the images of a file to a registry |
 | [`ocre-image serve`](#ocre-image-serve) | Is a small registry for the other computers in the same network |
@@ -52,6 +52,8 @@ Usage: `ocre-image build -t NAME [-o FILE] [OPTION...] FILE [ARGUMENT...]`
 | `--compression none`, `--compression gzip` | If the layer is compressed. The default is `none`, because a board needs [more memory](../../containers/ImageFormat.md#layers) for the other one |
 | `--artifact` | Makes a [Wasm OCI Artifact](../../containers/ImageFormat.md#what-ocre-reads), for other programs that only read this format. It has no settings. So of the ones above, only `-t`, `-o`, `--platform`, `--version`, `--license`, `--source` and `--description` are possible, and the program has no arguments |
 | `--from FILE.toml` | Reads the options [from a file](#options-in-a-file) |
+| `--sign-key FILE` | [Signs](../../containers/BuildingImages.md#sign-an-image) the image with this private key. `ocre-image` does not read the file: it gives its name to the program that signs |
+| `--sign-with PROGRAM` | The program that signs: `openssl`, which is the default, or `cosign`. With `cosign`, `--sign-key` can be everything that it accepts as a key |
 | `--output-storage DIR` | Writes the image into the [directory `images`](../../how-it-works/StateInformation.md#images) of Ocre, and not to a file. The builds of the firmware use it. It cannot be used together with `-o` |
 
 These options can be used more than once: `--need`, `--capability`, `--platform`, `--env`, `--volume`, `--file`, `--expose` and `--label`.
@@ -106,15 +108,19 @@ Usage: `ocre-image push [--plain-http] [-u USER --password-stdin] FILE [NAME...]
 
 Without `-u`, it uses what `docker login` or `podman login` has saved. It takes the first of these [files](#files) that has a password for the registry. It also works if the password is in a program for passwords, such as the keychain of macOS (`credHelpers` and `credsStore`). [Log in to push](../../containers/BuildingImages.md#log-in-to-push) explains the ways.
 
-What the registry already has is not sent again.
+What the registry already has is not sent again. If the image has a signature, it is sent too.
 
 ### ocre-image serve
 
-Is a registry that can only be read, until you press Ctrl-C. It is for tests with programs that download from a registry, without an account. Ocre itself [loads a file](ocre.md#ocre-image-load), and does not need this.
+Is a registry that can only be read, until you press Ctrl-C. It is for [tests with a board](../../containers/BuildingImages.md#a-registry-for-tests), without an account.
 
 Usage: `ocre-image serve [--address ADDRESS] [--port PORT] FILE...`
 
-Each `FILE` is as for [`ocre-image push`](#ocre-image-push). The name of each image is the one that it has in the file, with the address of this computer as the registry, such as `192.168.1.10:5000/user/hello:1.0`. It also prints a command with `ocre pull` for each image. This version of Ocre does not have this command yet.
+Each `FILE` is as for [`ocre-image push`](#ocre-image-push). For each image, it prints the command that downloads it, with the address of this computer:
+
+```text
+ocre pull --plain-http 192.168.1.10:5000/user/hello:1.0
+```
 
 | Option | What it does |
 |--------|--------------|
@@ -164,6 +170,9 @@ If something is not right, no file is written.
 | `--from needs Python 3.11 or newer` | Use a newer Python, or write the options in the command |
 | `'hello.toml': there is no setting 'args'` | Check the [names](#options-in-a-file) |
 | `SOURCE_DATE_EPOCH is not a number of seconds` | Correct this [variable](#environment), or remove it |
+| `There is no program 'openssl', which has to sign the image` | Install it, or use `--sign-with cosign` |
+| `'openssl' did not sign the image` | Its own message is in the lines before. Usually the password or the file of the key is wrong |
+| `The key has to be of the type ECDSA P-256` | [Create one](../../containers/BuildingImages.md#sign-an-image) of this type |
 
 ### If ocre-image push fails
 
@@ -214,7 +223,7 @@ The messages about the file are the ones of [`ocre-image push`](#if-ocre-image-p
 | `~/.config/containers/auth.json` | `podman login` on other systems |
 | `~/.docker/config.json` | `docker login` |
 
-It never writes to them.
+It never writes to them. It does not use the passwords of [`ocre login`](ocre.md#ocre-login), which are for downloads.
 
 ## Examples
 
@@ -230,6 +239,9 @@ ocre-image build -t hello:1.0 hello.wasm | ocre load
 # Push an image with two tags
 ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar hello.wasm
 ocre-image push hello.tar ghcr.io/user/hello:1.0 ghcr.io/user/hello:latest
+
+# Give it to a board in the same network
+ocre-image serve hello.tar
 ```
 
 ## See also

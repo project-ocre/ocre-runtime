@@ -13,7 +13,7 @@ The [Discovery Kit for IoT Node with STM32U5 Series](https://www.st.com/en/evalu
 | 64 MB of external flash | 16 MB are the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition) of the `demo` and `firmware` samples. The `mini` sample has it in the internal flash |
 | 8 MB of external RAM (PSRAM) | Used for the images and the [memory of the containers](#memory), but on this board only by the `firmware` sample. The `demo` and `mini` samples do not enable it here |
 | Wi-Fi module, an EMW3080 | Not supported by Zephyr |
-| Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre load URL` and for the containers |
+| Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre pull` and for the containers |
 | Two LEDs, and the user button | Used by the containers, as [`led0`, `led1`](#leds-and-button) and `sw0` |
 | Random numbers from the hardware | Used for the downloads with https |
 
@@ -179,7 +179,7 @@ IPv4 unicast addresses (max 1):
 
 The device of this interface is `ethernet@0` with the ENC28J60, and `eth-w5500@0` with the W5500.
 
-Then `ocre load` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
+Then `ocre pull` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
 ## Memory
 
