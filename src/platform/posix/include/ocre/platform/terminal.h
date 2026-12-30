@@ -74,8 +74,8 @@ struct ocre_platform_signals {
  *
  * @param signals Until ocre_platform_signals_release()
  *
- * @return false if the program ignores one of them or handles it itself. Then nothing has changed, and there is nothing
- * to release.
+ * @return false if the program ignores one of them or handles it itself, or if too many programs do this at the same
+ * time. Then nothing has changed, and there is nothing to release.
  */
 bool ocre_platform_signals_hold(struct ocre_platform_signals *signals);
 

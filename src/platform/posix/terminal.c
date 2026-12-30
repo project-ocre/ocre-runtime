@@ -7,6 +7,7 @@
 
 #define _GNU_SOURCE
 
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -89,21 +90,69 @@ static const int ending_signals[] = {SIGTERM, SIGHUP, SIGINT};
 
 #define ENDING_SIGNALS_COUNT (sizeof(ending_signals) / sizeof(ending_signals[0]))
 
-/* What the handler needs. If another thread gets a signal just when it is not held anymore, these are still valid. */
-static struct ocre_platform_signals *held;
-static pthread_t waiting_thread;
+/* What the handler of a program needs. On a small device, all the programs share these variables, but each one has its
+ * own handler and its own process ID. So each program has a place here, and never writes to the one of another program.
+ */
+struct holder {
+	pid_t pid; /* 0 if nobody has used this place yet */
+	pthread_t waiting_thread;
+	struct ocre_platform_signals *signals;
+};
+
+#define MAX_HOLDERS 16
+
+static struct holder holders[MAX_HOLDERS];
+
+/* This is also called by the handler */
+static struct holder *find_holder(pid_t pid)
+{
+	for (size_t i = 0; i < MAX_HOLDERS; i++) {
+		if (__atomic_load_n(&holders[i].pid, __ATOMIC_ACQUIRE) == pid) {
+			return &holders[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* The place of this program, or one that nobody needs anymore. Returns NULL if all of them are in use. A program keeps
+ * its place until it ends: another one of its threads could get a signal just when it is not held anymore.
+ */
+static struct holder *get_holder(void)
+{
+	const pid_t pid = getpid();
+	struct holder *holder = find_holder(pid);
+
+	for (size_t i = 0; !holder && i < MAX_HOLDERS; i++) {
+		pid_t old = __atomic_load_n(&holders[i].pid, __ATOMIC_ACQUIRE);
+
+		if ((!old || (kill(old, 0) && errno == ESRCH)) &&
+		    __atomic_compare_exchange_n(&holders[i].pid, &old, pid, false, __ATOMIC_ACQ_REL,
+						__ATOMIC_ACQUIRE)) {
+			holder = &holders[i];
+		}
+	}
+
+	return holder;
+}
 
 /* A signal is for the whole program, so any thread can get it. Only the one that waits has to know. */
 static void hold_signal(int signal)
 {
-	const pthread_t thread = __atomic_load_n(&waiting_thread, __ATOMIC_ACQUIRE);
+	const int saved_errno = errno;
+	const struct holder *holder = find_holder(getpid());
 
-	if (!pthread_equal(pthread_self(), thread)) {
-		pthread_kill(thread, signal);
-		return;
+	if (holder) {
+		const pthread_t thread = __atomic_load_n(&holder->waiting_thread, __ATOMIC_ACQUIRE);
+
+		if (pthread_equal(pthread_self(), thread)) {
+			holder->signals->arrived = signal;
+		} else {
+			pthread_kill(thread, signal);
+		}
 	}
 
-	held->arrived = signal;
+	errno = saved_errno;
 }
 
 bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
@@ -118,6 +167,11 @@ bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
 		}
 	}
 
+	struct holder *holder = get_holder();
+	if (!holder) {
+		return false;
+	}
+
 	sigemptyset(&blocked);
 
 	for (size_t i = 0; i < ENDING_SIGNALS_COUNT; i++) {
@@ -125,8 +179,8 @@ bool ocre_platform_signals_hold(struct ocre_platform_signals *signals)
 	}
 
 	signals->arrived = 0;
-	held = signals;
-	__atomic_store_n(&waiting_thread, pthread_self(), __ATOMIC_RELEASE);
+	holder->signals = signals;
+	__atomic_store_n(&holder->waiting_thread, pthread_self(), __ATOMIC_RELEASE);
 	pthread_sigmask(SIG_BLOCK, &blocked, &signals->old_mask);
 	signals->wait_mask = signals->old_mask;
 	block_handled_signals(&blocked, &signals->wait_mask);
