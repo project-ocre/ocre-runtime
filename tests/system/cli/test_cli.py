@@ -808,6 +808,10 @@ class General(TestCase):
         # Nothing happens to the ones that are running
         self.assertEqual("", self.ok("ocre boot"))
         self.assertStatus("RUNNING", "c")
+        for command in ("boot", "shutdown", "help", "version"):
+            self.fails(f"ocre -v -v {command}",
+                       "'-v' can be set only once")
+        self.assertStatus("RUNNING", "c")
         self.assertEqual("", self.ok("ocre shutdown"))
         self.assertStatus("STOPPED", "c")
         self.assertStatus("STOPPED", "other")
@@ -2336,6 +2340,14 @@ class Containers(TestCase):
         self.assertStatus("RUNNING", "c")
 
     @needs("can_signal_processes")
+    def test_current_directory(self):
+        # The user can unmount or remove the directory where the command was typed
+        self.ok("mkdir gone; (cd gone && ocre run -d -n c cli wait)")
+        self.ok("rmdir gone")
+        for process in target.supervisors() | target.container_processes():
+            self.assertEqual("/", os.readlink(f"/proc/{process}/cwd"))
+
+    @needs("can_signal_processes")
     def test_process_names(self):
         self.ok("ocre run -d -n web -e SECRET=1 cli wait")
         names = {}
@@ -2831,12 +2843,43 @@ class ExitStatus(TestCase):
                 self.assertEqual(1, self.status(f"{target.ocre} {options} ps"))
 
     @needs("has_workdir_option")
+    def test_bad_working_directory(self):
+        # What does not need it still works, and a script can tell a container from a problem of Ocre
+        for command in ("version", "-v version", "help", "-v help"):
+            with self.subTest(command):
+                output = self.ok(
+                    f"{target.ocre} -w /dev/null/a {command} 2>&1")
+                self.assertIn(
+                    "  shutdown " if "help" in command else "Mode: daemonless\n", output)
+        statuses = {
+            "run cli": 125, "container run cli": 125, "-v start c": 125, "-v container start c": 125,
+            "ps": 1, "container ps": 1, "container": 1, "boot": 1, "-v shutdown": 1}
+        for command, status in statuses.items():
+            with self.subTest(command):
+                self.assertEqual(status, self.status(
+                    f"{target.ocre} -w /dev/null/a {command}"))
+        self.fails("ocre -v boot now", "boot' does not take arguments")
+
+    @needs("has_workdir_option")
+    def test_automatic_removal_without_files(self):
+        # Wherever it fails because no more files can be open, nothing is left
+        results = {}
+        for limit in range(4, 32):
+            # The search for lost memory needs files too, and waits forever without them
+            results[limit] = self.status(
+                f"(ulimit -n {limit}; export ASAN_OPTIONS=\"$ASAN_OPTIONS:detect_leaks=0\"; "
+                f"exec {target.ocre} {target.options} run --rm cli exit 3) 2> /dev/null")
+            self.assertEqual({}, self.containers(), results)
+        self.assertEqual({3, 125}, set(results.values()), results)
+        self.assertEqual(3, results[31], results)
+
+    @needs("has_workdir_option")
     def test_no_working_directory(self):
         # The program ends before it reads the command
         self.ok("echo text > file.txt")
-        for command in ("run cli", "start c", "ps"):
+        for command, status in (("run cli", 125), ("start c", 125), ("ps", 1)):
             with self.subTest(command):
-                self.assertEqual(1, self.status(
+                self.assertEqual(status, self.status(
                     f"{target.ocre} -w ./file.txt {command}"))
         self.ok("rm file.txt")
 
@@ -6469,6 +6512,15 @@ class Attach(TestCase):
         self.assertNotIn("nothing", first.expect("tick 010\n"))
         first.type(CTRL_X + "d")
         self.assertLeft(first)
+
+    @needs("has_redirection")
+    @needs("has_test_options")
+    def test_reader_gone(self):
+        # The same as if the user leaves. The container keeps running.
+        self.ok("ocre run -d -n c cli tick")
+        # It only notices this at the next line. Until then, it has the terminal, and NSH does not wait for that.
+        self.assertRegex(self.ok("ocre attach c 2> /dev/null | head -n 1; sleep 1"), r"^tick \d+\n$")
+        self.assertStatus("RUNNING", "c")
 
     @needs("has_redirection")
     def test_error_stream(self):

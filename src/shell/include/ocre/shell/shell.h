@@ -39,7 +39,7 @@ struct ocre_shell_io {
 /**
  * @brief Run a command of the Ocre command line
  *
- * @param ctx The context with the containers
+ * @param ctx The context with the containers. Only "help", "version" and no command at all work with NULL.
  * @param io What to read from and write to
  * @param argc Number of arguments, including the name of the program
  * @param argv The arguments
@@ -50,5 +50,19 @@ struct ocre_shell_io {
  * docs/using/cli/ocre.md.
  */
 int ocre_shell(struct ocre_context *ctx, const struct ocre_shell_io *io, int argc, char *argv[]);
+
+/**
+ * @brief Get the command that ocre_shell() would run, for a program that has more commands or options
+ *
+ * @return The argument after the options, or NULL if there is none
+ */
+const char *ocre_shell_get_command(int argc, char *const *argv);
+
+/**
+ * @brief Get what to return if ocre_shell() cannot be called, because there is no context
+ *
+ * @return 125 for "run" and "start", because this is not the exit code of a container, and 1 for the others
+ */
+int ocre_shell_get_failure(int argc, char *const *argv);
 
 #endif /* OCRE_SHELL_H */

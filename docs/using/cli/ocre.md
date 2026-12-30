@@ -335,7 +335,7 @@ Options:
 
 - `-f`: Also shows the new output, until the container stops. It continues if the container starts again because of its `--restart` policy.
 
-These are the last lines that the container wrote since the user last started it, up to a maximum size. The standard output and the standard error are separate, so for example `ocre logs web 2> /dev/null` does not show the errors.
+These are the last lines that the container wrote since the user last started it, up to a maximum size. The standard output and the standard error are separate, so for example `ocre logs web 2> /dev/null` does not show the errors. On Linux, the order between the two is not exact: lines that were written to both at nearly the same time can be in another order, here and on the terminal.
 
 On Linux, the logs are in the [directory of the container](../../how-it-works/StateInformation.md#containers), with up to 1 MB for each one. This can be changed when [Ocre is built](../../contributing/BuildSystemLinux.md#build-time-variables).
 
@@ -794,6 +794,8 @@ Stops all the containers, as [`container stop`](#ocre-container-stop) does, and 
 
 Usage: `ocre shutdown`
 
+It fails if there can still be a container that runs, for example because the list of containers cannot be read.
+
 <!-- end -->
 
 ## Output for programs
@@ -806,7 +808,13 @@ ocre ps --porcelain | while IFS="$(printf '\t')" read -r id status image detache
 done
 ```
 
-There is one line for each entry, and no header. Without any entry, there is no output. The fields have one tab between them:
+There is one line for each entry, and no header. Without any entry, there is no output. The fields have one tab between them.
+
+A field can be empty, such as the name of an image without a name. The shell counts several tabs as one, so `read` would put the next fields in the wrong variables. Use another program for these:
+
+```sh
+ocre image ls --porcelain | awk -F '\t' '{ print $3, $1 }'
+```
 
 | Command | Fields |
 |---------|--------|
@@ -869,8 +877,6 @@ Without a daemon, a problem of the system, such as a full disk, can also be in t
 If `ocre` cannot connect to `ocred`, `run` and `start` return 125, and the other commands 1. It is the same if `ocred` crashes or is killed while `run` or `start` waits for the container. Then the container had already started. <!-- only: daemon, nuttx -->
 
 On NuttX and Zephyr, it is also the same if there are [too many commands](../modes/monolithic.md#differences-to-the-daemon) at the same time. <!-- only: nuttx, zephyr -->
-
-Without a daemon, all the commands return 1 if `ocre` cannot use its working directory, also `run` and `start`. <!-- only: daemonless -->
 
 ## Shortcuts
 

@@ -35,6 +35,7 @@
 
 #define KILL_RETRY_MS	    50
 #define SHUTDOWN_TIMEOUT_MS (OCRE_SUPERVISOR_STOP_TIMEOUT_MS + 5000)
+#define KILL_TIMEOUT_MS	    2000
 
 /* The commands for the service of the system. The shell does not know about them, because they are not for a daemon. */
 
@@ -53,9 +54,19 @@ static int shut_down(struct local *local)
 		usleep(KILL_RETRY_MS * 1000);
 	}
 
-	ocre_local_shut_down(local, true);
+	/* The kernel ends the containers together with their supervisors */
 
-	return 0;
+	for (int i = 0; i < KILL_TIMEOUT_MS / KILL_RETRY_MS; i++) {
+		if (!ocre_local_shut_down(local, true)) {
+			return 0;
+		}
+
+		usleep(KILL_RETRY_MS * 1000);
+	}
+
+	fprintf(stderr, "There can be containers that are still running\n");
+
+	return -1;
 }
 
 static const struct {
@@ -132,44 +143,6 @@ int main(int argc, char *argv[])
 		argc--;
 	}
 
-	if (!workdir) {
-		workdir = getenv(WORKDIR_ENV);
-		workdir = workdir && workdir[0] != '\0' ? workdir : NULL;
-	}
-
-#ifdef OCRE_USER_DIRECTORY
-	if (!workdir && !(workdir = ocre_user_directory_create())) {
-		return 1;
-	}
-#endif
-
-	for (size_t i = 0; argc > 1 && i < sizeof(service_commands) / sizeof(service_commands[0]); i++) {
-		if (strcmp(argv[1], service_commands[i].name)) {
-			continue;
-		}
-
-		if (argc > 2) {
-			fprintf(stderr, "'%s %s' does not take arguments\n", argv[0], argv[1]);
-			return 1;
-		}
-
-		return run_service_command(service_commands[i].func, workdir);
-	}
-
-	if (ocre_initialize(NULL)) {
-		fprintf(stderr, "Failed to initialize Ocre\n");
-		return 1;
-	}
-
-	struct ocre_error error;
-	struct ocre_context *context = ocre_create_context(workdir, &error);
-	if (!context) {
-		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
-		ocre_error_clear(&error);
-		ocre_deinitialize();
-		return 1;
-	}
-
 	const struct ocre_shell_io io = {.in = STDIN_FILENO,
 					 .cancel = -1,
 					 .prints = isatty(STDOUT_FILENO),
@@ -179,11 +152,59 @@ int main(int argc, char *argv[])
 					 .mode = "daemonless",
 					 .set_verbose = ocre_connection_set_verbose};
 
-	int rc = ocre_shell(context, &io, argc, argv);
+	const char *command = ocre_shell_get_command(argc, argv);
 
-	if (argc < 2 || !strcmp(argv[1], "help")) {
-		print_help();
+	/* These do not need a working directory, so it does not matter if there is something wrong with it */
+
+	if (!command || !strcmp(command, "help") || !strcmp(command, "version")) {
+		const int rc = ocre_shell(NULL, &io, argc, argv);
+
+		if (!command || strcmp(command, "version")) {
+			print_help();
+		}
+
+		return rc;
 	}
+
+	if (!workdir) {
+		workdir = getenv(WORKDIR_ENV);
+		workdir = workdir && workdir[0] != '\0' ? workdir : NULL;
+	}
+
+#ifdef OCRE_USER_DIRECTORY
+	if (!workdir && !(workdir = ocre_user_directory_create())) {
+		return ocre_shell_get_failure(argc, argv);
+	}
+#endif
+
+	for (size_t i = 0; i < sizeof(service_commands) / sizeof(service_commands[0]); i++) {
+		if (strcmp(command, service_commands[i].name)) {
+			continue;
+		}
+
+		if (argv[argc - 1] != command) {
+			fprintf(stderr, "'%s %s' does not take arguments\n", argv[0], command);
+			return 1;
+		}
+
+		return run_service_command(service_commands[i].func, workdir);
+	}
+
+	if (ocre_initialize(NULL)) {
+		fprintf(stderr, "Failed to initialize Ocre\n");
+		return ocre_shell_get_failure(argc, argv);
+	}
+
+	struct ocre_error error;
+	struct ocre_context *context = ocre_create_context(workdir, &error);
+	if (!context) {
+		fprintf(stderr, "Failed to create Ocre context: %s\n", error.text);
+		ocre_error_clear(&error);
+		ocre_deinitialize();
+		return ocre_shell_get_failure(argc, argv);
+	}
+
+	const int rc = ocre_shell(context, &io, argc, argv);
 
 	/* The containers are still in the working directory, and the detached ones are still running */
 
