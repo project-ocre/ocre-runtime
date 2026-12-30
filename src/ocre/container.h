@@ -35,7 +35,8 @@ void ocre_container_additions_clear(struct ocre_container_additions *additions);
 /**
  * @brief Create a container, which is not in the list of a context yet
  *
- * @param rootfs The root directory of the container, or NULL
+ * @param rootfs The root directory of the container, or NULL. The directory `volumes` next to it gets the container's
+ * own copies of some volumes of the image.
  * @param context_workdir The directory of its context. The volumes of the mounts are created there.
  * @param directory Where the container is saved. It is also remembered there if the container has to start after a
  * reset. NULL if it is not saved. The string must stay valid until the container is destroyed.
