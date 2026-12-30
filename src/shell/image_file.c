@@ -136,7 +136,13 @@ static int save_to_file(const struct ocre_shell_session *session, const char *co
 
 	sprintf(path, "%s%s", file, direct ? "" : suffix);
 
-	const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+	/* What is left from an earlier try goes away. It could also be a link to another file of the user. */
+
+	if (!direct) {
+		unlink(path);
+	}
+
+	const int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC | (direct ? O_TRUNC : O_EXCL), 0666);
 
 	if (fd < 0) {
 		ocre_shell_message(session, "Failed to create '%s': %s\n", path, strerror(errno));

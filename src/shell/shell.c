@@ -148,7 +148,13 @@ void ocre_shell_invalid_option(const struct ocre_shell_session *session, int opt
 
 	const char short_form[] = {'-', (char)optopt, '\0'};
 	const char *last = argv[optind - 1];
-	const bool is_long = !strncmp(last, "--", 2) || optopt <= 0;
+
+	/* After an option such as -x in -xy, the next argument is still this one */
+
+	const char *next = argv[optind];
+	const char *option = optopt > 0 && next && next[0] == '-' && next[1] != '-' ? strchr(next, optopt) : NULL;
+	const bool is_inside = option && option[1];
+	const bool is_long = optopt <= 0 || (!is_inside && !strncmp(last, "--", 2));
 
 	ocre_shell_message(session, opt == ':' ? "Option '%s' needs a value\n\n" : "Invalid option '%s'\n\n",
 			   is_long ? last : short_form);

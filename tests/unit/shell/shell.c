@@ -494,6 +494,9 @@ static void test_missing_value(void)
 		{"stop --nothing c", "Invalid option '--nothing'\n"},
 		{"attach --detach-keys", "Option '--detach-keys' needs a value\n"},
 		{"attach -xy c", "Invalid option '-x'\n"},
+		{"load --platform=wasip1/wasm -xy", "Invalid option '-x'\n"},
+		{"load --platform=wasip1/wasm -x", "Invalid option '-x'\n"},
+		{"load --platform=wasip1/wasm --xy -xy", "Invalid option '--xy'\n"},
 		{"attach --unknown c", "Invalid option '--unknown'\n"},
 		{"logs -x c", "Invalid option '-x'\n"},
 	};
@@ -1243,6 +1246,15 @@ static void test_image_save(void)
 	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
 	TEST_ASSERT_EQUAL_STRING("", captured_stdout);
 	assert_file("a.tar", "content");
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
+
+	/* What has the temporary name is only removed, also if it is a link to something else */
+
+	tmp_write("other", "of the user", 11);
+	TEST_ASSERT_EQUAL_INT(0, symlink("other", tmp_path("a.tar.partial")));
+	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
+	assert_file("a.tar", "content");
+	assert_file("other", "of the user");
 	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial"));
 
 	/* The standard output, but not a terminal */
