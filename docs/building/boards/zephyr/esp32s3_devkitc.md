@@ -198,7 +198,7 @@ There are two versions of the board, and the LED is not on the same pin. If it d
 | [1.1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html) | GPIO38 | None. This is the default |
 | [1.0](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.0.html) | GPIO48 | `-DEXTRA_DTC_OVERLAY_FILE=boards/overlay-esp32s3-devkitc-v1.0.overlay` |
 
-The firmware cannot find out which one it is. This pin is also on the header of the board, so do not connect anything else there.
+The firmware cannot find out which one it is. This pin is also on the header of the board, so do not connect anything else there, and do not [give it to a container](../../../using/vfs/drivers/gpio.md#names-and-ports-on-zephyr) by its number.
 
 For more than one overlay, separate them with a semicolon, as for the [storage](#storage): `"-DEXTRA_DTC_OVERLAY_FILE=boards/a.overlay;boards/b.overlay"`.
 

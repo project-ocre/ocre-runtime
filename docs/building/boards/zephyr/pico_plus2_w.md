@@ -45,6 +45,8 @@ The [mini](../../samples/mini.md) sample does not need it, because its image is 
 
 ## Flash
 
+**If the board had [our firmware with NuttX](../nuttx/pico_plus2_w.md) before,** its files are lost, so copy what you need first. Both systems use the same part of the flash for their files, but not from the same address. Zephyr can also find a rest of older files there, and then images and volumes can be damaged. So flash Zephyr [with a debug probe](#with-a-debug-probe) this time, and write `merged.hex`, which replaces the whole storage. With USB, this is not possible yet.
+
 ### With a debug probe
 
 This is the only way to write preloaded images. Connect a probe, such as the [Raspberry Pi Debug Probe](https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html), to the debug connector of the board, and install [probe-rs](https://probe.rs).
@@ -167,7 +169,7 @@ ocre:~$ wifi cred add -s "NETWORK" -k 1 -p "PASSWORD"
 ocre:~$ wifi cred auto_connect
 ```
 
-The password is in the flash without encryption. Everybody with the board can read it. `wifi cred delete` does not remove it from the file, so use `fs rm /lfs/settings` and reset the board. Before you give the board to somebody else, write a complete `merged.hex`, which replaces the whole storage.
+The password is in the flash without encryption. Everybody with the board can read it. `wifi cred delete` does not remove it from the file, so use `fs rm /lfs/settings` and reset the board. This file also has the keys of the [SSH server](../../../using/RemoteShell.md#zephyr): create and save them again, and your computer then warns that the key of the board has changed. Before you give the board to somebody else, write a complete `merged.hex`, which replaces the whole storage.
 
 ## Memory
 

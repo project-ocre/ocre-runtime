@@ -32,8 +32,10 @@ If you do not use the Devcontainer, install these tools. For other systems, chec
 sudo apt update
 sudo apt install --no-install-recommends git cmake ninja-build gperf \
   ccache dfu-util device-tree-compiler wget python3-dev python3-venv python3-tk \
-  xz-utils file make gcc gcc-multilib g++-multilib libsdl2-dev libmagic1 curl
+  xz-utils file make gcc libsdl2-dev libmagic1 curl
 ```
+
+The [32-bit variant of the simulator](boards/zephyr/simulator.md#32-bit-variant) needs one package more.
 
 The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases), to build containers:
 

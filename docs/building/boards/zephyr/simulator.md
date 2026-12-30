@@ -30,7 +30,7 @@ west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DO
 
 ### 32-bit variant
 
-Use `native_sim` as the board. On a 64-bit computer, this needs `gcc-multilib`. The [tools for Ubuntu](../../Zephyr.md#tools-for-ubuntu) already have it, but the Devcontainer does not. To install it:
+Use `native_sim` as the board. On a 64-bit x86 computer, this needs `gcc-multilib`, which is not in the Devcontainer and not in the list of the [tools for Ubuntu](../../Zephyr.md#tools-for-ubuntu). To install it:
 
 ```sh
 sudo apt install gcc-multilib

@@ -164,7 +164,7 @@ In NuttX, the [state information](../how-it-works/StateInformation.md) is in the
 
 There is no partition that the build could write. NuttX formats the flash the first time that it is mounted, for example with the option `autoformat` of littlefs. The `firmware` sample mounts it, if the board does not do it. [Storage](../building/application/NuttxConfiguration.md#storage) has the options.
 
-So the images that you preload are a part of the program: the script writes the files that `ocre load` would write to `images.c`, and the firmware copies them to the flash when it starts, if there is none with the same name.
+So the images that you preload are a part of the program: the script puts the `.tar` files into `images.c`. When the firmware starts, it loads each one, as `ocre load` does, if there is no image with the same name. If this fails, the console shows the reason, and `ocred` still runs.
 
 ### The files of the build
 

@@ -153,7 +153,7 @@ The `fstab.overlay` file is included by appending to the list `EXTRA_DTC_OVERLAY
 
 With `CONFIG_OCRE_MERGE_HEX=y`, the build makes the file `merged.hex`. It has the Zephyr application and the storage partition, with the [state information](../how-it-works/StateInformation.md) and the preloaded images.
 
-This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a` and `esp32s3_devkitc`, but not for `pico_plus2/rp2350b/m33_0/w`. It uses the storage partition variables described above, which are usually detected automatically.
+This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a` and `esp32s3_devkitc`, but not for `pico_plus2/rp2350b/m33_0/w`. For this one, and for other boards, add `-DCONFIG_OCRE_MERGE_HEX=y` after `--` in the command `west build`. On the chips of Espressif, this is only possible with `CONFIG_ESP_SIMPLE_BOOT`, which is the default without MCUboot. It uses the storage partition variables described above, which are usually detected automatically.
 
 `west flash` alone only writes the application. So the first time, flash `merged.hex`, which also writes the images:
 
@@ -169,4 +169,4 @@ west flash --bin-file build/zephyr/merged.bin
 
 - The option `--hex-file` can be different for the runner of your board, which is the program that flashes it.
 - This can take a long time, because of the size. For the next times, `west flash` is enough: it does not erase the storage partition.
-- If there is no `merged.hex` for your board, or if its runner cannot flash it, flash only the application. Then get the images with `ocre pull` or `ocre load`, in the [firmware](../building/samples/firmware.md) sample.
+- If the build cannot make `merged.hex` for your board, build again without this option, and flash only the application. This is also the way if its runner cannot flash the file. Then get the images with `ocre pull` or `ocre load`, in the [firmware](../building/samples/firmware.md) sample.
