@@ -15,8 +15,10 @@
 #include <ocre/platform/sha256.h>
 
 #include "oci/document.h"
+#include "oci/keys.h"
 #include "oci/layer.h"
 #include "oci/reference.h"
+#include "oci/signature.h"
 
 static const char *const platforms[] = {"wasip1/arm64", "wasip1/wasm", NULL};
 
@@ -150,6 +152,37 @@ static void read_layer_data(uint8_t *data, size_t size, enum ocre_oci_media medi
 	ocre_oci_files_free(&files);
 }
 
+static void read_signature(const char *text, size_t size)
+{
+	uint8_t subject[OCRE_OCI_DIGEST_SIZE];
+	struct ocre_oci_descriptor bundle;
+
+	(void)ocre_oci_signature_parse(text, size, subject, &bundle);
+}
+
+/* The bundle has to be compared with a key that is valid. This one is the generator of the curve P-256. */
+
+static void read_bundle(const char *text, size_t size)
+{
+	static struct ocre_oci_key key = {
+		.name = "key",
+		.point = {0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63,
+			  0xa4, 0x40, 0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1,
+			  0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96, 0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f,
+			  0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33, 0x57,
+			  0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5},
+	};
+	const struct ocre_oci_keys keys = {.keys = &key, .count = 1};
+	const uint8_t digest[OCRE_OCI_DIGEST_SIZE] = {0};
+	struct ocre_oci_signatures signatures = {0};
+
+	if (!ocre_oci_signatures_add(&signatures, text, size)) {
+		(void)ocre_oci_signatures_check(&signatures, digest, &keys, NULL);
+	}
+
+	ocre_oci_signatures_free(&signatures);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	struct ocre_error error = {0};
@@ -170,7 +203,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	text[size - 1] = '\0';
 	size--;
 
-	switch (data[0] % 8) {
+	switch (data[0] % 10) {
 		case 0:
 			read_index(text, size, &error);
 			break;
@@ -191,6 +224,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			break;
 		case 6:
 			read_layer_data((uint8_t *)text, size, OCRE_OCI_MEDIA_TAR, &error);
+			break;
+		case 7:
+			read_signature(text, size);
+			break;
+		case 8:
+			read_bundle(text, size);
 			break;
 		default:
 			read_layer_data((uint8_t *)text, size, OCRE_OCI_MEDIA_TAR_GZIP, &error);
