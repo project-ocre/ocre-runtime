@@ -115,6 +115,26 @@ flowchart LR
     s1 & s2 --- dir
 ```
 
+These are all the processes. `ps -ef` shows the names, and `ps -e`, `top` and `pkill` use the short ones:
+
+| Process | How many | Name | Short name |
+|---|---|---|---|
+| Daemon | One | Its command line, such as `ocred -w /var/lib/ocre` | `ocred` |
+| Helper | One for each request that is not finished, such as the one of `ocre run` without `-d` | `ocred: request start web` | `ocred-request` |
+| Remote connection | One for each client over the network | `ocred: remote 192.168.1.5` | `ocred-remote` |
+| Supervisor | One for each container that runs | `ocre: supervisor web` | `ocre-supervisor` |
+| Process of the container | One for each container that runs | `ocre: container web (ghcr.io/user/hello:1.0)` | `ocre-container` |
+
+So a container that runs in the background has two processes, and it has them also without the daemon. The names never have the arguments or the environment variables of a container, because every user of the computer can see them.
+
+The daemon could do the work of the helpers itself, but a process for each request is better:
+
+- A request that takes long, such as a download, does not block the others.
+- If a request crashes, for example because of an image that is not valid, only this request fails.
+- The daemon has a single thread. So it can create the supervisors safely with `fork()`, which only copies the thread that calls it.
+- Without the daemon, `ocre` runs the same code.
+- The daemon can be stopped or updated while a client still waits for a container.
+
 There is no other process that knows everything. What Ocre knows about a container is in the files of its directory, and in its supervisor while it runs. So if the daemon crashes, the containers keep running, and the next daemon controls them.
 
 When the system shuts down, or when the daemon is stopped, the containers are [asked to end](../using/modes/daemonless.md#signals-of-the-operating-system) first, so that they can save their data.

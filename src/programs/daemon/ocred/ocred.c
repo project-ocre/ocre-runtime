@@ -28,6 +28,7 @@
 #include <ocre/ipc/key.h>
 #include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/process_name.h>
 
 #include "../../../ocre/oci/keys.h"
 #include "../../common/local.h"
@@ -437,6 +438,8 @@ int main(int argc, char *argv[])
 		{"only-signed-images", no_argument, &only_signed_images, 1},
 		{0},
 	};
+
+	argv = ocre_platform_keep_arguments(argc, argv);
 
 	while ((opt = getopt_long(argc, argv, "+hvw:H:K:G:P:l:", long_options, NULL)) != -1) {
 		int rc = 0;

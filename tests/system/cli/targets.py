@@ -578,19 +578,28 @@ class Linux(Target):
 
     def processes(self):
         """All the ones of Ocre, with their parents"""
-        parents = {}
-        # They have the path in their arguments, also the supervisors and the containers
-        for path in glob.glob("/proc/[0-9]*/cmdline"):
+        parents, ours = {}, set()
+        for path in glob.glob("/proc/[0-9]*"):
+            process = int(os.path.basename(path))
             try:
-                with open(path, "rb") as f:
-                    if self.directory.encode() not in f.read():
-                        continue
-                with open(path.replace("cmdline", "status"), encoding="utf-8") as f:
-                    parents[int(path.split("/")[2])] = int(
+                with open(f"{path}/status", encoding="utf-8") as f:
+                    parents[process] = int(
                         f.read().split("\nPPid:")[1].split()[0])
-            except (FileNotFoundError, ProcessLookupError):
+                with open(f"{path}/cmdline", "rb") as f:
+                    if self.directory.encode() in f.read():
+                        ours.add(process)
+                # A supervisor has another name, but it has opened the directory of its container. This program can
+                # have something open there too.
+                with open(f"{path}/comm", encoding="utf-8") as f:
+                    name = f.read().strip()
+                if name.startswith("ocre") and any(self.directory in os.readlink(link) for link in glob.glob(f"{path}/fd/*")):
+                    ours.add(process)
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
                 pass
-        return parents
+        # A container has nothing of this itself
+        while children := {process for process, parent in parents.items() if parent in ours} - ours:
+            ours |= children
+        return {process: parent for process, parent in parents.items() if process in ours}
 
     def daemons(self):
         """The processes that are not for only one container"""

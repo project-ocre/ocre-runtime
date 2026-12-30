@@ -14,6 +14,7 @@
 
 #include <ocre/platform/config.h>
 #include <ocre/platform/log.h>
+#include <ocre/platform/process_name.h>
 #include <ocre/shell/shell.h>
 
 #include "../../ocre/oci/keys.h"
@@ -105,6 +106,8 @@ static void print_help(void)
 int main(int argc, char *argv[])
 {
 	const char *workdir = NULL;
+
+	argv = ocre_platform_keep_arguments(argc, argv);
 
 	/* The shell does not know about these options, because it uses an existing context */
 

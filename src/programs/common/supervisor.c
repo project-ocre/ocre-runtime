@@ -20,6 +20,7 @@
 #include <uthash/utlist.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/process_name.h>
 
 #include "../../ocre/restart.h"
 #include "../daemon/ocred/server.h"
@@ -833,6 +834,8 @@ int ocre_supervisor_start(const char *absolute_workdir, const char *id, const st
 	entry = *locked_entry;
 	workdir = absolute_workdir;
 	container_id = id;
+
+	ocre_platform_set_process_name("ocre-supervisor", "ocre: supervisor %s", id);
 
 	ocre_process_end(run(client, boot));
 }
