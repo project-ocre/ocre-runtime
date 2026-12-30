@@ -192,6 +192,9 @@ static void *create(const struct ocre_runtime_vtable *runtime, const struct ocre
 	container->runtime = runtime;
 	snprintf(container->id, sizeof(container->id), "%s", args->container_id);
 	snprintf(container->image_path, sizeof(container->image_path), "%s", args->img_path);
+	snprintf(container->program, sizeof(container->program), "%s", args->program);
+	container->image_offset = args->img_offset;
+	container->image_size = args->img_size;
 	snprintf(container->context_workdir, sizeof(container->context_workdir), "%s", args->context_workdir);
 	join(container->capabilities, sizeof(container->capabilities), args->capabilities);
 	join(container->devices, sizeof(container->devices), args->devices);

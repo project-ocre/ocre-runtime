@@ -19,6 +19,8 @@
 #include "container_files.h"
 #include "container_image.h"
 #include "oci/digest.h"
+#include "oci/files.h"
+#include "oci/program.h"
 #include "oci/reference.h"
 #include "oci/settings.h"
 #include "oci/store.h"
@@ -116,6 +118,77 @@ int ocre_container_image_check(const struct ocre_container_config *config)
 	return !config->image_digest || ocre_oci_digest_parse(config->image_digest, bytes) ? 1 : 0;
 }
 
+static bool has_text(char *const *list)
+{
+	return list && list[0];
+}
+
+/* Another program of the image, which the first argument has */
+static int choose_program(const char *images_dir, struct ocre_container_image *image, struct ocre_error *error)
+{
+	int ret = -1;
+	struct ocre_image_files *opened = NULL;
+	struct ocre_oci_info *info = &image->info;
+	char *layer_path = NULL;
+	char *layer = NULL;
+	char *path = ocre_oci_program_get_path(info->workdir, image->arguments[0], error);
+
+	if (!path) {
+		return -1;
+	}
+
+	if (!strcmp(path, info->program)) {
+		free(path);
+		return 0;
+	}
+
+	/* An image with only its program has no table, but the message needs one */
+
+	if (!image->files) {
+		opened = ocre_container_files_open(images_dir, info, error);
+		if (!opened) {
+			goto finish;
+		}
+	}
+
+	const struct ocre_oci_file *file =
+		ocre_oci_program_find(ocre_container_files_get_table(opened ? opened : image->files), path, error);
+
+	if (!file) {
+		goto finish;
+	}
+
+	layer = strdup(info->layers[file->layer]);
+	layer_path = layer ? ocre_util_path("%s/layers/%s", images_dir, layer) : NULL;
+
+	if (!layer_path) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		goto finish;
+	}
+
+	if (ocre_oci_program_read(layer_path, file->offset, file->size, path, info->platform, error)) {
+		goto finish;
+	}
+
+	info->program_offset = file->offset;
+	info->program_size = file->size;
+	free(info->program_layer);
+	info->program_layer = layer;
+	layer = NULL;
+	free(info->program);
+	info->program = path;
+	path = NULL;
+	ret = 0;
+
+finish:
+	ocre_container_files_close(opened);
+	free(layer_path);
+	free(layer);
+	free(path);
+
+	return ret;
+}
+
 int ocre_container_image_open(const char *context_workdir, const struct ocre_container_config *config,
 			      struct ocre_container_image *image, struct ocre_error *error)
 {
@@ -154,12 +227,8 @@ int ocre_container_image_open(const char *context_workdir, const struct ocre_con
 		goto finish;
 	}
 
-	image->path = ocre_util_path("%s/layers/%s", images_dir, image->info.program_layer);
-	if (!image->path) {
-		goto no_memory;
-	}
-
-	image->arguments = ocre_oci_arguments(&image->info, config->image, (const char *const *)config->argv, error);
+	image->arguments = ocre_oci_arguments(&image->info, config->image, config->entrypoint,
+					      (const char *const *)config->argv, error);
 	if (!image->arguments) {
 		goto finish;
 	}
@@ -174,6 +243,18 @@ int ocre_container_image_open(const char *context_workdir, const struct ocre_con
 		if (!image->files) {
 			goto finish;
 		}
+	}
+
+	/* The program of the image was checked when the image was loaded */
+
+	if (image->info.program && (config->entrypoint || !has_text(image->info.entrypoint)) &&
+	    choose_program(images_dir, image, error)) {
+		goto finish;
+	}
+
+	image->path = ocre_util_path("%s/layers/%s", images_dir, image->info.program_layer);
+	if (!image->path) {
+		goto no_memory;
 	}
 
 	ret = 0;

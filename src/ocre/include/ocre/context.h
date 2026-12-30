@@ -46,6 +46,14 @@ struct ocre_container_args {
 	 */
 	const char *runtime;
 
+	/** @brief another program of the image
+	 *
+	 * The path of a file in the image, such as "/other.wasm". It replaces ENTRYPOINT, and then CMD of the image is
+	 * not used either. With an empty text, there is no ENTRYPOINT, and argv[0] is the program. With NULL, it is the
+	 * program of the image.
+	 */
+	const char *entrypoint;
+
 	/** @brief arguments to the container
 	 *
 	 * It is passed as parameters to the container's entry point. This is a NULL-terminated array of pointers to

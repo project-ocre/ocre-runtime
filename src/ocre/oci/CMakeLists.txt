@@ -18,6 +18,7 @@ target_sources(OcreOci
     load.c
     names.c
     needs.c
+    program.c
     read_files.c
     reference.c
     requirements.c

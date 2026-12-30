@@ -21,19 +21,21 @@ struct ocre_oci_info;
  *
  * As in Docker: the arguments of the user replace CMD, and come after ENTRYPOINT.
  *
- * If an image only has CMD, the first argument of the user would be another program of the image. This is not possible
- * yet, so it fails. It must not become an argument of the program, because this would change later.
+ * If an image only has CMD, the arguments of the user replace the program too. With another entrypoint, CMD is not
+ * used, because it is for the program of the image.
  *
  * @param info The settings of the image
  * @param image Name of the image. An artifact has no settings, and this gives the name of its program.
+ * @param entrypoint The program that the user gives instead of ENTRYPOINT. With an empty text, there is no ENTRYPOINT.
+ * NULL for the one of the image.
  * @param arguments What the user gives, ending with NULL. Can be NULL or empty: then CMD is used.
  * @param error Why it failed. Can be NULL.
  *
  * @return All the arguments, with the name of the program as the first one. Free them with
  * ocre_util_string_array_free(). NULL on failure.
  */
-char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, const char *const *arguments,
-			  struct ocre_error *error);
+char **ocre_oci_arguments(const struct ocre_oci_info *info, const char *image, const char *entrypoint,
+			  const char *const *arguments, struct ocre_error *error);
 
 /**
  * @brief Make the environment of a container

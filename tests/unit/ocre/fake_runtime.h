@@ -31,6 +31,9 @@ struct fake_container {
 	const struct ocre_runtime_vtable *runtime;
 	char id[FAKE_STRING];
 	char image_path[FAKE_STRING];
+	char program[FAKE_STRING]; /**< The path in the image */
+	uint64_t image_offset;
+	uint64_t image_size;
 	char context_workdir[FAKE_STRING];
 	const char **argv;
 	const char **envp;

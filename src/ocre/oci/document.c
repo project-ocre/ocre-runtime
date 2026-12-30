@@ -13,6 +13,7 @@
 
 #include "document.h"
 #include "json.h"
+#include "program.h"
 #include "text.h"
 
 #define LABEL_PREFIX "org.project-ocre."
@@ -881,24 +882,9 @@ static int read_program(const struct document *document, struct ocre_oci_config 
 		return -1;
 	}
 
-	const char *workdir = words[0][0] == '/' || !config->workdir ? "" : config->workdir;
-	const size_t size = strlen(workdir) + strlen(words[0]) + 2;
+	config->program = ocre_oci_program_get_path(config->workdir, words[0], document->error);
 
-	config->program = malloc(size);
-	if (!config->program) {
-		no_memory(document->error);
-		return -1;
-	}
-
-	snprintf(config->program, size, "%s/%s", workdir, words[0]);
-
-	if (ocre_oci_clean_path(config->program) || !config->program[0]) {
-		ocre_error_set(document->error, OCRE_ERROR_FAILED, "The program of the image has the path '%.256s'",
-			       words[0]);
-		return -1;
-	}
-
-	return 0;
+	return config->program ? 0 : -1;
 }
 
 static int read_diff_ids(const struct document *document, size_t layers_count, struct ocre_oci_config *config)

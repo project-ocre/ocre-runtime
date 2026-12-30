@@ -100,6 +100,10 @@ struct ocre_container *ocre_context_create_container(struct ocre_context *contex
 		record_strings("no_needs", arguments->no_needs);
 	}
 
+	if (arguments->entrypoint) {
+		record(" entrypoint=[%s]", arguments->entrypoint);
+	}
+
 	if (arguments->restart) {
 		record(" restart=%s", arguments->restart);
 	}

@@ -33,6 +33,7 @@ static void create(struct ocre_context *context, const struct ocre_ipc_message *
 	} else {
 		const struct ocre_container_args args = {
 			.runtime = config.runtime,
+			.entrypoint = config.entrypoint,
 			.argv = (const char **)config.argv,
 			.envp = (const char **)config.envp,
 			.capabilities = (const char **)config.capabilities,

@@ -575,8 +575,9 @@ static void test_config(void)
 		{"\"/hello.wasm\",\"-v\"", "\"/bin/sh\",\"-c\",\"/hello.wasm\"",
 		 "The image runs a shell, '/bin/sh -c'. Write the entrypoint as a list: ENTRYPOINT "
 		 "[\"/hello.wasm\"]"},
-		{"\"/hello.wasm\"", "\"/../hello.wasm\"", "The program of the image has the path '/../hello.wasm'"},
-		{"\"/hello.wasm\"", "\"/\"", "The program of the image has the path '/'"},
+		{"\"/hello.wasm\"", "\"/../hello.wasm\"",
+		 "'/../hello.wasm' cannot be the path of a program in the image"},
+		{"\"/hello.wasm\"", "\"/\"", "'/' cannot be the path of a program in the image"},
 		{"\"/hello.wasm\"", "\"a\\u0000b\"", "'Entrypoint' has a string with a zero in it"},
 		{"\"/hello.wasm\"", "1", "'Entrypoint' has something that is not a string"},
 		{"\"Entrypoint\"", "\"Entrypoint\":\"/hello.wasm\",\"x\"", "'Entrypoint' has the wrong type"},

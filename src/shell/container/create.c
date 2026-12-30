@@ -21,6 +21,7 @@ enum {
 	OPTION_RESTART,
 	OPTION_NO_NEED,
 	OPTION_PULL,
+	OPTION_ENTRYPOINT,
 };
 
 static const struct option long_options[] = {
@@ -28,6 +29,7 @@ static const struct option long_options[] = {
 	{"restart", required_argument, NULL, OPTION_RESTART},
 	{"no-need", required_argument, NULL, OPTION_NO_NEED},
 	{"pull", required_argument, NULL, OPTION_PULL},
+	{"entrypoint", required_argument, NULL, OPTION_ENTRYPOINT},
 	{NULL, 0, NULL, 0},
 };
 
@@ -45,6 +47,7 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 			   "  -i                       Keeps the input of a detached container open, for 'attach'\n");
 	ocre_shell_message(session, "  -n CONTAINER_ID          Specifies a container ID\n");
 	ocre_shell_message(session, "  -r RUNTIME               Specifies the runtime engine to use\n");
+	ocre_shell_message(session, "  --entrypoint PROGRAM     Runs another program of the image\n");
 	ocre_shell_message(session, "  -v VOLUME:MOUNTPOINT[:ro]\n");
 	ocre_shell_message(session, "                           Adds a volume to be mounted into the container\n");
 	ocre_shell_message(session, "  -v /ABSPATH:MOUNTPOINT[:ro]\n");
@@ -94,6 +97,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 	const char *restart = NULL;
 	const char *policy = "missing";
 	const char *runtime = NULL;
+	const char *entrypoint = NULL;
 	const char *container_id = NULL;
 
 	/* None of the lists can have more entries than there are arguments, and each one ends with NULL */
@@ -168,6 +172,16 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 				}
 
 				policy = optarg;
+				continue;
+			}
+			case OPTION_ENTRYPOINT: {
+				if (entrypoint) {
+					ocre_shell_message(session, "The entrypoint can be set only once\n\n");
+					usage(session, argv[0]);
+					goto cleanup;
+				}
+
+				entrypoint = optarg;
 				continue;
 			}
 			case OPTION_NO_NEED: {
@@ -253,6 +267,7 @@ int ocre_shell_cmd_container_create_run(const struct ocre_shell_session *session
 
 	const struct ocre_container_args arguments = {
 		.runtime = runtime,
+		.entrypoint = entrypoint,
 		.argv = (const char **)&argv[optind + 1],
 		.capabilities = capabilities,
 		.envp = environment,

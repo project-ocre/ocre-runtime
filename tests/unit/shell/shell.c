@@ -237,6 +237,24 @@ static void test_create_all_options(void)
 	TEST_ASSERT_EQUAL_STRING("my-id\n", captured_stdout);
 }
 
+static void test_create_entrypoint(void)
+{
+	const char *const none[] = {"run", "--entrypoint", "", "image", "/other.wasm", NULL};
+
+	ASSERT_ACCEPTED("create --entrypoint /other.wasm image -v",
+			"create(image runtime=- id=- detached=0 fds=0,0,0 argv=[-v] envp=[] capabilities=[] mounts=[] "
+			"entrypoint=[/other.wasm]) ");
+
+	/* An empty one is not the same as none */
+
+	fake_ocre_reset();
+	TEST_ASSERT_EQUAL_INT(0, run_args(none));
+	TEST_ASSERT_EQUAL_STRING("create(image runtime=- id=- detached=0 fds=0,0,0 argv=[/other.wasm] envp=[] "
+				 "capabilities=[] mounts=[] entrypoint=[]) start(random) ",
+				 fake.calls);
+	ASSERT_REFUSED("create --entrypoint a --entrypoint b image");
+}
+
 /* Everything after the image is for the container, also if it looks like an option */
 static void test_create_arguments_of_the_container(void)
 {
@@ -1775,6 +1793,7 @@ int main(void)
 	RUN_TEST(test_set_verbose);
 	RUN_TEST(test_create_defaults);
 	RUN_TEST(test_create_all_options);
+	RUN_TEST(test_create_entrypoint);
 	RUN_TEST(test_create_arguments_of_the_container);
 	RUN_TEST(test_create_many_values);
 	RUN_TEST(test_create_invalid_options);

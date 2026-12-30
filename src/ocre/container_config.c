@@ -18,6 +18,7 @@
 #define IMAGE	     "image"
 #define IMAGE_DIGEST "image_digest"
 #define RUNTIME	     "runtime"
+#define ENTRYPOINT   "entrypoint"
 #define DETACHED     "detached"
 #define AUTO_REMOVE  "auto_remove"
 #define INTERACTIVE  "interactive"
@@ -61,6 +62,7 @@ static size_t put_all(char *data, const struct ocre_container_config *config)
 	len = put(data, len, IMAGE, config->image);
 	len = put(data, len, IMAGE_DIGEST, config->image_digest);
 	len = put(data, len, RUNTIME, config->runtime);
+	len = put(data, len, ENTRYPOINT, config->entrypoint);
 	len = put(data, len, DETACHED, config->detached ? "1" : NULL);
 	len = put(data, len, AUTO_REMOVE, config->auto_remove ? "1" : NULL);
 	len = put(data, len, INTERACTIVE, config->interactive ? "1" : NULL);
@@ -130,6 +132,8 @@ static int get(struct ocre_container_config *config, const char *setting)
 		return get_string(&config->image_digest, value);
 	} else if (IS(RUNTIME)) {
 		return get_string(&config->runtime, value);
+	} else if (IS(ENTRYPOINT)) {
+		return get_string(&config->entrypoint, value);
 	} else if (IS(DETACHED)) {
 		return get_bool(&config->detached, value);
 	} else if (IS(AUTO_REMOVE)) {
@@ -184,6 +188,7 @@ void ocre_container_config_clear(struct ocre_container_config *config)
 	free(config->image);
 	free(config->image_digest);
 	free(config->runtime);
+	free(config->entrypoint);
 	free(config->restart);
 	ocre_util_string_array_free(config->argv);
 	ocre_util_string_array_free(config->envp);

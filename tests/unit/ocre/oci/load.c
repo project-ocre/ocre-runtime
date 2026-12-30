@@ -508,7 +508,7 @@ static void test_program_of_another_engine(void)
 		if (length) {
 			ASSERT_WORKS(load(4096));
 		} else {
-			ASSERT_FAILS("The file is not valid: its program is empty", load(4096));
+			ASSERT_FAILS("'/run' is empty", load(4096));
 			TEST_ASSERT_EQUAL_INT(0, count_files(dir));
 		}
 
