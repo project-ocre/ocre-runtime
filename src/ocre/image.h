@@ -79,6 +79,8 @@ struct ocre_oci_descriptor;
 /** Where the images come from, if it is not a file. Check struct ocre_oci_load_options */
 struct ocre_image_source {
 	int (*fetch)(void *arg, const struct ocre_oci_descriptor *part, int fd, struct ocre_error *error);
+	int (*find_signatures)(void *arg, const uint8_t *digest, bool needed, char **text, size_t *size,
+			       struct ocre_error *error);
 	void *arg;
 };
 

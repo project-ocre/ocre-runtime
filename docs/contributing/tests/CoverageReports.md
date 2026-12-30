@@ -86,6 +86,6 @@ Add a test for each of them, or remove the function if nothing uses it. With the
 
 ## What is not in the report
 
-- `src/uthash`, `src/core_json` and `src/miniz`, because they are not ours
+- `src/uthash`, `src/core_json`, `src/miniz` and `src/p256-m`, because they are not ours
 - What none of these builds compiles: the code that only a real board or QEMU needs
 - The part of the `firmware` sample that is for NuttX. Its other files are in the report

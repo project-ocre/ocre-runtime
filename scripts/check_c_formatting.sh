@@ -33,6 +33,7 @@ find . -type f '(' -name '*.c' -o -name '*.h' ')' \
     ! -name 'utlist.h' \
     ! -path './src/core_json/*' \
     ! -path './src/miniz/*' \
+    ! -path './src/p256-m/*' \
     ! -path './tests/Unity/*' \
     -print0 | \
     xargs -0 -n1 clang-format ${ARGUMENT} -Werror

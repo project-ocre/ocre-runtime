@@ -62,9 +62,10 @@ struct ocre_oci_descriptor {
 /** One entry of an index */
 struct ocre_oci_index_entry {
 	struct ocre_oci_descriptor descriptor;
-	bool is_image;	/**< false for a signature, or a record of the build */
-	char *platform; /**< NULL if the index does not say it */
-	char *name;	/**< The name of the image, or only its tag. NULL without one. Only in index.json */
+	bool is_image;	   /**< false for a signature, or a record of the build */
+	bool is_signature; /**< Only if the index says it */
+	char *platform;	   /**< NULL if the index does not say it */
+	char *name;	   /**< The name of the image, or only its tag. NULL without one. Only in index.json */
 };
 
 /** The entries of an index, in their order */

@@ -35,6 +35,9 @@
 /* The parts of the image: the manifest, the settings and the layer */
 #define MANIFEST   "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"
 
+/* The signature in signed.tar.gz */
+#define BUNDLE	   "6286"
+
 static int port;
 static struct bytes tar;
 static struct ocre_error error;
@@ -138,6 +141,22 @@ static bool has_image(const char *image)
 		TEST_ASSERT_EQUAL_STRING(expected, error.text);                                                        \
 	} while (0)
 
+#define ASSERT_CREATE_FAILS(expected)                                                                                  \
+	do {                                                                                                           \
+		TEST_ASSERT_NULL(create());                                                                            \
+		TEST_ASSERT_EQUAL_STRING(expected, error.text);                                                        \
+	} while (0)
+
+/* The image needs a server, which does not matter here */
+static struct ocre_container *create(void)
+{
+	const struct ocre_container_args arguments = {.no_needs = (const char *[]){"all", NULL}};
+
+	ocre_error_clear(&error);
+
+	return ocre_context_create_container(context, name, "c", true, &arguments, &error);
+}
+
 static void assert_log(const char *expected)
 {
 	TEST_ASSERT_EQUAL_STRING(expected, registry.log);
@@ -148,6 +167,7 @@ static void assert_log(const char *expected)
 #define ALL_PARTS                                                                                                      \
 	"/v2/user/hello/manifests/1.0\n"                                                                               \
 	"/v2/user/hello/blobs/8ef1\n"                                                                                  \
+	"/v2/user/hello/referrers/3834\n"                                                                              \
 	"/v2/user/hello/blobs/a67f\n"
 
 static void test_pull(void)
@@ -163,7 +183,8 @@ static void test_pull(void)
 	/* If it is already here, only the tag can be another one */
 
 	ASSERT_PULLED(name);
-	assert_log("/v2/user/hello/manifests/1.0\n");
+	assert_log("/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/referrers/3834\n");
 
 	/* Without the callbacks and the error */
 
@@ -184,6 +205,7 @@ static void test_platforms(void)
 	assert_log("/v2/user/hello/manifests/1.0\n"
 		   "/v2/user/hello/manifests/3834\n"
 		   "/v2/user/hello/blobs/8ef1\n"
+		   "/v2/user/hello/referrers/1b63\n"
 		   "/v2/user/hello/blobs/a67f\n");
 }
 
@@ -239,6 +261,7 @@ static void test_token(void)
 		   "/token?service=the%20registry&scope=repository:user/hello:pull\n"
 		   "/v2/user/hello/manifests/1.0 (Bearer good-token)\n"
 		   "/v2/user/hello/blobs/8ef1 (Bearer good-token)\n"
+		   "/v2/user/hello/referrers/3834 (Bearer good-token)\n"
 		   "/v2/user/hello/blobs/a67f (Bearer good-token)\n");
 
 	registry.token = "{\"access_token\":\"good-token\"}";
@@ -349,6 +372,7 @@ static void test_redirection(void)
 		   "/v2/user/hello/manifests/1.0 (Bearer good-token)\n"
 		   "/v2/user/hello/blobs/8ef1 (Bearer good-token)\n"
 		   "localhost/cdn/blobs/8ef1\n"
+		   "/v2/user/hello/referrers/3834 (Bearer good-token)\n"
 		   "/v2/user/hello/blobs/a67f (Bearer good-token)\n"
 		   "localhost/cdn/blobs/a67f\n");
 }
@@ -460,6 +484,7 @@ static void test_mirror(void)
 	TEST_ASSERT_EQUAL_STRING("registry.example.com/user/hello:1.0 sha256:3834\n", stored);
 	assert_log("/v2/hub/user/hello/manifests/1.0\n"
 		   "/v2/hub/user/hello/blobs/8ef1\n"
+		   "/v2/hub/user/hello/referrers/3834\n"
 		   "/v2/hub/user/hello/blobs/a67f\n");
 }
 
@@ -473,6 +498,8 @@ static void test_mirror_fails(void)
 		   "/v2/user/hello/manifests/1.0\n"
 		   "localhost/v2/hub/user/hello/blobs/8ef1\n"
 		   "/v2/user/hello/blobs/8ef1\n"
+		   "localhost/v2/hub/user/hello/referrers/3834\n"
+		   "localhost/v2/hub/user/hello/manifests/tag-3834\n"
 		   "localhost/v2/hub/user/hello/blobs/a67f\n"
 		   "/v2/user/hello/blobs/a67f\n");
 
@@ -483,6 +510,143 @@ static void test_mirror_fails(void)
 
 	registry.status = "500 Error";
 	ASSERT_REFUSED("The server answered with the status 500", name);
+}
+
+/* Sign the image, and trust this key. "trusted.pem" is the right one. */
+static void use_signed_image(const char *key)
+{
+	bytes_free(&tar);
+	tar = read_archive("signed.tar.gz");
+	registry.data = (const char *)tar.data;
+	registry.size = tar.size;
+
+	if (key) {
+		struct bytes text = read_data(key);
+
+		mkdir(CONFIG_OCRE_CONFIG_DIRECTORY "/trust", 0755);
+		tmp_write("key", text.data, text.size);
+		TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("key"), CONFIG_OCRE_CONFIG_DIRECTORY "/trust/key.pem"));
+		bytes_free(&text);
+	}
+}
+
+#define NOT_SIGNED "The image is not signed, and this Ocre only accepts signed images"
+
+/* It is asked for before the layers, so an image that is refused costs little */
+static void test_signature(void)
+{
+	use_signed_image("trusted.pem");
+	ASSERT_PULLED(name);
+	assert_log("/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/blobs/8ef1\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/blobs/" BUNDLE "\n"
+		   "/v2/user/hello/blobs/a67f\n");
+
+	/* It is here now */
+
+	ASSERT_PULLED(name);
+	assert_log("/v2/user/hello/manifests/1.0\n");
+	TEST_ASSERT_NOT_NULL(create());
+}
+
+static void test_signature_of_old_registry(void)
+{
+	use_signed_image("trusted.pem");
+	registry.has_no_referrers = true;
+	ASSERT_PULLED(name);
+	assert_log("/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/blobs/8ef1\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/manifests/tag-3834\n"
+		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/blobs/" BUNDLE "\n"
+		   "/v2/user/hello/blobs/a67f\n");
+}
+
+static void test_wrong_signature(void)
+{
+	use_signed_image("other.pem");
+	ASSERT_REFUSED("The image is signed with a key that this Ocre does not trust", name);
+	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "a67f"), registry.log);
+	TEST_ASSERT_FALSE(has_image(name));
+
+	/* It is not possible to know if it is signed */
+
+	use_signed_image("trusted.pem");
+	registry.missing = "a6b6";
+	ASSERT_REFUSED("The registry has no image for this name anymore", name);
+	registry.missing = NULL;
+	registry.damaged = BUNDLE;
+	ASSERT_REFUSED("The data does not match its digest", name);
+	registry.damaged = NULL;
+
+	bytes_free(&tar);
+	tar = read_archive("ocre-image.tar.gz");
+	registry.data = (const char *)tar.data;
+	registry.size = tar.size;
+	ASSERT_REFUSED(NOT_SIGNED, name);
+	registry.has_no_referrers = true;
+	ASSERT_REFUSED(NOT_SIGNED, name);
+	TEST_ASSERT_FALSE(has_image(name));
+}
+
+/* Somebody signs an image that is already here, or the key comes later */
+static void test_later_signature(void)
+{
+	ASSERT_PULLED(name);
+	use_signed_image("trusted.pem");
+	ASSERT_CREATE_FAILS(NOT_SIGNED);
+	registry.log[0] = '\0';
+	ASSERT_PULLED(name);
+	assert_log("/v2/user/hello/manifests/1.0\n"
+		   "/v2/user/hello/referrers/3834\n"
+		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/blobs/" BUNDLE "\n");
+	TEST_ASSERT_NOT_NULL(create());
+	TEST_ASSERT_EQUAL_INT(
+		0, ocre_context_remove_container(context, ocre_context_get_container_by_id(context, "c", NULL), NULL));
+
+	/* Without this key, the image is still here, but nobody can use it anymore */
+
+	use_signed_image("other.pem");
+	ASSERT_CREATE_FAILS("The image is signed with a key that this Ocre does not trust");
+	ASSERT_REFUSED("The image is signed with a key that this Ocre does not trust", name);
+	TEST_ASSERT_TRUE(has_image(name));
+}
+
+/* A mirror can have the image, but not its signature. Then the registry itself is important, but only with a key. */
+static void test_signature_not_in_mirror(void)
+{
+	use_signed_image(NULL);
+	write_settings("127.0.0.1:%d=mirror=localhost:%d/hub\n");
+	registry.without_path = "/hub/user/hello/referrers";
+	registry.has_no_referrers = false;
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/referrers"), registry.log);
+	use_signed_image("trusted.pem");
+	ASSERT_PULLED(name);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(registry.log, "\n/v2/user/hello/referrers"), registry.log);
+}
+
+static void test_signature_without_memory(void)
+{
+	int rc = -1;
+
+	use_signed_image("trusted.pem");
+
+	for (int i = 1; rc; i++) {
+		fail_alloc_start(i);
+		rc = pull(name);
+
+		if (!fail_alloc_stop()) {
+			TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, error.text);
+		} else if (rc) {
+			TEST_ASSERT_NOT_NULL(error.text);
+			TEST_ASSERT_FALSE(has_image(name));
+		}
+	}
 }
 
 static void test_settings(void)
@@ -693,6 +857,12 @@ int main(void)
 	RUN_TEST(test_warning);
 	RUN_TEST(test_mirror);
 	RUN_TEST(test_mirror_fails);
+	RUN_TEST(test_signature);
+	RUN_TEST(test_signature_of_old_registry);
+	RUN_TEST(test_wrong_signature);
+	RUN_TEST(test_later_signature);
+	RUN_TEST(test_signature_not_in_mirror);
+	RUN_TEST(test_signature_without_memory);
 	RUN_TEST(test_settings);
 	RUN_TEST(test_login_files);
 	RUN_TEST(test_login_arguments);

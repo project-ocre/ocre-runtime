@@ -68,7 +68,7 @@ collect_one() {
 
     # Only the code of Ocre. A function in a header is there once for each file that includes it.
     (cd "$SOURCES" && gcovr -r . --filter "${PREFIX}src/" --exclude "${PREFIX}src/uthash/" \
-        --exclude "${PREFIX}src/core_json/" --exclude "${PREFIX}src/miniz/" \
+        --exclude "${PREFIX}src/core_json/" --exclude "${PREFIX}src/miniz/" --exclude "${PREFIX}src/p256-m/" \
         --merge-mode-functions merge-use-line-min -j "$(nproc)" --json "$TEMPORARY/one.json" "$OBJECTS")
 
     # A file has the same name on all the systems, which is also the one in the repository. A function has the one in the

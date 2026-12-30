@@ -11,9 +11,11 @@ target_sources(OcreOci
     PRIVATE
     digest.c
     document.c
+    ecdsa.c
     files.c
     info.c
     json.c
+    keys.c
     layer.c
     load.c
     names.c
@@ -24,6 +26,7 @@ target_sources(OcreOci
     requirements.c
     save.c
     settings.c
+    signature.c
     store.c
     tar.c
     text.c

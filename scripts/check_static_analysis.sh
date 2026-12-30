@@ -72,7 +72,8 @@ cppcheck -q -j "$JOBS" --error-exitcode=1 --inline-suppr \
     --suppress=usleepCalled \
     "--suppress=*:*/wasm-micro-runtime/*" \
     "--suppress=*:*/core_json/*" \
-    "--suppress=*:*/miniz/*" || ERROR_FOUND=1
+    "--suppress=*:*/miniz/*" \
+    "--suppress=*:*/p256-m/*" || ERROR_FOUND=1
 
 echo "Checking $FILE_COUNT files with clang-tidy $(clang-tidy --version | grep -o 'version .*')."
 

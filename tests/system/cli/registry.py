@@ -19,6 +19,7 @@ import threading
 
 DIGEST = re.compile(r"/v2/(.+)/(manifests|blobs)/(sha256:[0-9a-f]{64})$")
 TAG = re.compile(r"/v2/(.+)/manifests/([^/]+)$")
+REFERRERS = re.compile(r"/v2/(.+)/referrers/(sha256:[0-9a-f]{64})$")
 
 
 class Registry:
@@ -37,6 +38,10 @@ class Registry:
         self.blobs = {}
         #: The digest for each name with its tag
         self.tags = {}
+        #: What belongs to an image, such as its signatures: a list for each digest
+        self.referrers = {}
+        #: An old registry does not know them. Then the list has the digest of the image as its tag.
+        self.has_referrers = True
         #: The user and the password. None if everything is public.
         self.login = None
         #: What was asked for, in this order: a name with a tag, or a digest, or "token"
@@ -67,8 +72,9 @@ class Registry:
             for member in archive:
                 if member.name.startswith("blobs/sha256/"):
                     self.blobs["sha256:" + member.name.rpartition("/")[2]] = archive.extractfile(member).read()
-            manifest, = json.load(archive.extractfile("index.json"))["manifests"]
+            manifest, *others = json.load(archive.extractfile("index.json"))["manifests"]
         self.tags[name] = manifest["digest"]
+        self.referrers.setdefault(manifest["digest"], []).extend(others)
         return manifest["digest"]
 
     def is_allowed(self, request):
@@ -107,8 +113,19 @@ class Registry:
             self.send(request, 200, b"{}")
         elif self.status:
             self.send(request, self.status, b"{}", self.headers)
+        elif (match := REFERRERS.match(path)) and self.has_referrers:
+            self.requests.append("referrers")
+            self.send_referrers(request, match[2])
+        elif (match := TAG.match(path)) and match[2].startswith("sha256-") and not self.has_referrers:
+            self.requests.append("tag of referrers")
+            self.send_referrers(request, match[2].replace("-", ":"))
         else:
             self.send_file(request, path)
+
+    def send_referrers(self, request, digest):
+        index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                 "manifests": self.referrers.get(digest, [])}
+        self.send(request, 200, json.dumps(index).encode())
 
     def send_file(self, request, path):
         match = DIGEST.match(path)
