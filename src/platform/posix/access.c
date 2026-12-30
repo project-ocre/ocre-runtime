@@ -6,6 +6,7 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -18,14 +19,16 @@ bool ocre_platform_may_read_directory(const char *path, char *user, size_t size)
 	struct passwd entry;
 	struct passwd *found = NULL;
 
-	if (!access(path, R_OK | X_OK) || errno != EACCES) {
+	/* Not access(): it does not know the capabilities of a process, such as CAP_DAC_READ_SEARCH of a service */
+
+	if (!faccessat(AT_FDCWD, path, R_OK | X_OK, AT_EACCESS) || errno != EACCES) {
 		return true;
 	}
 
-	if (!getpwuid_r(getuid(), &entry, buffer, sizeof(buffer), &found) && found) {
+	if (!getpwuid_r(geteuid(), &entry, buffer, sizeof(buffer), &found) && found) {
 		snprintf(user, size, "%s", entry.pw_name);
 	} else {
-		snprintf(user, size, "%ld", (long)getuid());
+		snprintf(user, size, "%ld", (long)geteuid());
 	}
 
 	return false;

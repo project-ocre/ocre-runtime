@@ -340,6 +340,14 @@ static CURLcode set_certificates(struct transfer *transfer)
 
 	file = file && *file ? file : NULL;
 
+	/* In some distributions, libcurl also has a directory with the certificates of the system */
+
+	const CURLcode rc = file ? curl_easy_setopt(transfer->curl, CURLOPT_CAPATH, NULL) : CURLE_OK;
+
+	if (rc) {
+		return rc;
+	}
+
 	if (!special) {
 		return file ? curl_easy_setopt(transfer->curl, CURLOPT_CAINFO, file) : CURLE_OK;
 	}

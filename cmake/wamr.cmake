@@ -14,6 +14,11 @@ set (WAMR_BUILD_REF_TYPES 1)
 set (WASM_ENABLE_LOG 1)
 set (WAMR_BUILD_SHARED_HEAP 1)
 
+# The threads that a container creates need the same as its first one: check CONFIG_OCRE_CONTAINER_STACK_SIZE in
+# src/platform/posix/include/ocre/platform/config.h. This is 256 KB and 4 pages.
+# The runtime engine only uses it together with a minimum, which stays the same.
+add_definitions(-DAPP_THREAD_STACK_SIZE_DEFAULT=278528 -DAPP_THREAD_STACK_SIZE_MIN=24576)
+
 set (WAMR_BUILD_PLATFORM "linux")
 
 if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)")

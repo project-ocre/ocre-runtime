@@ -18,10 +18,67 @@
 /* The output can go to a pipe that nobody reads anymore. This is not a reason to leave the terminal as it is. */
 static const int signals[OCRE_PLATFORM_TERMINAL_SIGNALS] = {SIGTERM, SIGHUP, SIGINT, SIGPIPE};
 
-/* Who waits sees that there was a signal, so there is nothing else to do */
+/* What the handlers of a program need. On a small device, all the programs share these variables, but each one has its
+ * own handler and its own process ID. So each program has a place here, and never writes to the one of another program.
+ */
+struct holder {
+	pthread_t waiting_thread;
+	struct ocre_platform_signals *signals;
+	pthread_t terminal_thread;
+	pid_t pid; /* 0 if nobody has used this place yet */
+	bool has_terminal;
+};
+
+#define MAX_HOLDERS 16
+
+static struct holder holders[MAX_HOLDERS];
+
+/* This is also called by the handler */
+static struct holder *find_holder(pid_t pid)
+{
+	for (size_t i = 0; i < MAX_HOLDERS; i++) {
+		if (__atomic_load_n(&holders[i].pid, __ATOMIC_ACQUIRE) == pid) {
+			return &holders[i];
+		}
+	}
+
+	return NULL;
+}
+
+/* The place of this program, or one that nobody needs anymore. Returns NULL if all of them are in use. A program keeps
+ * its place until it ends: another one of its threads could get a signal just when it is not held anymore.
+ */
+static struct holder *get_holder(void)
+{
+	const pid_t pid = getpid();
+	struct holder *holder = find_holder(pid);
+
+	for (size_t i = 0; !holder && i < MAX_HOLDERS; i++) {
+		pid_t old = __atomic_load_n(&holders[i].pid, __ATOMIC_ACQUIRE);
+
+		if ((!old || (kill(old, 0) && errno == ESRCH)) &&
+		    __atomic_compare_exchange_n(&holders[i].pid, &old, pid, false, __ATOMIC_ACQ_REL,
+						__ATOMIC_ACQUIRE)) {
+			holder = &holders[i];
+		}
+	}
+
+	return holder;
+}
+
+/* A signal is for the whole program, so any thread can get it. The one that uses the terminal sees that it does not
+ * wait anymore, so it has nothing else to do here. */
 static void handle_signal(int signal)
 {
-	(void)signal;
+	const int saved_errno = errno;
+	const struct holder *holder = find_holder(getpid());
+
+	if (holder && __atomic_load_n(&holder->has_terminal, __ATOMIC_ACQUIRE) &&
+	    !pthread_equal(pthread_self(), holder->terminal_thread)) {
+		pthread_kill(holder->terminal_thread, signal);
+	}
+
+	errno = saved_errno;
 }
 
 /* The signals that the program handles itself do not mean that the user wants to leave. They have to wait. */
@@ -77,6 +134,15 @@ void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd
 	terminal->wait_mask = terminal->old_mask;
 	block_handled_signals(&blocked, &terminal->wait_mask);
 
+	/* Without a place, only a signal that this thread gets ends the wait */
+
+	struct holder *holder = get_holder();
+
+	if (holder) {
+		holder->terminal_thread = pthread_self();
+		__atomic_store_n(&holder->has_terminal, true, __ATOMIC_RELEASE);
+	}
+
 	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaction(signals[i], signals[i] == SIGPIPE ? &ignore : &action, &terminal->old_actions[i]);
 	}
@@ -89,52 +155,6 @@ void ocre_platform_terminal_open(struct ocre_platform_terminal *terminal, int fd
 static const int ending_signals[] = {SIGTERM, SIGHUP, SIGINT};
 
 #define ENDING_SIGNALS_COUNT (sizeof(ending_signals) / sizeof(ending_signals[0]))
-
-/* What the handler of a program needs. On a small device, all the programs share these variables, but each one has its
- * own handler and its own process ID. So each program has a place here, and never writes to the one of another program.
- */
-struct holder {
-	pid_t pid; /* 0 if nobody has used this place yet */
-	pthread_t waiting_thread;
-	struct ocre_platform_signals *signals;
-};
-
-#define MAX_HOLDERS 16
-
-static struct holder holders[MAX_HOLDERS];
-
-/* This is also called by the handler */
-static struct holder *find_holder(pid_t pid)
-{
-	for (size_t i = 0; i < MAX_HOLDERS; i++) {
-		if (__atomic_load_n(&holders[i].pid, __ATOMIC_ACQUIRE) == pid) {
-			return &holders[i];
-		}
-	}
-
-	return NULL;
-}
-
-/* The place of this program, or one that nobody needs anymore. Returns NULL if all of them are in use. A program keeps
- * its place until it ends: another one of its threads could get a signal just when it is not held anymore.
- */
-static struct holder *get_holder(void)
-{
-	const pid_t pid = getpid();
-	struct holder *holder = find_holder(pid);
-
-	for (size_t i = 0; !holder && i < MAX_HOLDERS; i++) {
-		pid_t old = __atomic_load_n(&holders[i].pid, __ATOMIC_ACQUIRE);
-
-		if ((!old || (kill(old, 0) && errno == ESRCH)) &&
-		    __atomic_compare_exchange_n(&holders[i].pid, &old, pid, false, __ATOMIC_ACQ_REL,
-						__ATOMIC_ACQUIRE)) {
-			holder = &holders[i];
-		}
-	}
-
-	return holder;
-}
 
 /* A signal is for the whole program, so any thread can get it. Only the one that waits has to know. */
 static void hold_signal(int signal)
@@ -224,5 +244,11 @@ void ocre_platform_terminal_close(const struct ocre_platform_terminal *terminal)
 
 	for (int i = 0; i < OCRE_PLATFORM_TERMINAL_SIGNALS; i++) {
 		sigaction(signals[i], &terminal->old_actions[i], NULL);
+	}
+
+	struct holder *holder = find_holder(getpid());
+
+	if (holder) {
+		__atomic_store_n(&holder->has_terminal, false, __ATOMIC_RELEASE);
 	}
 }

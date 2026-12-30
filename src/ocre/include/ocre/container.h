@@ -135,9 +135,11 @@ int ocre_container_start(struct ocre_container *container, struct ocre_error *er
  * The same as ocre_container_start(). A container that is not detached has ended when this returns, and with
  * auto_remove it is already removed. So this is the only way to always get its exit status.
  *
- * The wait can be cancelled, as in ocre_container_wait(). Then the container has started, and it goes on. From then on,
- * its output is handled as the one of a detached container. Only what it writes at this moment can still go to the
- * files of ocre_container_set_foreground(). With auto_remove, the container is still removed when it ends, so call
+ * The wait can be cancelled, as in ocre_container_wait(). Then the container has started, and it goes on. In a client
+ * of the daemon, this can also happen just before the start. Then ocre_container_kill() fails with
+ * OCRE_ERROR_NOT_RUNNING for a moment, and nobody tells if the start fails: check ocre_container_get_status(). From
+ * then on, its output is handled as the one of a detached container. Only what it writes at this moment can still go to
+ * the files of ocre_container_set_foreground(). With auto_remove, the container is still removed when it ends, so call
  * ocre_context_hold_container() before this if you need the pointer after it.
  *
  * If this program is a client of the daemon, and it ends or crashes while it waits here, the daemon kills the
