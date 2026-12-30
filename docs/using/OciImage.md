@@ -107,6 +107,8 @@ ocre -H ~/ocre/run/ocre.sock ps
 ```
 
 - **The user must be the same.** `ocre` only trusts a daemon that runs as your own user, or as root. This is why there is `--user`, and why the state is in a directory of yours. With Podman without root, use `--userns keep-id:uid=1000,gid=1000` instead of `--user`.
+- **With Docker without root,** use `--user 0:0`. There, root of the OCI container is your own user.
+- **With SELinux,** as on Fedora, add `:z` to each `-v`, as in `-v ~/ocre/run:/run/ocre:z`. [Files](#files) has more about it.
 - **Mount the directory of the socket,** and not the socket. The daemon creates a new one each time that it starts.
 - **The paths are the ones in the OCI container.** With `ocre run -v /path:/data`, the daemon looks for `/path` there, and not on your computer. In the example, `~/ocre/data` has the same path on both sides, so it does not matter.
 - **The daemon does the downloads.** So `ocre pull` uses the proxy and the certificates of the [OCI container](#network), and `localhost` is not your computer.
@@ -134,7 +136,7 @@ volumes:
   ocre:
 ```
 
-There are two restart policies. The one of the OCI container starts Ocre with the computer. With Podman, this also needs `systemctl enable podman-restart`, or a [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) file. Then Ocre starts its own containers, if they were created with [`--restart always` or `--restart unless-stopped`](cli/ocre.md#start-at-boot).
+There are two restart policies. The one of the OCI container starts Ocre with the computer. With Podman, this [needs more](#with-podman). Then Ocre starts its own containers, if they were created with [`--restart always` or `--restart unless-stopped`](cli/ocre.md#start-at-boot).
 
 | What happens | Containers of Ocre |
 |--------------|--------------------|
@@ -143,6 +145,23 @@ There are two restart policies. The one of the OCI container starts Ocre with th
 | `docker rm`, and a new container with the same volume | The same, so this is how to [update](#update) |
 | `docker rm`, without a volume | They are lost, together with the images |
 | The daemon crashes | They end, and everything starts again because of the policy of the OCI container. Without an OCI container, they would keep running |
+
+### With Podman
+
+Podman has no daemon that starts the OCI container with the computer. A service of systemd does it. In older versions, such as 5.6, this service only starts the containers with the policy `always`. So use `--restart always` for the OCI container, and not `unless-stopped`. Then enable the service:
+
+```sh
+sudo systemctl enable podman-restart
+```
+
+If you use Podman without root, enable the one of your user, and let your services run while you are not logged in:
+
+```sh
+systemctl --user enable podman-restart
+loginctl enable-linger
+```
+
+Or use a [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) file.
 
 ### Time to stop
 

@@ -42,7 +42,8 @@ struct ocre_context;
 struct ocre_container_args {
 	/** @brief name of the runtime engine
 	 *
-	 * With NULL, it is the one that the image asks for, or else the built-in one, "wamr/wasip1".
+	 * With NULL, it is the one that the image asks for, or else the first one that runs the platform of the image,
+	 * in the order in which they were registered. The built-in one, "wamr/wasip1", is always the first.
 	 */
 	const char *runtime;
 

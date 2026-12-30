@@ -383,12 +383,11 @@ There, the containers are threads of `ocred`, and a device has less memory and n
 
 - [`streams=inside`](#streams-inside-the-connection) is only possible in a TCP connection, and not on the socket.
 - Every program of the firmware can connect to the socket, and there is nothing to check.
-- `start`: a detached container cannot use your files, so it fails with `direct_stdin`, `direct_stdout` or `direct_stderr`. For any other container, these fields change nothing: it always uses your files, and the output is also in the log.
 - `attach`: if the first file is a terminal and its connection is lost, the request ends. After Ctrl-D, the container cannot read anything more until it starts again, also from the other clients.
 - `start`, `wait` and `logs`: if a terminal is lost, `ocred` does not notice it. The request only ends if your program closes the connection to the socket, or if a container without `-d` reads the terminal.
 - `pull`, and `load` with a `url`: if you close the connection, `ocred` still finishes the download.
 
-On Zephyr, the `ocre` command sends the same messages to the server in the [firmware](../building/application/CustomZephyrApplication.md#the-ocre-command). But the connection is only in the memory of the firmware, not a socket, so other programs cannot use it. The limits are the ones of NuttX, but `CONFIG_OCRE_MAX_COMMANDS` is 4 by default.
+On Zephyr, the `ocre` command sends the same messages to the server in the [firmware](../building/application/CustomZephyrApplication.md#the-ocre-command). But the connection is only in the memory of the firmware, not a socket, so other programs cannot use it. The limits are the ones of NuttX, but `CONFIG_OCRE_MAX_COMMANDS` is 4 by default. A container cannot use the files of a command itself, so `start` fails with `direct_stdin`, `direct_stdout` or `direct_stderr`.
 
 ## Supervisors
 

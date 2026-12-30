@@ -488,6 +488,7 @@ This is also for `ocre load` with a URL, and for `ocre run` and `ocre create` if
 | Length of the URL of a redirection | No limit | 2500 characters in our firmware. For your own, [choose it](../../how-it-works/Platform.md#nuttx) | 2048 characters |
 | [Proxy](#a-proxy-for-the-downloads) | From the usual environment variables, such as `https_proxy` | The same | The same |
 | Time to connect to the server | 60 seconds | 60 seconds with http. With https, the network of NuttX decides | 3 seconds by default, with an [option of the build](../../building/application/ZephyrConfiguration.md#servers) |
+| The server is too slow | Less than one byte per second, for 60 seconds | The same | The same with http. With https, the data arrives in blocks of up to 16 KB, and each one has to be complete after 60 seconds. So some servers need up to 300 bytes per second |
 | Two downloads at the same time | Possible | The second one fails | The second one fails |
 | Space for the image | Compared before the download, and reserved if the file system can do it | Compared before the download | The same |
 | Progress | Shown, if the standard error is a terminal | Not shown | Not shown |

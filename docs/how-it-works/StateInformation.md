@@ -122,7 +122,7 @@ tr '\0' '\n' < config
 | ------------- | ----------------------------------------------------------- | --------------- |
 | `image`       | Name of the image, as the user wrote it                     | No              |
 | `image_digest` | Digest of the image. The container always uses this one, also if the name moves to another image | No |
-| `runtime`     | The runtime engine that was chosen. If missing, it is `wamr/wasip1` | No      |
+| `runtime`     | The runtime engine that was chosen. If missing, Ocre [chooses it for the image](../containers/ImageFormat.md#the-runtime-engine) at each start | No |
 | `detached`    | `1` if the container runs in the background                 | No              |
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
 | `interactive` | `1` if the input of a detached container is kept open       | No              |

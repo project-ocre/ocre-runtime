@@ -140,7 +140,7 @@ static int script_kill(void *runtime_context)
 
 	pthread_mutex_lock(&script->mutex);
 
-	/* It can be called just before the script starts, or just after it ends */
+	/* It can be called just after the script has ended */
 
 	if (script->running) {
 		script->killed = true;
@@ -175,8 +175,7 @@ static void *script_create(const struct ocre_runtime_create_args *args)
 	/* The scripts have no use for the arguments and the environment, so these are ignored. But whoever asks for a
 	 * capability or a device expects the container to have it. The mounts are devices too.
 	 *
-	 * context_workdir is only for what connects the containers of a context. A runtime engine that supports the
-	 * virtual files of Ocre gives it to ocre_vfs_create().
+	 * context_workdir is only for what connects the containers of a context, so nothing here needs it.
 	 */
 
 	if ((args->capabilities && *args->capabilities) || (args->devices && *args->devices)) {
