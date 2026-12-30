@@ -135,9 +135,7 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
 		return n;
 	}
 
-	/* The kernel closes the ones that do not fit in the control buffer */
-
-	bool too_many = msg.msg_flags & MSG_CTRUNC;
+	bool too_many = false;
 
 	for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
 		if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS) {
@@ -159,7 +157,14 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
 		}
 	}
 
-	if (too_many) {
+	/* The kernel has closed some of them. Either they did not fit here, or this process can open no more files. */
+
+	if (msg.msg_flags & MSG_CTRUNC && *fd_count < OCRE_PLATFORM_LOCAL_FILES) {
+		errno = EMFILE;
+		return -1;
+	}
+
+	if (too_many || msg.msg_flags & MSG_CTRUNC) {
 		errno = EPROTO;
 		return -1;
 	}

@@ -58,6 +58,13 @@ static enum ocre_ipc_error receive_request(int client, struct ocre_ipc_message *
 			return request->error;
 		}
 
+		if (n < 0 && errno == EMFILE) {
+			free(data);
+			request->error = OCRE_IPC_ERROR_FAILED;
+			ocre_ipc_add(request, "message", strerror(EMFILE));
+			return request->error;
+		}
+
 		if (n <= 0) {
 			exit(0);
 		}
@@ -371,6 +378,10 @@ void ocred_helper_run(struct local *local, const struct ocred_client *info, bool
 	}
 
 	alarm(0);
+
+	/* From now on, the client gets its answer, also if the daemon ends */
+
+	signal(SIGTERM, SIG_IGN);
 
 	const char *name = ocre_ipc_get_info(request.request)->name;
 	const char *id = ocre_ipc_get(&request, "id");

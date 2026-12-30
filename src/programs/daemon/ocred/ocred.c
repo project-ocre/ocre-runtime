@@ -15,12 +15,14 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -333,8 +335,11 @@ static void start_helper(const struct listeners *listeners, struct local *local,
 	 */
 
 	setpgid(0, 0);
-	signal(SIGTERM, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
+
+	/* Until there is a request. Check stop_containers(). */
+
+	signal(SIGTERM, SIG_DFL);
 	signal(SIGCHLD, SIG_DFL);
 	pthread_sigmask(SIG_SETMASK, wait_mask, NULL);
 
@@ -401,14 +406,59 @@ static void serve(const struct listeners *listeners, struct local *local, struct
 	}
 }
 
+/* Tell systemd that the clients can connect. The service has "Type=notify". Without systemd, this does nothing. */
+static void notify_ready(void)
+{
+	static const char message[] = "READY=1";
+	struct sockaddr_un address = {.sun_family = AF_UNIX};
+
+	const char *path = getenv("NOTIFY_SOCKET");
+	const size_t len = path ? strlen(path) : 0;
+
+	if (!len) {
+		return;
+	}
+
+	const int s = len < sizeof(address.sun_path) ? socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0) : -1;
+
+	if (s >= 0) {
+		memcpy(address.sun_path, path, len);
+
+		if (path[0] == '@') {
+			address.sun_path[0] = '\0'; /* It has no file */
+		}
+	}
+
+	if (s < 0 || sendto(s, message, sizeof(message) - 1, 0, (const struct sockaddr *)&address,
+			    offsetof(struct sockaddr_un, sun_path) + len) < 0) {
+		fprintf(stderr, "Failed to tell systemd that the daemon is ready: %s\n",
+			len < sizeof(address.sun_path) ? strerror(errno) : "the path is too long");
+	}
+
+	if (s >= 0) {
+		close(s);
+	}
+
+	/* It is not for the other processes */
+
+	unsetenv("NOTIFY_SOCKET");
+}
+
 /* The clients that are waiting still get a response */
 static void stop_containers(struct local *local, struct helpers *helpers)
 {
-	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS; i++) {
-		/* A helper could be about to start one, but do not wait long for a client that sends nothing */
+	const int helpers_end = HELPERS_TIMEOUT_MS / KILL_RETRY_MS;
 
-		if (!ocre_local_shut_down(local, false) &&
-		    (!helpers->count || i >= HELPERS_TIMEOUT_MS / KILL_RETRY_MS)) {
+	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS; i++) {
+		/* A helper could be about to start one, but do not wait long for a client that sends nothing. This ends
+		 * its helper, so it cannot start one after us. The others ignore the signal.
+		 */
+
+		for (int k = 0; i == helpers_end && k < helpers->count; k++) {
+			kill(helpers->items[k].pid, SIGTERM);
+		}
+
+		if (!ocre_local_shut_down(local, false) && (!helpers->count || i > helpers_end)) {
 			return;
 		}
 
@@ -579,6 +629,7 @@ int main(int argc, char *argv[])
 	}
 
 	fprintf(stderr, "\n");
+	notify_ready();
 
 	if (remote && !key_file) {
 		fprintf(stderr,

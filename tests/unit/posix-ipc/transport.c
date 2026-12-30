@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -232,6 +233,47 @@ static void test_receive_too_many_fds(void)
 	close_files(sent, OCRE_IPC_STDIO_COUNT);
 
 	/* tearDown() checks that the others were closed */
+}
+
+/* This process cannot open more files. This is not an error of the peer. */
+static void test_receive_without_free_fds(void)
+{
+	int sent[OCRE_IPC_STDIO_COUNT];
+	int received[OCRE_IPC_STDIO_COUNT];
+	uint8_t buffer[4];
+	struct rlimit old, limit;
+
+	open_files(sent, OCRE_IPC_STDIO_COUNT);
+	TEST_ASSERT_EQUAL_INT(0, getrlimit(RLIMIT_NOFILE, &old));
+
+	const int next = dup(sent[0]);
+
+	TEST_ASSERT_EQUAL_INT(0, close(next));
+
+	for (int free_count = 0; free_count <= OCRE_IPC_STDIO_COUNT; free_count++) {
+		size_t fd_count = 0;
+
+		TEST_ASSERT_EQUAL_INT(
+			0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, sent, OCRE_IPC_STDIO_COUNT));
+		limit = old;
+		limit.rlim_cur = next + free_count;
+		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &limit));
+		errno = 0;
+
+		const ssize_t n = ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count);
+		const int error = errno;
+
+		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &old));
+		TEST_ASSERT_EQUAL_INT(free_count == OCRE_IPC_STDIO_COUNT ? 1 : -1, n);
+		TEST_ASSERT_EQUAL_INT(free_count == OCRE_IPC_STDIO_COUNT ? 0 : EMFILE, error);
+		TEST_ASSERT_EQUAL_size_t(free_count, fd_count);
+
+		for (size_t i = 0; i < fd_count; i++) {
+			check_and_close_fd(sent[i], received[i]);
+		}
+	}
+
+	close_files(sent, OCRE_IPC_STDIO_COUNT);
 }
 
 struct transfer {
@@ -887,6 +929,7 @@ int main(void)
 	RUN_TEST(test_send_fds);
 	RUN_TEST(test_send_too_many_fds_fails);
 	RUN_TEST(test_receive_too_many_fds);
+	RUN_TEST(test_receive_without_free_fds);
 	RUN_TEST(test_send_more_than_the_socket_buffer);
 	RUN_TEST(test_send_in_small_parts);
 	RUN_TEST(test_interrupted_by_signals);

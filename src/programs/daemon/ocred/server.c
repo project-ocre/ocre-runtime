@@ -352,6 +352,15 @@ static void client_receive(struct server *server, struct client *client)
 		return;
 	}
 
+	if (n < 0 && errno == EMFILE) {
+		struct ocre_ipc_message answer = {.error = OCRE_IPC_ERROR_FAILED};
+
+		ocre_ipc_add(&answer, "message", strerror(EMFILE));
+		ocred_server_respond(client, &answer);
+		ocre_ipc_clear(&answer);
+		return;
+	}
+
 	if (n <= 0) {
 		client_close(client);
 		return;
@@ -504,11 +513,15 @@ void ocred_server_process(struct server *server, const struct pollfd *others, si
 		pfds[count++] = (struct pollfd){.fd = client->socket, .events = get_events(client)};
 	}
 
-	for (size_t i = 0; i < other_count; i++) {
-		pfds[count++] = others[i];
-	}
+	/* A negative file descriptor is ignored by poll(), but there must not be more entries than the process can have
+	 * open files
+	 */
 
-	/* A negative file descriptor is ignored by poll() */
+	for (size_t i = 0; i < other_count; i++) {
+		if (others[i].fd >= 0) {
+			pfds[count++] = others[i];
+		}
+	}
 
 	bool accepting = server->listener >= 0 && active < MAX_ACTIVE_CLIENTS;
 
@@ -529,6 +542,7 @@ void ocred_server_process(struct server *server, const struct pollfd *others, si
 	if (rc < 0) {
 		if (errno != EINTR) {
 			perror("ppoll");
+			usleep(ACCEPT_RETRY_MS * 1000);
 		}
 		return;
 	}

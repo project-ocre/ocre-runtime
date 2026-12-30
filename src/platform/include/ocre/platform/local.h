@@ -60,7 +60,8 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
  * @brief Receive available bytes and file descriptors
  *
  * The received file descriptors are copies, so they have to be closed too. They are appended to the array. If there are
- * too many, the extra ones are closed and it fails with EPROTO. The ones in the array must be closed by the caller,
+ * too many, the extra ones are closed and it fails with EPROTO. If this process cannot open more files, it fails with
+ * EMFILE. The ones in the array must be closed by the caller,
  * even if it fails.
  *
  * @param s The connection
@@ -69,7 +70,7 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
  * @param fds Array of OCRE_PLATFORM_LOCAL_FILES elements
  * @param[in,out] fd_count Number of file descriptors in the array
  *
- * @return Same as recv(). If there are too many file descriptors, negative, and errno is EPROTO.
+ * @return Same as recv(). If there are too many file descriptors, negative, and errno is EPROTO or EMFILE.
  */
 ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, size_t *fd_count);
 
