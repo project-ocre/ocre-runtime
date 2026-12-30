@@ -24,11 +24,13 @@
 #include "../util/string_array.h"
 #include "document.h"
 #include "info.h"
+#include "keys.h"
 #include "layer.h"
 #include "load.h"
 #include "names.h"
 #include "program.h"
 #include "reference.h"
+#include "signature.h"
 #include "store.h"
 #include "tar.h"
 #include "wanted.h"
@@ -49,6 +51,9 @@
 
 #define DEFAULT_SYSTEM	   "wasip1/"
 #define DEFAULT_PLATFORM   DEFAULT_SYSTEM "wasm"
+
+/* How many signatures are read to find a valid one. Somebody can sign the same image again and again. */
+#define MAX_SEARCHED	 64
 
 /* A layer of the file that is in the storage now, so its part is not in the temporary directory anymore */
 struct moved_layer {
@@ -76,6 +81,9 @@ struct ocre_oci_load {
 	size_t index_size;
 	struct moved_layer *moved;
 	size_t moved_count;
+	struct ocre_oci_keys keys;
+	struct ocre_oci_signatures signatures; /* Of the current image */
+	bool has_new_signatures;	       /* They are not stored yet */
 };
 
 /* An image on its way from the file to its directory. A text of a document has a zero after it. */
@@ -90,6 +98,7 @@ struct image {
 	struct ocre_oci_config config;
 	struct ocre_oci_files files;
 	struct ocre_oci_info info;
+	const struct ocre_oci_signatures *signatures;
 };
 
 static int no_memory(struct ocre_error *error)
@@ -267,8 +276,10 @@ static int want_images(struct ocre_oci_load *load, const char *text, size_t size
 
 		/* Only index.json can have another index in it */
 
-		if (entry->is_image && is_platform_right(load, entry) &&
-		    (is_first ? !is_stored(load, entry) : entry->descriptor.media == OCRE_OCI_MEDIA_MANIFEST)) {
+		if (is_first && entry->is_signature) {
+			ret = ocre_oci_wanted_add(&load->wanted, &entry->descriptor);
+		} else if (entry->is_image && is_platform_right(load, entry) &&
+			   (is_first ? !is_stored(load, entry) : entry->descriptor.media == OCRE_OCI_MEDIA_MANIFEST)) {
 			ret = ocre_oci_wanted_add(&load->wanted, &entry->descriptor);
 		}
 	}
@@ -281,6 +292,12 @@ static int want_images(struct ocre_oci_load *load, const char *text, size_t size
 static int want_layers(struct ocre_oci_load *load, const char *text, size_t size)
 {
 	struct ocre_oci_manifest manifest;
+	struct ocre_oci_descriptor bundle;
+	uint8_t subject[OCRE_OCI_DIGEST_SIZE];
+
+	if (!ocre_oci_signature_parse(text, size, subject, &bundle)) {
+		return ocre_oci_wanted_add(&load->wanted, &bundle);
+	}
 
 	if (ocre_oci_manifest_parse(text, size, &manifest, NULL)) {
 		return -1;
@@ -580,7 +597,8 @@ struct ocre_oci_load *ocre_oci_load_create(const struct ocre_oci_load_options *o
 		return NULL;
 	}
 
-	if (options->name && !(load->name = ocre_oci_reference_get_name(options->name, error))) {
+	if ((options->name && !(load->name = ocre_oci_reference_get_name(options->name, error))) ||
+	    ocre_oci_keys_read(options->config_dir, &load->keys, error)) {
 		ocre_oci_load_destroy(load);
 		return NULL;
 	}
@@ -1103,6 +1121,8 @@ static int write_directory(const char *dir, const struct image *image, struct oc
 	if ((!image->index || !ocre_util_replace_file(dir, "index", image->index, image->index_size)) &&
 	    !ocre_util_replace_file(dir, "manifest", image->manifest_text, (size_t)image->descriptor.size) &&
 	    !ocre_util_replace_file(dir, "config", image->config_text, (size_t)image->manifest.config.size) &&
+	    (!image->signatures->text ||
+	     !ocre_util_replace_file(dir, "signature", image->signatures->text, image->signatures->size)) &&
 	    !ocre_util_replace_file(dir, "info", info, size)) {
 		ret = 0;
 	} else {
@@ -1308,9 +1328,181 @@ static bool was_left_out(const struct ocre_oci_load *load, const struct ocre_oci
 	return load->selects && !ocre_oci_wanted_find(&load->wanted, entry->descriptor.digest);
 }
 
-static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry, struct ocre_error *error)
+/* Signatures */
+
+/* Get the bundle of a signature, if it is for this image */
+static int read_signature(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
+			  const uint8_t *digest, struct ocre_oci_signatures *signatures, struct ocre_error *error)
 {
-	struct image image = {0};
+	struct ocre_oci_descriptor descriptor;
+	uint8_t subject[OCRE_OCI_DIGEST_SIZE];
+	char *manifest = read_document(load, &entry->descriptor, error);
+
+	if (!manifest) {
+		return -1;
+	}
+
+	const bool found = !ocre_oci_signature_parse(manifest, (size_t)entry->descriptor.size, subject, &descriptor) &&
+			   !memcmp(subject, digest, sizeof(subject));
+
+	free(manifest);
+
+	char *bundle = found ? read_document(load, &descriptor, error) : NULL;
+	int ret = found && !bundle ? -1 : 0;
+
+	if (bundle && ocre_oci_signatures_add(signatures, bundle, (size_t)descriptor.size)) {
+		ret = no_memory(error);
+	}
+
+	free(bundle);
+
+	return ret;
+}
+
+/* Look for a valid signature. Without trusted keys, this keeps all of them, because a key can come later, and because
+ * the image can go to another device.
+ */
+static int search_signatures(struct ocre_oci_load *load, const struct ocre_oci_index *index, const uint8_t *digest,
+			     struct ocre_error *error)
+{
+	int searched = 0;
+	struct ocre_error problem = {0};
+	enum ocre_oci_signature_result best = OCRE_OCI_NOT_SIGNED;
+
+	for (size_t i = 0; i < index->count && searched < MAX_SEARCHED; i++) {
+		struct ocre_oci_signatures one = {0};
+
+		if (!index->entries[i].is_signature) {
+			continue;
+		}
+
+		searched++;
+
+		if (!load->keys.count) {
+			if (load->signatures.count < OCRE_OCI_MAX_SIGNATURES) {
+				(void)read_signature(load, &index->entries[i], digest, &load->signatures, NULL);
+			}
+
+			continue;
+		}
+
+		/* If one cannot be read, another one can still be right */
+
+		(void)read_signature(load, &index->entries[i], digest, &one, &problem);
+
+		const enum ocre_oci_signature_result result =
+			ocre_oci_signatures_check(&one, digest, &load->keys, NULL);
+
+		if (result == OCRE_OCI_SIGNED) {
+			load->signatures = one;
+			ocre_error_clear(&problem);
+			return 0;
+		}
+
+		best = result == OCRE_OCI_NOT_CHECKED || result < best ? result : best;
+		ocre_oci_signatures_free(&one);
+	}
+
+	int ret = 0;
+
+	if (load->keys.count && problem.text) {
+		ocre_error_set(error, problem.code, "%s", problem.text);
+		ret = -1;
+	} else if (load->keys.count) {
+		ret = ocre_oci_signature_explain(best, error);
+	}
+
+	ocre_error_clear(&problem);
+
+	return ret;
+}
+
+static int read_stored_signatures(struct ocre_oci_load *load, const uint8_t *digest, struct ocre_error *error)
+{
+	char dir[OCRE_OCI_IMAGE_DIR_SIZE];
+
+	ocre_oci_store_get_dir(digest, dir);
+
+	if (ocre_oci_signatures_read(load->options.images_dir, dir, &load->signatures)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image that is here cannot be read: %s", strerror(errno));
+		return -1;
+	}
+
+	return 0;
+}
+
+/* Ask the registry. Each question takes a while on a small device, and "ocre save" is not for it, so there this is only
+ * done if a key needs it.
+ */
+static int find_signatures(const struct ocre_oci_load *load, const uint8_t *digest, struct ocre_oci_index *index,
+			   struct ocre_error *error)
+{
+	char *text = NULL;
+	size_t size = 0;
+	int ret = 0;
+
+	if (load->keys.count) {
+		ret = load->options.find_signatures(load->options.fetch_context, digest, true, &text, &size, error);
+	} else if (load->options.keep_compressed) {
+		(void)load->options.find_signatures(load->options.fetch_context, digest, false, &text, &size, NULL);
+	}
+
+	/* Something that is not valid is the same as nothing */
+
+	if (text && ocre_oci_index_parse(text, size, index, NULL)) {
+		*index = (struct ocre_oci_index){0};
+	}
+
+	free(text);
+
+	return ret;
+}
+
+/* Get the signatures of an image, and check them if there are trusted keys. The index is the one of the file, or NULL
+ * for a registry.
+ */
+static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
+			  const struct ocre_oci_index *index, struct ocre_error *error)
+{
+	const uint8_t *digest = entry->descriptor.digest;
+	struct ocre_oci_index found = {0};
+	int ret = 0;
+
+	ocre_oci_signatures_free(&load->signatures);
+	load->has_new_signatures = false;
+
+	/* The image can be here already, and somebody has signed it later, or trusts another key now */
+
+	if (is_stored(load, entry)) {
+		if (read_stored_signatures(load, digest, error)) {
+			return -1;
+		}
+
+		if (load->keys.count
+			    ? ocre_oci_signatures_check(&load->signatures, digest, &load->keys, NULL) == OCRE_OCI_SIGNED
+			    : load->signatures.count > 0) {
+			return 0;
+		}
+
+		ocre_oci_signatures_free(&load->signatures);
+	}
+
+	if (!index) {
+		ret = find_signatures(load, digest, &found, error);
+		index = &found;
+	}
+
+	ret = ret ? ret : search_signatures(load, index, digest, error);
+	load->has_new_signatures = load->signatures.count > 0;
+	ocre_oci_index_free(&found);
+
+	return ret;
+}
+
+static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index *index,
+		      const struct ocre_oci_index_entry *entry, struct ocre_error *error)
+{
+	struct image image = {.signatures = &load->signatures};
 	char id[OCRE_OCI_IMAGE_DIR_SIZE];
 	bool is_new = false;
 	int ret = -1;
@@ -1333,8 +1525,15 @@ static int load_entry(struct ocre_oci_load *load, const struct ocre_oci_index_en
 		if (!dir || load->name) {
 			no_memory(error);
 		}
+	} else if (!load->is_fetched && get_signatures(load, entry, index, error)) {
+		/* It has told why. For a registry, this was done before the layers. */
 	} else if (is_stored(load, entry)) {
 		ret = check_stored(load, id, error);
+
+		if (!ret && load->has_new_signatures &&
+		    ocre_util_replace_file(dir, "signature", load->signatures.text, load->signatures.size)) {
+			ret = not_stored(error);
+		}
 	} else if (was_left_out(load, entry)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED,
 			       "Somebody has removed the image in the meantime. Load it again");
@@ -1397,7 +1596,7 @@ static int load_images(struct ocre_oci_load *load, const struct ocre_oci_index *
 	for (size_t i = 0; i < index->count; i++) {
 		const struct ocre_oci_index_entry *entry = &index->entries[i];
 
-		if (entry->is_image && is_platform_right(load, entry) && load_entry(load, entry, error)) {
+		if (entry->is_image && is_platform_right(load, entry) && load_entry(load, index, entry, error)) {
 			return -1;
 		}
 	}
@@ -1433,9 +1632,11 @@ int ocre_oci_load_fetch(struct ocre_oci_load *load, const struct ocre_oci_descri
 		return no_memory(error);
 	}
 
-	if (!is_stored(load, &entry) &&
-	    (find_manifest(load, &entry, &image, error) || read_config(load, &image, error) ||
-	     check_platform(load, &image, error) || fetch_layers(load, &image, error))) {
+	if (is_stored(load, &entry)) {
+		ret = get_signatures(load, &entry, NULL, error);
+	} else if (find_manifest(load, &entry, &image, error) || read_config(load, &image, error) ||
+		   check_platform(load, &image, error) || get_signatures(load, &entry, NULL, error) ||
+		   fetch_layers(load, &image, error)) {
 		ret = -1;
 	}
 
@@ -1495,6 +1696,8 @@ void ocre_oci_load_destroy(struct ocre_oci_load *load)
 		ocre_util_rm_rf(load->temporary_dir);
 	}
 
+	ocre_oci_signatures_free(&load->signatures);
+	ocre_oci_keys_free(&load->keys);
 	free(load->temporary_dir);
 	free(load->index);
 	free(load->moved);

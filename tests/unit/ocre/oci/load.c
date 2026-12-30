@@ -134,6 +134,7 @@ void setUp(void)
 	loaded[0] = '\0';
 	options = (struct ocre_oci_load_options){
 		.images_dir = dir,
+		.config_dir = "/does/not/exist",
 		.platforms = wasm_only,
 		.max_size = 1024 * 1024,
 		.loaded = add_loaded,
@@ -546,6 +547,104 @@ static void test_zstd(void)
 }
 
 /* The same image two times, and under another name: it is stored once. Another image has the same layer. */
+
+static void use_key(const char *name)
+{
+	char path[128];
+	struct bytes key = read_data(name);
+
+	options.config_dir = dir;
+	snprintf(path, sizeof(path), "%s/trust", dir);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/trust/key.pem", dir);
+
+	FILE *file = fopen(path, "wb");
+
+	TEST_ASSERT_NOT_NULL(file);
+	TEST_ASSERT_EQUAL_size_t(key.size, fwrite(key.data, 1, key.size, file));
+	TEST_ASSERT_EQUAL_INT(0, fclose(file));
+	bytes_free(&key);
+}
+
+static bool has_signature(void)
+{
+	struct stat st;
+	char path[256];
+
+	snprintf(path, sizeof(path), "%s/sha256-%s/signature", dir,
+		 "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d");
+
+	return !stat(path, &st);
+}
+
+#define NOT_SIGNED "The image is not signed, and this Ocre only accepts signed images"
+#define NOT_OURS   "The image is signed with a key that this Ocre does not trust"
+
+/* Of ocre-image, and of cosign and oras */
+static void test_signature(void)
+{
+	static const char *const files[][3] = {{"signed.tar.gz", "trusted.pem", "other.pem"},
+					       {"cosign.tar.gz", "other.pem", "trusted.pem"}};
+
+	for (int i = 0; i < 2; i++) {
+		tar = read_archive(files[i][0]);
+
+		/* oras does not keep the complete name */
+
+		options.name = NAME;
+		use_key(files[i][2]);
+		ASSERT_FAILS(NOT_OURS, load(tar.size));
+		TEST_ASSERT_EQUAL_STRING("", loaded);
+		TEST_ASSERT_FALSE(has_signature());
+		use_key(files[i][1]);
+		ASSERT_WORKS(load(7));
+		TEST_ASSERT_TRUE(has_signature());
+		ASSERT_WORKS(load(7));
+
+		/* It is here already, but this key was never asked for it */
+
+		use_key(files[i][2]);
+		ASSERT_FAILS(NOT_OURS, load(tar.size));
+		tearDown();
+		setUp();
+	}
+}
+
+/* The signature can come later, with or without a key */
+static void test_later_signature(void)
+{
+	for (int i = 0; i < 2; i++) {
+		tar = read_archive("ocre-image.tar.gz");
+		ASSERT_WORKS(load(tar.size));
+		TEST_ASSERT_FALSE(has_signature());
+
+		if (i) {
+			use_key("trusted.pem");
+			ASSERT_FAILS(NOT_SIGNED, load(tar.size));
+		}
+
+		bytes_free(&tar);
+		tar = read_archive("signed.tar.gz");
+		ASSERT_WORKS(load(tar.size));
+		TEST_ASSERT_TRUE(has_signature());
+
+		/* It stays, also if another file with the image does not have it */
+
+		bytes_free(&tar);
+		tar = read_archive("ocre-image.tar.gz");
+		ASSERT_WORKS(load(tar.size));
+		TEST_ASSERT_TRUE(has_signature());
+		tearDown();
+		setUp();
+	}
+}
+
+static void test_wrong_key(void)
+{
+	tar = read_archive("signed.tar.gz");
+	use_key("needs.txt");
+	ASSERT_FAILS("/trust/key.pem' is not a public key of the type ECDSA P-256", load(tar.size));
+}
 
 static void test_share(void)
 {
@@ -1287,6 +1386,9 @@ int main(void)
 	RUN_TEST(test_huge_file);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);
+	RUN_TEST(test_signature);
+	RUN_TEST(test_later_signature);
+	RUN_TEST(test_wrong_key);
 	RUN_TEST(test_share);
 	RUN_TEST(test_name);
 	RUN_TEST(test_file_without_name);

@@ -38,6 +38,8 @@ struct fake_registry {
 	const char *damaged;	  /**< The first digits of a part that is not what it should be */
 	const char *missing;	  /**< The first digits of a part that is not there */
 
+	bool has_no_referrers; /**< It is an old one, so the list of the signatures has the tag "sha256-DIGEST" */
+
 	const char *cut;    /**< The first digits of the part with which the connection ends too early */
 	int cuts;	    /**< How many times */
 	size_t cut_size;    /**< After how many bytes */

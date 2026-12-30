@@ -178,7 +178,7 @@ static const char *get_root(const struct fake_registry *registry)
 static void log_request(struct fake_registry *registry, const char *path, const char *host, const char *authorization,
 			const char *range)
 {
-	const char *digest = strstr(path, "sha256:");
+	const char *digest = strstr(path, "sha256");
 	const char *end = path + strcspn(path, " ");
 
 	if (!strncmp(host, "localhost", strlen("localhost"))) {
@@ -186,7 +186,10 @@ static void log_request(struct fake_registry *registry, const char *path, const 
 	}
 
 	if (digest && digest < end) {
-		add_log(registry, "%.*s%.4s", (int)(digest - path), path, digest + strlen("sha256:"));
+		/* A list of signatures has the digest as its tag */
+
+		add_log(registry, "%.*s%s%.4s", (int)(digest - path), path,
+			digest[strlen("sha256")] == '-' ? "tag-" : "", digest + strlen("sha256:"));
 	} else {
 		add_log(registry, "%.*s", (int)(end - path), path);
 	}
@@ -230,6 +233,19 @@ static char *handle(void *arg, const char *request, size_t *size)
 		refuse(registry);
 	} else if (registry->without_path && strstr(path, registry->without_path)) {
 		respond("404 Not Found", "", "{}", 2, 2);
+	} else if (strstr(path, "/referrers/") || strstr(path, "/manifests/sha256-")) {
+		/* index.json has the signatures. The image is there too, but nobody has to care. */
+
+		size_t length;
+		const char *index = find(registry, "index.json", &length);
+
+		if (!strstr(path, "/referrers/") == registry->has_no_referrers && memmem(index, length, "bundle", 6)) {
+			respond("200 OK", "", index, length, length);
+		} else if (strstr(path, "/referrers/") && !registry->has_no_referrers) {
+			respond("200 OK", "", "{\"manifests\":[]}", 16, 16);
+		} else {
+			respond("404 Not Found", "", "{}", 2, 2);
+		}
 	} else if (manifest && registry->status) {
 		respond(registry->status, registry->header ? registry->header : "", "{}", 2, 2);
 	} else if (manifest) {

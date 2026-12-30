@@ -45,6 +45,7 @@ for file in $(find . -type f \( -name '*.c' -o -name '*.h' \) \
     ! -path './src/ocre/sha256/*' \
     ! -path './src/core_json/*' \
     ! -path './src/miniz/*' \
+    ! -path './src/p256-m/*' \
     | sort); do
 
     if ! check_license_banner "$file"; then

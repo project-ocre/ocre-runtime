@@ -88,6 +88,7 @@ static void load_bytes(const char *images_dir, const struct bytes *tar, const ch
 {
 	const struct ocre_oci_load_options options = {
 		.images_dir = images_dir,
+		.config_dir = "/does/not/exist",
 		.name = name,
 		.platforms = wasm_only,
 		.max_size = 1024 * 1024,
@@ -161,6 +162,7 @@ static void test_programs(void)
 		"ocre-image.tar.gz", "ocre-image-gzip.tar.gz", "ocre-image-platforms.tar.gz",
 		"buildx.tar.gz",     "buildx-gzip.tar.gz",     "docker.tar.gz",
 		"podman.tar.gz",     "podman-gzip.tar.gz",     "ocre-image-artifact.tar.gz",
+		"signed.tar.gz",
 	};
 
 	for (size_t i = 0; i < sizeof(archives) / sizeof(archives[0]); i++) {
@@ -483,12 +485,12 @@ static void test_no_space(void)
 	TEST_ASSERT_GREATER_THAN_INT(15, n);
 }
 
-static void test_no_memory(void)
+static void test_no_memory_for(const char *archive)
 {
 	bool failed = true;
 	int n;
 
-	load_archive("ocre-image-platforms.tar.gz", NULL, true);
+	load_archive(archive, NULL, true);
 
 	const int fd = open("/dev/null", O_WRONLY);
 
@@ -505,6 +507,14 @@ static void test_no_memory(void)
 
 	close(fd);
 	TEST_ASSERT_GREATER_THAN_INT(30, n);
+}
+
+static void test_no_memory(void)
+{
+	test_no_memory_for("ocre-image-platforms.tar.gz");
+	tearDown();
+	setUp();
+	test_no_memory_for("signed.tar.gz");
 }
 
 int main(void)

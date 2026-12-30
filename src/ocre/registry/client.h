@@ -66,6 +66,21 @@ int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_desc
 			    struct ocre_error *error);
 
 /**
+ * @brief Get the index with the signatures of an image, and maybe other things that belong to it
+ *
+ * @param registry The image
+ * @param digest Its digest
+ * @param needed If the mirror has no signature, also ask the registry itself. It can be out of reach.
+ * @param[out] text The document with a zero after it, to be freed by the caller. NULL if there is none.
+ * @param[out] size Its size
+ * @param error Why it failed. Can be NULL.
+ *
+ * @return 0 on success, negative on failure
+ */
+int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t digest[OCRE_OCI_DIGEST_SIZE],
+				  bool needed, char **text, size_t *size, struct ocre_error *error);
+
+/**
  * @brief Write a part of the image to a file
  *
  * If the connection is lost, it goes on where it was, up to 5 times.

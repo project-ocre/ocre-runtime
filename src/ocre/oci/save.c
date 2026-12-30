@@ -26,6 +26,7 @@
 #include "info.h"
 #include "json.h"
 #include "save.h"
+#include "signature.h"
 #include "store.h"
 
 #ifndef O_CLOEXEC
@@ -33,17 +34,20 @@
 #define O_CLOEXEC 0
 #endif
 
-#define BLOCK_SIZE   512
-#define READ_SIZE    4096
-#define HEX_SIZE     (2 * OCRE_OCI_DIGEST_SIZE)
+#define MANIFEST_TYPE "application/vnd.oci.image.manifest.v1+json"
+
+#define BLOCK_SIZE    512
+#define READ_SIZE     4096
+#define HEX_SIZE      (2 * OCRE_OCI_DIGEST_SIZE)
 
 /* The largest number with 11 octal digits */
-#define MAX_TAR_SIZE UINT64_C(077777777777)
+#define MAX_TAR_SIZE  UINT64_C(077777777777)
 
 /* A file in blobs/sha256 */
 struct blob {
 	char hex[HEX_SIZE + 1];
-	char *path; /* Where it is stored */
+	char *path; /* Where it is stored, or NULL */
+	char *text; /* The content, if it has no path */
 	uint64_t size;
 };
 
@@ -77,6 +81,34 @@ static void to_hex(const uint8_t *digest, char *hex)
 	}
 }
 
+/* This takes the path and the text of the blob */
+static int append_blob(struct save *save, const struct blob *blob)
+{
+	struct blob *blobs = realloc(save->blobs, (save->blobs_count + 1) * sizeof(*blobs));
+
+	if (!blobs) {
+		free(blob->path);
+		free(blob->text);
+		return no_memory(save);
+	}
+
+	save->blobs = blobs;
+	blobs[save->blobs_count++] = *blob;
+
+	return 0;
+}
+
+static bool has_blob(const struct save *save, const char *hex)
+{
+	for (size_t i = 0; i < save->blobs_count; i++) {
+		if (!strcmp(save->blobs[i].hex, hex)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 /* Several images can have the same layer. It is only once in the file. This takes the path. */
 static int add_blob(struct save *save, const uint8_t *digest, char *path, uint64_t size)
 {
@@ -89,11 +121,9 @@ static int add_blob(struct save *save, const uint8_t *digest, char *path, uint64
 
 	to_hex(digest, blob.hex);
 
-	for (size_t i = 0; i < save->blobs_count; i++) {
-		if (!strcmp(save->blobs[i].hex, blob.hex)) {
-			free(path);
-			return 0;
-		}
+	if (has_blob(save, blob.hex)) {
+		free(path);
+		return 0;
 	}
 
 	if (stat(path, &st)) {
@@ -109,16 +139,7 @@ static int add_blob(struct save *save, const uint8_t *digest, char *path, uint64
 		return -1;
 	}
 
-	struct blob *blobs = realloc(save->blobs, (save->blobs_count + 1) * sizeof(*blobs));
-	if (!blobs) {
-		free(path);
-		return no_memory(save);
-	}
-
-	save->blobs = blobs;
-	blobs[save->blobs_count++] = blob;
-
-	return 0;
+	return append_blob(save, &blob);
 }
 
 /* The type that a document says about itself. The older ones of OCI do not say it. */
@@ -146,20 +167,24 @@ static char *get_media_type(const char *text, size_t size, const char *default_t
 /* Docker only looks at the first annotation, and the others at the second one, which is only the tag. The characters of
  * a name need no escape in JSON.
  */
-static int add_index_entry(struct save *save, const char *type, const char *hex, size_t size, const char *name)
+static char *make_annotations(const char *name)
 {
 	const char *tag = name ? strrchr(name, ':') : NULL;
-	char *annotations = name ? ocre_util_path(",\"annotations\":{\"io.containerd.image.name\":\"%s\","
-						  "\"org.opencontainers.image.ref.name\":\"%s\"}",
-						  name, tag ? tag + 1 : name)
-				 : strdup("");
-	char *index = annotations && type
-			      ? ocre_util_path("%s%s{\"mediaType\":\"%s\",\"digest\":\"sha256:%s\",\"size\":%zu%s}",
-					       save->index ? save->index : "", save->index ? "," : "", type, hex, size,
-					       annotations)
-			      : NULL;
 
-	free(annotations);
+	return name ? ocre_util_path(",\"annotations\":{\"io.containerd.image.name\":\"%s\","
+				     "\"org.opencontainers.image.ref.name\":\"%s\"}",
+				     name, tag ? tag + 1 : name)
+		    : strdup("");
+}
+
+/* What comes after the size begins with a ','. NULL if there was not enough memory for it. */
+static int add_index_entry(struct save *save, const char *type, const char *hex, size_t size, const char *more)
+{
+	char *index =
+		more && type
+			? ocre_util_path("%s%s{\"mediaType\":\"%s\",\"digest\":\"sha256:%s\",\"size\":%zu%s}",
+					 save->index ? save->index : "", save->index ? "," : "", type, hex, size, more)
+			: NULL;
 
 	if (!index) {
 		return no_memory(save);
@@ -180,6 +205,77 @@ static int get_digest(const struct save *save, const void *data, size_t size, ui
 	ocre_platform_sha256_destroy(hash);
 
 	return rc ? no_memory(save) : 0;
+}
+
+/* Add a file that is not stored. This takes the text, which is NULL if there was not enough memory for it. */
+static int add_text(struct save *save, char *text, char *hex)
+{
+	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+	struct blob blob = {.text = text};
+
+	if (!text) {
+		return no_memory(save);
+	}
+
+	blob.size = strlen(text);
+
+	if (get_digest(save, text, (size_t)blob.size, digest)) {
+		free(text);
+		return -1;
+	}
+
+	to_hex(digest, blob.hex);
+	strcpy(hex, blob.hex);
+
+	if (has_blob(save, hex)) {
+		free(text);
+		return 0;
+	}
+
+	return append_blob(save, &blob);
+}
+
+/* A signature is a small image, which names the other one. Only its content is stored, so this makes the rest again. */
+static int add_signature(struct save *save, const char *bundle, const char *type, const char *subject, size_t size)
+{
+	char bundle_hex[HEX_SIZE + 1];
+	char config_hex[HEX_SIZE + 1];
+	char hex[HEX_SIZE + 1];
+
+	if (add_text(save, strdup(bundle), bundle_hex) || add_text(save, strdup("{}"), config_hex)) {
+		return -1;
+	}
+
+	char *manifest = ocre_util_path(
+		"{\"schemaVersion\":2,\"mediaType\":\"" MANIFEST_TYPE "\",\"artifactType\":\"" OCRE_OCI_SIGNATURE_TYPE
+		"\",\"config\":{\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"digest\":\"sha256:%s\","
+		"\"size\":2},\"layers\":[{\"mediaType\":\"" OCRE_OCI_SIGNATURE_TYPE "\",\"digest\":\"sha256:%s\","
+		"\"size\":%zu}],\"subject\":{\"mediaType\":\"%s\",\"digest\":\"sha256:%s\",\"size\":%zu}}",
+		config_hex, bundle_hex, strlen(bundle), type, subject, size);
+	const size_t manifest_size = manifest ? strlen(manifest) : 0;
+
+	return add_text(save, manifest, hex) || add_index_entry(save, MANIFEST_TYPE, hex, manifest_size,
+								",\"artifactType\":\"" OCRE_OCI_SIGNATURE_TYPE "\"")
+		       ? -1
+		       : 0;
+}
+
+static int add_signatures(struct save *save, const char *dir, const char *type, const char *subject, size_t size)
+{
+	int ret = 0;
+	struct ocre_oci_signatures signatures;
+
+	if (ocre_oci_signatures_read(save->images_dir, dir, &signatures)) {
+		return not_read(save);
+	}
+
+	for (size_t i = 0; i < signatures.size && !ret; i += strlen(signatures.text + i) + 1) {
+		ret = add_signature(save, signatures.text + i, type, subject, size);
+	}
+
+	ocre_oci_signatures_free(&signatures);
+
+	return ret;
 }
 
 static int add_layers(struct save *save, const struct ocre_oci_manifest *manifest, const struct ocre_oci_info *info)
@@ -308,17 +404,21 @@ static int add_image(struct save *save, const uint8_t *digest, const char *name)
 	} else if (!manifest) {
 		not_read(save);
 	} else {
-		char *type =
-			index ? get_media_type(index, index_size, "application/vnd.oci.image.index.v1+json")
-			      : get_media_type(manifest, manifest_size, "application/vnd.oci.image.manifest.v1+json");
+		char *type = index ? get_media_type(index, index_size, "application/vnd.oci.image.index.v1+json")
+				   : get_media_type(manifest, manifest_size, MANIFEST_TYPE);
+		char *annotations = make_annotations(name);
+		const char *hex = dir + strlen("sha256-");
+		const size_t size = index ? index_size : manifest_size;
 
-		ret = add_index_entry(save, type, dir + strlen("sha256-"), index ? index_size : manifest_size, name) ||
+		ret = add_index_entry(save, type, hex, size, annotations) ||
 				      (index &&
 				       add_blob(save, digest, ocre_util_path("%s/%s/index", save->images_dir, dir),
 						index_size)) ||
-				      add_manifest(save, dir, digest, index, index_size, manifest, manifest_size, &info)
+				      add_manifest(save, dir, digest, index, index_size, manifest, manifest_size, &info) ||
+				      add_signatures(save, dir, type, hex, size)
 			      ? -1
 			      : 0;
+		free(annotations);
 		free(type);
 	}
 
@@ -431,6 +531,12 @@ static int write_blob(const struct save *save, const struct blob *blob, char *bu
 	uint64_t left = blob->size;
 	int ret;
 
+	snprintf(name, sizeof(name), "blobs/sha256/%s", blob->hex);
+
+	if (blob->text) {
+		return write_text(save, name, blob->text);
+	}
+
 	const int fd = open(blob->path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
 		return not_read(save);
@@ -442,7 +548,6 @@ static int write_blob(const struct save *save, const struct blob *blob, char *bu
 		return no_memory(save);
 	}
 
-	snprintf(name, sizeof(name), "blobs/sha256/%s", blob->hex);
 	ret = write_header(save, name, blob->size);
 
 	while (!ret && left) {
@@ -532,6 +637,7 @@ int ocre_oci_save(const char *images_dir, const char *const *names, int fd, stru
 
 	for (size_t i = 0; i < save.blobs_count; i++) {
 		free(save.blobs[i].path);
+		free(save.blobs[i].text);
 	}
 
 	free(save.blobs);

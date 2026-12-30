@@ -39,6 +39,11 @@ ocre_add_unit_test(oci_info
     LIBRARIES OcreTestOci
 )
 
+ocre_add_unit_test(oci_signatures
+    SOURCES signatures.c
+    LIBRARIES OcreTestOci
+)
+
 ocre_add_unit_test(oci_settings
     SOURCES settings.c
     LIBRARIES OcreTestOci

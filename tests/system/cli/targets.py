@@ -255,7 +255,12 @@ class Target:
         """Called before each case"""
 
     def write_configuration(self, name, *lines):
-        """Write a file where the one with the settings of the registries is. Returns its path for the target."""
+        """Write a file where the one with the settings of the registries is. Its name can have one directory. Returns
+        its path for the target."""
+        raise NotImplementedError
+
+    def remove_configuration(self, name):
+        """Remove a file that write_configuration() has written"""
         raise NotImplementedError
 
     def use_proxy(self):
@@ -386,6 +391,9 @@ class Linux(Target):
         with open(path, "w", encoding="utf-8") as f:
             f.write("".join(f"{line}\n" for line in lines))
         return path
+
+    def remove_configuration(self, name):
+        os.remove(os.path.join(self.directory, "src/ocre/etc/ocre", name))
 
     def write_command(self):
         """Create "ocre", so that the commands are the same everywhere. Returns its directory."""
@@ -838,9 +846,12 @@ class OciImage(Daemon):
     def write_configuration(self, name, *lines):
         path = f"/etc/ocre/{name}"
         subprocess.run([self.engine, "exec", "-i", "-u", "0", self.name, "sh", "-c",
-                        f"mkdir -p /etc/ocre && cat > {path}"],
+                        f"mkdir -p {os.path.dirname(path)} && cat > {path}"],
                        input="".join(f"{line}\n" for line in lines), text=True, check=True)
         return path
+
+    def remove_configuration(self, name):
+        subprocess.run([self.engine, "exec", "-u", "0", self.name, "rm", f"/etc/ocre/{name}"], check=True)
 
     def make_directory(self, terminal, name):
         return super().make_directory(terminal, os.path.join("ocre/data", name))
@@ -889,11 +900,18 @@ class Zephyr(Target):
     def write_configuration(self, name, *lines):
         path = f"/lfs/ocre/{name}"
         data = "".join(f"{line}\n" for line in lines).encode()
+        if "/" in name:
+            # It can be there already
+            self.console.run(f"fs mkdir {os.path.dirname(path)}")
         self.console.run(f"fs rm {path}")
         for i in range(0, len(data), 16):
             output, success = self.console.run(f"fs write {path} {data[i:i + 16].hex(' ')}")
             assert success, output
         return path
+
+    def remove_configuration(self, name):
+        output, success = self.console.run(f"fs rm /lfs/ocre/{name}")
+        assert success, output
 
     def log_in(self):
         return ZephyrSshTerminal(self.address, self.ssh_port, self.known_hosts, "test", self.password)
@@ -1270,11 +1288,18 @@ class Nuttx(Target):
 
     def write_configuration(self, name, *lines):
         path = f"/data/ocre/{name}"
+        if "/" in name:
+            # It can be there already
+            self.console.run(f"mkdir {os.path.dirname(path)}")
         self.console.run(f"rm {path}")
         for line in lines:
             output, success = self.console.run(f'echo "{line}" >> {path}')
             assert success, output
         return path
+
+    def remove_configuration(self, name):
+        output, success = self.console.run(f"rm /data/ocre/{name}")
+        assert success, output
 
     def is_daemon_running(self):
         return self.console.run("pidof ocred")[1]

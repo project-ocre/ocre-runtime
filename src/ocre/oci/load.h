@@ -25,11 +25,14 @@ struct ocre_error;
  * file that is too large for the free space is refused before its layers. Everything is checked before an image exists.
  *
  * The parts can also come from a registry, one after the other, when they are needed.
+ *
+ * If there is a trusted key, an image without a valid signature is refused before its layers are stored.
  */
 
 /** What to do with the file */
 struct ocre_oci_load_options {
 	const char *images_dir;	      /**< The directory of the images. It must exist. */
+	const char *config_dir;	      /**< The directory with the trusted keys. It does not have to exist. */
 	const char *name;	      /**< The name for the image, instead of the one in the file. NULL for that one */
 	bool nameless;		      /**< The image gets no name, because somebody asked for its digest */
 	const char *const *platforms; /**< The ones that Ocre runs, the best first, ending with NULL */
@@ -48,7 +51,15 @@ struct ocre_oci_load_options {
 	 */
 	int (*fetch)(void *context, const struct ocre_oci_descriptor *part, int fd, struct ocre_error *error);
 
-	void *fetch_context; /**< For fetch */
+	/**
+	 * Get the index with the signatures of an image, and maybe more. *text is NULL if there is none. Otherwise, it
+	 * is freed with free(). If they are needed, it is worth to ask more than one server. Returns 0 on success,
+	 * negative on failure. NULL if there is no fetch.
+	 */
+	int (*find_signatures)(void *context, const uint8_t digest[OCRE_OCI_DIGEST_SIZE], bool needed, char **text,
+			       size_t *size, struct ocre_error *error);
+
+	void *fetch_context; /**< For fetch and find_signatures */
 };
 
 /** A file that is being read */

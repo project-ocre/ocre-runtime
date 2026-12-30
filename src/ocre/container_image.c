@@ -20,11 +20,14 @@
 #include "container_image.h"
 #include "oci/digest.h"
 #include "oci/files.h"
+#include "oci/keys.h"
 #include "oci/program.h"
 #include "oci/reference.h"
 #include "oci/settings.h"
+#include "oci/signature.h"
 #include "oci/store.h"
 #include "ocre.h"
+#include "util/config_directory.h"
 #include "util/directory.h"
 #include "util/string_array.h"
 
@@ -51,6 +54,35 @@ static bool is_local_name(const char *text)
 	return local;
 }
 
+/* Without trusted keys, everything is accepted */
+static int check_signature(const char *workdir, const char *images_dir, const char *dir, const uint8_t *digest,
+			   struct ocre_error *error)
+{
+	struct ocre_oci_keys keys;
+	struct ocre_oci_signatures signatures = {0};
+	int ret = 0;
+
+	if (ocre_oci_keys_read(ocre_util_get_config_directory(workdir), &keys, error)) {
+		return -1;
+	}
+
+	if (keys.count && ocre_oci_signatures_read(images_dir, dir, &signatures)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The signature of the image cannot be read: %s",
+			       strerror(errno));
+		ret = -1;
+	} else if (keys.count) {
+		const enum ocre_oci_signature_result result =
+			ocre_oci_signatures_check(&signatures, digest, &keys, NULL);
+
+		ret = result == OCRE_OCI_SIGNED ? 0 : ocre_oci_signature_explain(result, error);
+	}
+
+	ocre_oci_signatures_free(&signatures);
+	ocre_oci_keys_free(&keys);
+
+	return ret;
+}
+
 char *ocre_container_image_find(const char *context_workdir, const char *text, struct ocre_error *error)
 {
 	uint8_t bytes[OCRE_OCI_DIGEST_SIZE];
@@ -71,8 +103,6 @@ char *ocre_container_image_find(const char *context_workdir, const char *text, s
 	struct ocre_error problem = {0};
 	const int rc = ocre_oci_store_find(images_dir, text, bytes, NULL, &problem);
 
-	free(images_dir);
-
 	if (rc) {
 		if (problem.code == OCRE_ERROR_NOT_FOUND && is_local_name(text)) {
 			const char *last = strrchr(text, '/');
@@ -86,11 +116,23 @@ char *ocre_container_image_find(const char *context_workdir, const char *text, s
 		}
 
 		ocre_error_clear(&problem);
+		free(images_dir);
 
 		return NULL;
 	}
 
 	ocre_oci_store_get_dir(bytes, dir);
+
+	/* It was checked when it was loaded, but a key can be there since then, or not anymore */
+
+	const bool accepted = !check_signature(context_workdir, images_dir, dir, bytes, error);
+
+	free(images_dir);
+
+	if (!accepted) {
+		return NULL;
+	}
+
 	dir[ALGORITHM_SIZE] = ':';
 
 	char *digest = strdup(dir);

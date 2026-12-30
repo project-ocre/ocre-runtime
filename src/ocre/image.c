@@ -22,13 +22,16 @@
 #include "image.h"
 #include "oci/digest.h"
 #include "oci/info.h"
+#include "oci/keys.h"
 #include "oci/load.h"
 #include "oci/names.h"
 #include "oci/reference.h"
 #include "oci/requirements.h"
 #include "oci/save.h"
+#include "oci/signature.h"
 #include "oci/store.h"
 #include "ocre.h"
+#include "util/config_directory.h"
 #include "util/directory.h"
 #include "util/string_array.h"
 
@@ -263,6 +266,37 @@ static void show_warnings(const struct inspection *inspection, const char *name,
 	ocre_error_clear(&problem);
 }
 
+/* Shows nothing if there are no trusted keys, or if none of them is right */
+static int show_signature(const struct inspection *inspection, const char *workdir, const char *images_dir,
+			  const char *dir, struct ocre_error *error)
+{
+	const char *key = NULL;
+	struct ocre_oci_keys keys;
+	struct ocre_oci_signatures signatures;
+
+	if (ocre_oci_keys_read(ocre_util_get_config_directory(workdir), &keys, error)) {
+		return -1;
+	}
+
+	if (ocre_oci_signatures_read(images_dir, dir, &signatures)) {
+		report_errno(error, "Failed to read the image");
+		ocre_oci_keys_free(&keys);
+		return -1;
+	}
+
+	const enum ocre_oci_signature_result result =
+		ocre_oci_signatures_check(&signatures, inspection->digest, &keys, &key);
+
+	if (result == OCRE_OCI_SIGNED) {
+		show(inspection, "signature", key);
+	}
+
+	ocre_oci_signatures_free(&signatures);
+	ocre_oci_keys_free(&keys);
+
+	return result == OCRE_OCI_NOT_CHECKED ? ocre_oci_signature_explain(result, error) : 0;
+}
+
 int ocre_image_inspect(const char *workdir, const char *name,
 		       void (*callback)(void *arg, const char *field, const char *value), void *arg,
 		       struct ocre_error *error)
@@ -294,6 +328,10 @@ int ocre_image_inspect(const char *workdir, const char *name,
 
 	const struct ocre_runtime_vtable *runtime =
 		info.runtime ? ocre_get_runtime(info.runtime) : ocre_choose_runtime(info.platform, info.aot, NULL);
+
+	if (show_signature(&inspection, workdir, images_dir, dir, error)) {
+		goto finish;
+	}
 
 	get_digest(digest, dir);
 	show(&inspection, "digest", dir);
@@ -582,6 +620,7 @@ struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, con
 	const char *const chosen[] = {options ? options->platform : NULL, NULL};
 	const struct ocre_oci_load_options all = {
 		.images_dir = images_dir,
+		.config_dir = ocre_util_get_config_directory(workdir),
 		.name = name,
 		.platforms = chosen[0] ? chosen : (const char *const *)platforms,
 		/* The one that the user has chosen can be for another device, with another version */
@@ -594,6 +633,7 @@ struct ocre_oci_load *ocre_image_load(const char *workdir, const char *name, con
 		.context = options ? options->arg : NULL,
 		.nameless = source && !name,
 		.fetch = source ? source->fetch : NULL,
+		.find_signatures = source ? source->find_signatures : NULL,
 		.fetch_context = source ? source->arg : NULL,
 	};
 

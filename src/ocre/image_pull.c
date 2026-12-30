@@ -11,7 +11,6 @@
 #include <unistd.h>
 
 #include <ocre/ocre.h>
-#include <ocre/platform/config.h>
 
 #include "image.h"
 #include "image_pull.h"
@@ -19,6 +18,7 @@
 #include "oci/reference.h"
 #include "registry/client.h"
 #include "registry/login.h"
+#include "util/config_directory.h"
 #include "util/directory.h"
 
 struct ocre_image_pull {
@@ -29,18 +29,6 @@ struct ocre_image_pull {
 	struct ocre_oci_descriptor image;
 	char *text; /* The document of the image. The registry had to send it to tell the digest. */
 };
-
-/* A board has no other place for the configuration */
-static const char *get_config_dir(const char *workdir)
-{
-#ifdef CONFIG_OCRE_CONFIG_DIRECTORY
-	(void)workdir;
-
-	return CONFIG_OCRE_CONFIG_DIRECTORY;
-#else
-	return workdir;
-#endif
-}
 
 static int fetch(void *arg, const struct ocre_oci_descriptor *part, int fd, struct ocre_error *error)
 {
@@ -63,6 +51,14 @@ static int fetch(void *arg, const struct ocre_oci_descriptor *part, int fd, stru
 	}
 
 	return 0;
+}
+
+static int find_signatures(void *arg, const uint8_t *digest, bool needed, char **text, size_t *size,
+			   struct ocre_error *error)
+{
+	const struct ocre_image_pull *pull = arg;
+
+	return ocre_registry_find_signatures(pull->registry, digest, needed, text, size, error);
 }
 
 static int parse_name(const char *name, struct ocre_oci_reference *reference, struct ocre_error *error)
@@ -102,14 +98,14 @@ struct ocre_image_pull *ocre_image_pull_start(const char *workdir, const char *n
 
 	pull->options = (struct ocre_registry_options){
 		.workdir = workdir,
-		.config_dir = get_config_dir(workdir),
+		.config_dir = ocre_util_get_config_directory(workdir),
 		.plain_http = options && options->plain_http,
 		.messages = messages_fd,
 		.warning = options ? options->warning : NULL,
 		.arg = options ? options->arg : NULL,
 	};
 
-	const struct ocre_image_source source = {.fetch = fetch, .arg = pull};
+	const struct ocre_image_source source = {.fetch = fetch, .find_signatures = find_signatures, .arg = pull};
 
 	if (parse_name(name, &pull->reference, error)) {
 		free(pull);
@@ -163,7 +159,7 @@ int ocre_image_login(const char *workdir, const char *registry, const char *logi
 	struct ocre_oci_reference reference;
 	const struct ocre_registry_options options = {
 		.workdir = workdir,
-		.config_dir = get_config_dir(workdir),
+		.config_dir = ocre_util_get_config_directory(workdir),
 		.messages = -1,
 	};
 	char *name = ocre_util_path("%s/a/a", registry);

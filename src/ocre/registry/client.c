@@ -18,6 +18,7 @@
 
 #include "../oci/digest.h"
 #include "../oci/json.h"
+#include "../oci/signature.h"
 #include "../oci/text.h"
 #include "../util/directory.h"
 #include "client.h"
@@ -93,6 +94,13 @@ static void replace_text(char **text, char *new_text)
 {
 	free(*text);
 	*text = new_text;
+}
+
+static void to_hex(const uint8_t *digest, char hex[HEX_SIZE + 1])
+{
+	for (int i = 0; i < OCRE_OCI_DIGEST_SIZE; i++) {
+		sprintf(hex + 2 * i, "%02x", digest[i]);
+	}
 }
 
 /* The answer */
@@ -815,6 +823,107 @@ int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_desc
 	return ret;
 }
 
+/* Signatures */
+
+/* Get a list of what belongs to an image. The specification calls them referrers. The text is NULL if there is no list.
+ */
+static int get_list(struct ocre_registry *registry, struct server *server, char *url, char **text, size_t *size,
+		    struct ocre_error *error)
+{
+	int ret;
+	const struct demand demand = {.accept = accept_documents, .messages = -1};
+	struct sink sink = {.text = malloc(OCRE_OCI_MAX_DOCUMENT_SIZE + 1), .max_size = OCRE_OCI_MAX_DOCUMENT_SIZE};
+
+	*text = NULL;
+	ret = url && sink.text ? get_file(registry, server, url, &demand, &sink, error) : no_memory(error);
+	free(url);
+
+	if (ret) {
+		free(sink.text);
+		return ret;
+	}
+
+	sink.text[sink.size] = '\0';
+	*text = sink.text;
+	*size = sink.size;
+
+	return 0;
+}
+
+static bool has_signature(const char *text, size_t size)
+{
+	struct ocre_oci_index index;
+	bool found = false;
+
+	if (!text || ocre_oci_index_parse(text, size, &index, NULL)) {
+		return false;
+	}
+
+	for (size_t i = 0; i < index.count; i++) {
+		found = found || index.entries[i].is_signature;
+	}
+
+	ocre_oci_index_free(&index);
+
+	return found;
+}
+
+static int find_signatures_at(struct ocre_registry *registry, struct server *server, const char *hex, char **text,
+			      size_t *size, struct ocre_error *error)
+{
+	struct ocre_error problem = {0};
+	char *type = encode_for_url(OCRE_OCI_SIGNATURE_TYPE);
+	int ret =
+		get_list(registry, server,
+			 type ? ocre_util_path("%sreferrers/sha256:%s?artifactType=%s", server->url, hex, type) : NULL,
+			 text, size, &problem);
+
+	free(type);
+	ocre_error_clear(&problem);
+
+	if (!ret || ret == OCRE_PLATFORM_DOWNLOAD_CANCELED) {
+		return ret;
+	}
+
+	/* An old registry does not know this question. Then whoever signs an image writes the list, with this tag. */
+
+	ret = get_list(registry, server, ocre_util_path("%smanifests/sha256-%s", server->url, hex), text, size,
+		       &problem);
+
+	if (ret && problem.code == OCRE_ERROR_NOT_FOUND) {
+		ret = 0;
+	} else if (ret) {
+		ocre_error_set(error, problem.code, "%s", problem.text ? problem.text : "There is not enough memory");
+	}
+
+	ocre_error_clear(&problem);
+
+	return ret;
+}
+
+int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t digest[OCRE_OCI_DIGEST_SIZE],
+				  bool needed, char **text, size_t *size, struct ocre_error *error)
+{
+	char hex[HEX_SIZE + 1];
+
+	to_hex(digest, hex);
+
+	for (size_t i = 0;; i++) {
+		const bool is_last = i + 1 == registry->count;
+		const int ret =
+			find_signatures_at(registry, &registry->servers[i], hex, text, size, is_last ? error : NULL);
+
+		/* A mirror can have the image without its signatures */
+
+		if (is_last || ret == OCRE_PLATFORM_DOWNLOAD_CANCELED ||
+		    (!ret && (!needed || has_signature(*text, *size)))) {
+			return ret;
+		}
+
+		free(*text);
+	}
+}
+
 /* Get the rest of a part. A layer can be large, so it goes on after the connection was lost. */
 static int get_part_from(struct ocre_registry *registry, struct server *server, const char *url, const char *accept,
 			 uint64_t size, struct sink *sink, int messages, struct ocre_error *error)
@@ -852,13 +961,6 @@ static int get_part_from(struct ocre_registry *registry, struct server *server, 
 	}
 }
 
-static void to_hex(const uint8_t *digest, char hex[HEX_SIZE + 1])
-{
-	for (int i = 0; i < OCRE_OCI_DIGEST_SIZE; i++) {
-		sprintf(hex + 2 * i, "%02x", digest[i]);
-	}
-}
-
 int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci_descriptor *part, int fd,
 			   struct ocre_error *error)
 {
@@ -866,8 +968,8 @@ int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci
 	char hex[HEX_SIZE + 1];
 	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 	const bool is_document = part->media == OCRE_OCI_MEDIA_MANIFEST || part->media == OCRE_OCI_MEDIA_INDEX;
-	const bool is_layer = !is_document && part->media != OCRE_OCI_MEDIA_CONFIG &&
-			      part->media != OCRE_OCI_MEDIA_WASM_CONFIG && part->media != OCRE_OCI_MEDIA_EMPTY;
+	const bool is_layer = part->media == OCRE_OCI_MEDIA_TAR || part->media == OCRE_OCI_MEDIA_TAR_GZIP ||
+			      part->media == OCRE_OCI_MEDIA_WASM;
 	struct sink sink = {.fd = fd, .hash = ocre_platform_sha256_create()};
 
 	if (part->size > SIZE_MAX) {
