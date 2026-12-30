@@ -289,7 +289,9 @@ class SerialPort(Terminal):
             time.sleep(0.002)
 
     def close(self):
-        os.close(self.fd)
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 class SerialTerminal(ZephyrShell, SerialPort):
@@ -300,9 +302,10 @@ class SerialTerminal(ZephyrShell, SerialPort):
         self.setup()
 
     def close(self):
-        # As before the test
-        self.type("shell echo on\r")
-        self.wait(0.3)
+        if self.fd is not None:
+            # As before the test
+            self.type("shell echo on\r")
+            self.wait(0.3)
         super().close()
 
 

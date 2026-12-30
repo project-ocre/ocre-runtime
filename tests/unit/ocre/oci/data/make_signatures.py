@@ -44,8 +44,9 @@ def make_key(name):
 def sign(statement, key="trusted", kind=TYPE, signed_kind=None):
     data = statement if isinstance(
         statement, bytes) else json.dumps(statement).encode()
-    signed = f"DSSEv1 {len(signed_kind or kind)} {signed_kind or kind} {
-        len(data)} ".encode() + data
+    kind_there = signed_kind or kind
+    signed = f"DSSEv1 {len(kind_there)} {kind_there} {len(data)} ".encode() + \
+        data
     signature = run("openssl", "dgst", "-sha256",
                     "-sign", f"{key}.key", input=signed)
     return {"dsseEnvelope": {"payload": base64.b64encode(data).decode(), "payloadType": kind,
@@ -94,8 +95,9 @@ def make_cosign(directory):
     try:
         time.sleep(2)
         name = f"{REGISTRY}/user/hello"
-        digest = run(sys.executable, sys.argv[1], "push", "image.tar", f"{
-                     name}:1.0", text=True).strip().partition("@")[2]
+        output = run(
+            sys.executable, sys.argv[1], "push", "image.tar", f"{name}:1.0", text=True)
+        digest = output.strip().partition("@")[2]
         run("cosign", "import-key-pair", "--key", "other.key",
             "--output-key-prefix", "cosign", env=environment)
         run("cosign", "sign", "--key", "cosign.key", *

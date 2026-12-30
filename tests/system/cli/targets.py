@@ -167,6 +167,9 @@ class Target:
     #: Writes the keys that leave "ocre attach"
     leave_command = r"printf '\030d\n'"
 
+    #: The first terminal of a device
+    console = None
+
     #: Where the containers find the servers of the test
     server = "127.0.0.1"
 
@@ -293,7 +296,7 @@ class Target:
         """Start it, with no images and no containers"""
 
     def stop(self):
-        """End it, together with all the terminals"""
+        """End it, together with all the terminals. Also after a start() that has failed."""
 
     def open_terminal(self):
         """Open another terminal"""
@@ -313,15 +316,25 @@ class Target:
 
     def choose_port(self):
         """Returns a port for a server in a container, with TCP or UDP"""
-        while True:
+        # The system never chooses one of these for another program, so it is still free when the container opens it
+        for _ in range(1000):
+            port = 20000 + secrets.randbelow(12768)
             with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
-                tcp.bind(("", 0))
-                port = tcp.getsockname()[1]
                 try:
+                    tcp.bind(("", port))
                     udp.bind(("", port))
                 except OSError:
                     continue
                 return port
+        raise AssertionError("There is no free port")
+
+    @contextlib.contextmanager
+    def new_client(self, terminal):
+        """The command that starts here in the terminal waits for a container. Returns when it does. There can only be one
+        container."""
+        yield
+        # Nothing in a firmware shows it
+        terminal.wait(2)
 
     def group(self, terminal, *commands):
         """Several commands, to be used like one of them, for example in a pipe"""
@@ -353,6 +366,10 @@ class Linux(Target):
     has_other_context = True
     has_linux_devices = True
     has_echo = False
+    directory = None
+
+    #: Where each process writes what its sanitizer has found. None if whoever has started the test looks for it.
+    reports = None
 
     def __init__(self, ocre):
         self.ocre = os.path.abspath(ocre)
@@ -390,6 +407,7 @@ class Linux(Target):
         self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
         self.workdir = os.path.join(self.directory, "work")
         os.mkdir(self.workdir)
+        self.collect_reports()
         # Everything that starts from now on has this, also the daemon. So it does not matter who downloads the images.
         os.environ.update(http_proxy=self.proxy,
                           https_proxy=self.proxy, no_proxy=self.server)
@@ -404,8 +422,57 @@ class Linux(Target):
                     output.write(f.read())
         os.environ["SSL_CERT_FILE"] = bundle
 
-    def stop(self):
+    def collect_reports(self):
+        """Nobody looks at the exit status of a supervisor or of the process of a container, and what they write can be in
+        the log of a container, which is removed. So each one writes the reports of its sanitizer to a file."""
+        variables = ("ASAN_OPTIONS", "TSAN_OPTIONS")
+        if all("log_path=" in os.environ.get(name, "") for name in variables):
+            # Check tests/run_test.sh
+            return
+        self.reports = tempfile.mkdtemp(prefix="ocre-cli-reports-")
+        # Another user can also have processes
+        os.chmod(self.reports, 0o1777)
+        for name in variables:
+            os.environ[name] = ":".join(
+                filter(None, (os.environ.get(name), f"log_path={self.reports}/report")))
+
+    def check_reports(self):
+        """The leaks are only found when a process ends"""
+        deadline = time.monotonic() + 60
+        while self.processes() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        left = self.processes()
+        texts = [path.read_text(encoding="utf-8", errors="replace")
+                 for path in sorted(pathlib.Path(self.reports).iterdir())]
+        # Two warnings are not errors. Check tests/run_test.sh.
+        texts = [text for text in texts if any(
+            not re.search(r"Running thread .* was not suspended\. False leaks are possible\.$|"
+                          "Unable to get registers from thread", line) for line in text.splitlines())]
+        shutil.rmtree(self.reports)
+        self.reports = None
+        if left:
+            raise AssertionError(f"These processes did not end: {left}")
+        if texts:
+            raise AssertionError(
+                "The sanitizers have found errors:\n" + "\n".join(texts))
+
+    def remove_directory(self):
+        if not self.directory:
+            return
+        with contextlib.suppress(FileNotFoundError):
+            # The memory of the containers with the capability ocre:shared_heap. Nobody removes it before a restart.
+            work = os.stat(self.workdir)
+            os.unlink(
+                f"/dev/shm/ocre-shared-heap-{work.st_dev:x}-{work.st_ino:x}")
         shutil.rmtree(self.directory)
+        self.directory = None
+
+    def stop(self):
+        try:
+            if self.reports:
+                self.check_reports()
+        finally:
+            self.remove_directory()
 
     def write_configuration(self, name, *lines):
         # A build that is not for a package uses the directory where the program was started
@@ -510,9 +577,15 @@ class Linux(Target):
 
     def supervisors(self):
         """The parents of the processes that run the containers, so of the ones without children"""
+        def has_session(process):
+            # The one of a client can also have a child, but not its own session. It can end while we look.
+            with contextlib.suppress(ProcessLookupError):
+                return os.getsid(process) == process
+            return False
+
         parents = self.processes()
         return {parent for process, parent in parents.items()
-                if parent in parents and process not in parents.values()} - self.daemons()
+                if parent in parents and process not in parents.values() and has_session(parent)} - self.daemons()
 
     def container_processes(self):
         """The children of the supervisors. A command that waits for its container is not one of them."""
@@ -525,6 +598,36 @@ class Linux(Target):
                 os.kill(process, number)
             except ProcessLookupError:
                 pass
+
+    @contextlib.contextmanager
+    def new_client(self, terminal):
+        def count_files():
+            return len(os.listdir(f"/proc/{supervisor}/fd"))
+
+        def is_asleep(process):
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                stat = pathlib.Path(f"/proc/{process}/stat").read_text(
+                    encoding="utf-8")
+                return stat.rpartition(")")[2].split()[0] == "S"
+            return False
+
+        def wait_until(condition):
+            deadline = time.monotonic() + 20
+            while not condition():
+                if time.monotonic() > deadline:
+                    raise AssertionError(
+                        f"The client does not wait: {terminal.screen!r}")
+                time.sleep(0.01)
+
+        supervisor, = self.supervisors()
+        # It can still have the connection of the last command
+        wait_until(lambda: is_asleep(supervisor))
+        before = count_files()
+        yield
+        # The supervisor has a connection of the client, or the ends of its pipes. If the client sleeps then, it has sent
+        # its request. If the supervisor sleeps after this, it has the request, and there is nothing left to do.
+        wait_until(lambda: count_files() > before and all(
+            map(is_asleep, (*(self.processes().keys() - {supervisor}), supervisor))))
 
     def kill_everything(self):
         for _ in range(3):
@@ -594,6 +697,9 @@ class Daemon(Linux):
     #: Options for the daemon, before the local socket. So if this one is there, the others are too.
     other_addresses = ()
 
+    process = None
+    log = None
+
     def __init__(self, ocre, ocred):
         super().__init__(ocre)
         self.ocred = os.path.abspath(ocred)
@@ -618,14 +724,11 @@ class Daemon(Linux):
             return f.read()
 
     def check_daemon(self):
-        """The daemon was told to end. A sanitizer tells what it found in the log, and some also in the exit status."""
+        """The daemon was told to end. Check collect_reports() for what a sanitizer finds."""
         status = self.process.wait(20)
-        log = self.read_log()
-        problems = [text for text in (
-            "Sanitizer", "runtime error:") if text in log]
-        if status or problems:
+        if status:
             raise AssertionError(
-                f"ocred ended with status {status} {problems}. Its log:\n{log}")
+                f"ocred ended with status {status}. Its log:\n{self.read_log()}")
 
     def daemons(self):
         # Each client also has a process, and this one has a child if the client is in the network. The sanitizer for
@@ -668,14 +771,17 @@ class Daemon(Linux):
             return s.connect_ex(path) == 0
 
     def stop(self):
-        self.process.terminate()
         try:
-            self.check_daemon()
-            if self.failed:
-                log = self.read_log()
-                print(f"\nThe log of ocred:\n{log}", file=sys.stderr)
+            if self.failed and self.log:
+                # Before the check, which can fail too
+                print(
+                    f"\nThe log of ocred:\n{self.read_log()}", file=sys.stderr)
+            if self.process:
+                self.process.terminate()
+                self.check_daemon()
         finally:
-            self.log.close()
+            if self.log:
+                self.log.close()
             super().stop()
 
 
@@ -733,6 +839,7 @@ def write_key_file(path, *keys):
 class DaemonKey(DaemonTcp):
     """The same, with encryption"""
     system = "daemon-key"
+    keys = None
 
     def __init__(self, ocre, ocred):
         super().__init__(ocre, ocred)
@@ -759,8 +866,11 @@ class DaemonKey(DaemonTcp):
             raise AssertionError("The key is in the log")
 
     def stop(self):
-        super().stop()
-        shutil.rmtree(self.keys)
+        try:
+            super().stop()
+        finally:
+            if self.keys:
+                shutil.rmtree(self.keys)
 
 
 class OciImage(Daemon):
@@ -793,22 +903,43 @@ class OciImage(Daemon):
         self.image = image
         self.engine = os.environ.get("CONTAINER_ENGINE") or (
             "docker" if shutil.which("docker") else "podman")
+        # The package podman-docker has a "docker" that is Podman
+        self.is_podman = "podman" in self.run_engine("--version").lower()
         # It can be there from the last time
         self.run_engine("rm", "-f", "-v", self.name, check=False)
         # The containers of Ocre need the address, and not the name
-        self.server = self.run_engine("run", "--rm", "--name", self.name, "--add-host",
-                                      "host.docker.internal:host-gateway", image,
-                                      "getent", "ahostsv4", "host.docker.internal").split()[0]
+        self.server = self.find_server()
         # The OCI container only publishes this one
         self.port = super().choose_port()
 
     def run_engine(self, *arguments, check=True):
+        """Returns the output. The warnings of the engine are not in it."""
         result = subprocess.run([self.engine, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True)
+                                stderr=subprocess.PIPE, text=True)
         if check and result.returncode:
             raise AssertionError(
-                f"{self.engine} {' '.join(arguments)}: {result.stdout}")
+                f"{self.engine} {' '.join(arguments)}: {result.stdout}{result.stderr}")
         return result.stdout
+
+    def read_engine_log(self):
+        """What ocred has written, to both streams"""
+        return subprocess.run([self.engine, "logs", self.name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, check=False).stdout
+
+    def find_server(self):
+        output = self.run_engine("run", "--rm", "--name", self.name, "--add-host",
+                                 "host.docker.internal:host-gateway", self.image,
+                                 "getent", "ahostsv4", "host.docker.internal")
+        try:
+            address = output.split()[0]
+            socket.inet_aton(address)
+        except (IndexError, OSError) as e:
+            raise AssertionError(
+                f"This is not the address of this computer: {output!r}") from e
+        return address
+
+    # The processes are in the OCI container
+    new_client = Target.new_client
 
     def command(self):
         """The command of the documentation, with the names of the test, and what only the test needs"""
@@ -826,7 +957,7 @@ class OciImage(Daemon):
             f"-v {self.directory}/certificates.pem:/certificates.pem:ro -e SSL_CERT_FILE=/certificates.pem ",
             "ghcr.io/project-ocre/ocre-runtime/ocre": self.image,
         }
-        if "podman" in self.engine and os.geteuid():
+        if self.is_podman and os.geteuid():
             userns = section.split("With Podman without root, use `")[
                 1].split("`")[0]
             replacements[user] = userns
@@ -852,7 +983,7 @@ class OciImage(Daemon):
         while not self.is_ready(os.path.join(self.directory, "ocre/run/ocre.sock")):
             if time.monotonic() > deadline:
                 raise AssertionError(
-                    f"The daemon does not start: {self.run_engine('logs', self.name)}")
+                    f"The daemon does not start: {self.read_engine_log()}")
             time.sleep(0.05)
 
     def boot(self, terminal):
@@ -868,9 +999,9 @@ class OciImage(Daemon):
 
     def stop(self):
         if self.failed:
-            log = self.run_engine("logs", self.name, check=False)
-            print(f"\nThe log of ocred:\n{log}", file=sys.stderr)
-        self.run_engine("rm", "-f", "-v", self.name)
+            print(
+                f"\nThe log of ocred:\n{self.read_engine_log()}", file=sys.stderr)
+        self.run_engine("rm", "-f", "-v", self.name, check=False)
         Linux.stop(self)
 
     def choose_port(self):
@@ -1029,7 +1160,8 @@ class Firmware(Zephyr):
         self.start_ssh_server()
 
     def stop(self):
-        self.console.close()
+        if self.console:
+            self.console.close()
 
     def choose_port(self):
         # QEMU only forwards this one. Check the options of the board in the sample.
@@ -1340,7 +1472,8 @@ class Nuttx(Target):
         return self.console.run("pidof ocred")[1]
 
     def stop(self):
-        self.console.close()
+        if self.console:
+            self.console.close()
 
     def choose_port(self):
         # QEMU only forwards this one
@@ -1452,13 +1585,14 @@ class RemoteDevice:
         super().start()
 
     def stop(self):
-        if self.failed:
+        if self.failed and self.console:
             # Nobody has read it during the commands
             with contextlib.suppress(Ended):
                 self.console.wait(0.5)
         super().stop()
-        shutil.rmtree(self.directory)
-        if self.failed:
+        if self.directory:
+            shutil.rmtree(self.directory)
+        if self.failed and self.console:
             text = self.console.raw.decode(errors="replace")
             for key in self.written_keys:
                 text = text.replace(key, "KEY")
@@ -1665,7 +1799,9 @@ class NuttxBoard(Nuttx):
 
     def stop(self):
         """The terminals are already closed. Nobody should be able to log in after the test."""
-        if self.has_two_terminals:
+        if self.console:
+            self.console.close()
+        if self.has_two_terminals and self.password:
             console = NuttxSerialTerminal(self.serial)
             output, success = console.run("userdel test")
             console.close()
@@ -1701,6 +1837,16 @@ class RemoteBoard(RemoteDevice):
     def restart_board(self):
         """Nothing is stopped before. Returns when the console works again."""
         raise NotImplementedError
+
+    def remove_keys(self, command):
+        """Nobody should be able to control it after the test"""
+        if self.directory:
+            shutil.rmtree(self.directory)
+        if self.console:
+            output, success = self.console.run(command)
+            self.console.close()
+            # If the start has failed, the file can be missing
+            assert success or not self.written_keys, output
 
     def crash(self, first, second):
         self.restart_board()
@@ -1743,11 +1889,7 @@ class NuttxBoardRemote(RemoteBoard, NuttxBoard):
         self.has_messages_in_file = False
 
     def stop(self):
-        # Nobody should be able to control it after the test
-        output, success = self.console.run("rm /data/ocre.key")
-        self.console.close()
-        shutil.rmtree(self.directory)
-        assert success, output
+        self.remove_keys("rm /data/ocre.key")
 
 
 class ZephyrBoardRemote(RemoteBoard, Board):
@@ -1779,8 +1921,4 @@ class ZephyrBoardRemote(RemoteBoard, Board):
         self.console = SerialTerminal(self.serial)
 
     def stop(self):
-        # Nobody should be able to control it after the test
-        output, success = self.console.run("fs rm /lfs/ocre.key")
-        self.console.close()
-        shutil.rmtree(self.directory)
-        assert success, output
+        self.remove_keys("fs rm /lfs/ocre.key")

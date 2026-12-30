@@ -163,8 +163,8 @@ class Registry:
         if data is None:
             self.send(request, 404, b"{}")
         elif self.storage and "/blobs/" in path:
-            self.send(request, 307, b"", {"Location": f"{
-                      self.storage.scheme}://{self.storage.host}{path}"})
+            address = f"{self.storage.scheme}://{self.storage.host}{path}"
+            self.send(request, 307, b"", {"Location": address})
         else:
             self.send_content(request, data, digest)
 
