@@ -17,9 +17,10 @@
 #include <ocre/shell/zephyr.h>
 
 /* A terminal can stop to take the output at any moment, for example if the program at the other end of SSH is
- * suspended. After this time, the output is thrown away until it takes some again. The container continues, and nobody
- * has to wait longer for this terminal to stop or kill it. A bad Wi-Fi connection can need some seconds to repeat what
- * was lost, and then nothing must be missing.
+ * suspended. After this time, the output is thrown away until it takes some again. So nobody has to wait longer for
+ * this terminal to stop or kill a container. A bad Wi-Fi connection can need some seconds to repeat what was lost, and
+ * then nothing must be missing. After 10 seconds, the SSH server of Zephyr closes a connection that takes nothing. Then
+ * the command ends, as after Ctrl-C.
  */
 #define STUCK_AFTER_MS 5000
 

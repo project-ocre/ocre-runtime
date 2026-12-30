@@ -43,7 +43,8 @@ static int parse(const char *text, struct ocre_oci_json *object)
 
 static void test_documents(void)
 {
-	static const char *const valid[] = {"{}", " \r\n\t{ } ", "{\"a\":[1,2.5e3,-1,true,false,null,\"\",{}]}"};
+	static const char *const valid[] = {"{}", " \r\n\t{ } ", "{\"a\":[1,2.5e3,-1,true,false,null,\"\",{}]}",
+					    "{\"a\":\"{\\\"[,\",\"b\\\\\" : { } , \"c\":[[1],[],{\"d\":0}]}"};
 	static const char *const invalid[] = {
 		"",
 		" ",
@@ -72,6 +73,17 @@ static void test_documents(void)
 		"{\"a\":\"\\",
 		"{\"a\":1}x",
 		"\xef\xbb\xbf{}",
+
+		/* Without a comma between two values */
+
+		"{\"a\":\"b\"{},\"c\":1}",
+		"{\"a\":1{}}",
+		"{\"a\":null[]}",
+		"{\"a\":{}{}}",
+		"{\"a\":{}\"b\":1}",
+		"{\"a\":[1[2]]}",
+		"{\"a\":[[]1]}",
+		"{\"a\":[\"b\"{}]}",
 	};
 	struct ocre_oci_json object;
 

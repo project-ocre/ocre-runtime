@@ -766,7 +766,7 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
 
 	k_mutex_unlock(&connection->mutex);
 
-	/* If there is no memory for one of them, the server sees that it is missing */
+	int error = 0;
 
 	for (size_t i = 0; i < count; i++) {
 		if (*fd_count == OCRE_PLATFORM_LOCAL_FILES) {
@@ -781,7 +781,19 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
 		}
 
 		fds[*fd_count] = pipes[i] ? open_end(pipes[i]) : borrow(connection, files[i]);
-		*fd_count += fds[*fd_count] >= 0 ? 1 : 0;
+
+		if (fds[*fd_count] >= 0) {
+			(*fd_count)++;
+		} else {
+			/* Zephyr has other numbers for this */
+
+			error = errno == ENOMEM ? ENOMEM : EMFILE;
+		}
+	}
+
+	if (error) {
+		errno = error;
+		return -1;
 	}
 
 	return n;
