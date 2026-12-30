@@ -323,7 +323,7 @@ A signature says that the owner of a key has accepted exactly this image. [Image
 
 - The signature is a small image of its own. Its manifest has the field `subject`, with the digest of the signed image. If there is an index, this is the digest of the index.
 - It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA P-256 signature of the text.
-- In a registry, Ocre finds it with the referrers API. If the registry does not have this, or knows no signature, it reads the tag `sha256-HEX`, as the specification of OCI says. `HEX` are the digits of the digest.
+- In a registry, Ocre finds it with the referrers API. If the registry does not have this, it reads the tag `sha256-HEX`, as the specification of OCI says. With a trusted key, it also does this if the registry knows no signature. `HEX` are the digits of the digest.
 - In a file, it is one more entry of `index.json`.
 
 Ocre checks that one of the trusted keys has made the signature, and that the digest in the text is the one of the image. It ignores everything else, such as certificates, annotations and the time.

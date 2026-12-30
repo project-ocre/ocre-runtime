@@ -59,11 +59,12 @@ struct ocre_oci_load_options {
 
 	/**
 	 * Get the index with the signatures of an image, and maybe more. *text is NULL if there is none. Otherwise, it
-	 * is freed with free(). If they are needed, it is worth to ask more than one server. Returns 0 on success,
+	 * is freed with free(). If they are needed, it is worth to ask more than one server. *next is the first one,
+	 * from 0, and then the one to ask if none of these is valid, or 0 if there is no other. Returns 0 on success,
 	 * negative on failure. NULL if there is no fetch.
 	 */
-	int (*find_signatures)(void *context, const uint8_t digest[OCRE_OCI_DIGEST_SIZE], bool needed, char **text,
-			       size_t *size, struct ocre_error *error);
+	int (*find_signatures)(void *context, const uint8_t digest[OCRE_OCI_DIGEST_SIZE], bool needed, size_t *next,
+			       char **text, size_t *size, struct ocre_error *error);
 
 	void *fetch_context; /**< For fetch and find_signatures */
 };

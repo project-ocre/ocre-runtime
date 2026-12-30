@@ -194,7 +194,7 @@ static const char *get_root(const struct fake_registry *registry)
 }
 
 /* index.json has the signatures. The image is there too, but nobody has to care. */
-static void send_referrers(const struct fake_registry *registry, bool second)
+static void send_referrers(const struct fake_registry *registry, bool second, const char *path)
 {
 	char link[512] = "";
 	size_t size;
@@ -217,7 +217,7 @@ static void send_referrers(const struct fake_registry *registry, bool second)
 	const int len =
 		asprintf(&text, "%.*s%s%.*s", (int)start_size, index, others, (int)(size - start_size), entries);
 
-	if (registry->more && !second) {
+	if (registry->more && !second && (!registry->without_more || !strstr(path, registry->without_more))) {
 		snprintf(link, sizeof(link), "Link: %s\r\n",
 			 registry->link ? registry->link : "</v2/user/hello/page-2>; rel=\"next\"");
 	}
@@ -291,13 +291,15 @@ static char *handle(void *arg, const char *request, size_t *size)
 	} else if (registry->web_page && strstr(path, registry->web_page)) {
 		respond("200 OK", "", "<html></html>", 13, 13);
 	} else if (strstr(path, "/page-2")) {
-		send_referrers(registry, true);
+		send_referrers(registry, true, path);
+	} else if (strstr(path, "/referrers/") && registry->lost_lists) {
+		registry->lost_lists--;
 	} else if (strstr(path, "/referrers/") || strstr(path, "/manifests/sha256-")) {
 		size_t length;
 		const char *index = find(registry, "index.json", &length);
 
 		if (!strstr(path, "/referrers/") == registry->has_no_referrers && memmem(index, length, "bundle", 6)) {
-			send_referrers(registry, false);
+			send_referrers(registry, false, path);
 		} else if (strstr(path, "/referrers/") &&
 			   (!registry->has_no_referrers || registry->answers_referrers)) {
 			respond("200 OK", "", "{\"manifests\":[]}", 16, 16);

@@ -7,6 +7,9 @@
 
 /* The option CONFIG_OCRE_ONLY_SIGNED_IMAGES: without a key, everything is refused */
 
+#include <stdio.h>
+#include <string.h>
+
 #include <unity.h>
 
 #include "oci/keys.c"
@@ -37,9 +40,33 @@ static void test_no_directory(void)
 	ocre_oci_keys_warn("/does/not/exist");
 }
 
+/* The code only sees the option if it has the same name as in the configuration of the system. With another one, a
+ * firmware would accept everything.
+ */
+static void test_name_of_option(void)
+{
+	static const char *const files[] = {OCRE_ROOT "/nuttx/ocre/Kconfig", OCRE_ROOT "/zephyr/Kconfig"};
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		char line[256];
+		bool found = false;
+		FILE *file = fopen(files[i], "r");
+
+		TEST_ASSERT_NOT_NULL_MESSAGE(file, files[i]);
+
+		while (fgets(line, sizeof(line), file)) {
+			found = found || !strcmp(line, "config OCRE_ONLY_SIGNED_IMAGES\n");
+		}
+
+		fclose(file);
+		TEST_ASSERT_TRUE_MESSAGE(found, files[i]);
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_no_directory);
+	RUN_TEST(test_name_of_option);
 	return UNITY_END();
 }

@@ -65,7 +65,10 @@ ocre_add_unit_test(oci_only_signed_images
     LIBRARIES OcreTestOci
 )
 
-target_compile_definitions(test_oci_only_signed_images PRIVATE CONFIG_OCRE_ONLY_SIGNED_IMAGES)
+target_compile_definitions(test_oci_only_signed_images PRIVATE
+    CONFIG_OCRE_ONLY_SIGNED_IMAGES
+    OCRE_ROOT="${CMAKE_CURRENT_LIST_DIR}/../../../.."
+)
 
 ocre_add_unit_test(oci_settings
     SOURCES settings.c

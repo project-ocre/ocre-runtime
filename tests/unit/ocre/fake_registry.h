@@ -26,6 +26,7 @@ struct fake_registry {
 	 */
 	const char *more;
 	size_t more_size;
+	const char *without_more; /**< If this is in the path, the list has no second page */
 
 	enum {
 		FAKE_PUBLIC,
@@ -58,6 +59,7 @@ struct fake_registry {
 	int cuts;	 /**< How many times */
 	size_t cut_size; /**< After how many bytes */
 	int hang_ups;	 /**< How many times it closes the connection without any answer for this part, before that */
+	int lost_lists;	 /**< The same for the question which signatures there are */
 	bool ignores_range; /**< Always sends all of it */
 	const char *no_end; /**< The first digits of a part. All of it is sent, but then the connection is lost. */
 	size_t login_size;  /**< How many bytes the answer has that tells if a login is right. 0 for the usual one */
