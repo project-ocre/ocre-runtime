@@ -42,7 +42,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **`ocre logs`**, to see the output of a container.
 - **`ocre attach`**, to connect a terminal to a container that is already running, also from several terminals at once. `ocre run -d -i` keeps the input of the container open for it, until Ctrl-D.
 - **`--rm`**, to remove a container when it exits, also in the background.
-- **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`.
+- **Named volumes:** `-v NAME:/PATH`, `ocre volume ls` and `ocre volume rm`. A new or empty one gets the files that the image has at this path, except with `:ro`, where the container reads them from the image.
 - **`-v` with a single file**, and with `:ro`, so that the container cannot change it.
 - **The network without a special library:** a container with `-k networking` has the directory `/net`. There it opens a connection to any server, a server on any port, or UDP, as a file. Other files have the addresses of a name, and the address of each client. The driver [`net`](docs/using/vfs/drivers/net.md) explains it, and its options `connect`, `listen` and `udp` allow only a part. On NuttX and Zephyr, UDP is [not enabled by default](docs/using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr). The functions for sockets still work.
 - **[AOT images](docs/containers/WritingContainers.md#aot-images)**, which are compiled to native code.

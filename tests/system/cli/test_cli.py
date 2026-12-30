@@ -1115,6 +1115,23 @@ class Images(TestCase):
             "ocre run --rm -k filesystem website write /a.txt own read /a.txt"))
 
     @needs("has_network")
+    def test_volumes_that_the_image_does_not_have(self):
+        self.pull("website")
+        read_only = "ocre run --rm -v web:/web:ro website read /web/img/a.txt"
+        for _ in range(2):
+            # It reads the image, and the volume stays empty
+            self.assertIn("picture\n", self.ok(read_only))
+            self.assertEqual(("", "104\n"), self.run_and_wait(
+                "-v web:/x cli read /x/index.txt"))
+        self.assertIn("picture\n", self.ok(
+            "ocre run --rm -v web:/web website read /web/img/a.txt write /web/img/a.txt mine"))
+        self.assertIn("mine\n", self.ok(read_only))
+        self.assertEqual("index\n", self.ok(
+            "ocre run --rm -v web:/x cli read /x/index.txt"))
+        self.assertIn("The container cannot write in '/data', because it is mounted with 'ro'\n", self.ok(
+            "ocre run --rm -v data:/data:ro website read /data/a.txt"))
+
+    @needs("has_network")
     def test_inspect(self):
         self.pull("needs")
         digest, _ = digest_of_image(images["needs.tar"])

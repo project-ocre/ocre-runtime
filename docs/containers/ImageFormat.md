@@ -158,12 +158,13 @@ An image can also have only `CMD ["/hello.wasm", "--port", "80"]`. Then the argu
 
 | The user gives | What `/data` is in the container |
 |---|---|
-| `-v NAME:/data` | The volume. If it is new and empty, it first gets a copy of the files that the image has in `/data` |
+| `-v NAME:/data` | The volume. If it is new or empty, it first gets a copy of the files that the image has in `/data` |
+| `-v NAME:/data:ro` | The volume, which the container cannot change. If it is empty when the container starts, the container reads the files of the image there, without a copy. [Volumes](../using/cli/ocre.md#volumes) has the details. There is a warning, because the program wants to write |
 | `-v /srv/data:/data` | The directory of the host, without a copy |
 | `-k filesystem` | Its own copy of these files, which it can change. It is deleted with the container |
 | Neither | The [files of the image](#files-of-an-image), which are read-only. If it has none there, `/data` does not exist. In both cases, there is a warning |
 
-The copy is made only once: when the volume or the container is created. Links become copies of the files and directories where they lead, and a link that leads to nothing is left out. A new version of the image does not change the files that are already in a volume.
+The first two rows are the same for a directory that is not in `VOLUME`. The copy is made only once: when the container is created. If the program removes all the files later, they do not come back. Links become copies of the files and directories where they lead, and a link that leads to nothing is left out. A new version of the image does not change the files that are already in a volume.
 
 To require it, add a [need](#needs) for the same path: `LABEL org.project-ocre.need.data="/data=directory"`. Then the container is not created without `-v` or `-k filesystem`.
 

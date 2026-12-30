@@ -732,6 +732,22 @@ A volume is a directory managed by Ocre, to keep files that must outlive a conta
 ocre run -v my-data:/data my-image
 ```
 
+Every container that uses the same name has the same files, also at the same time, and the paths in the containers can be different:
+
+```sh
+ocre run -d -v my-data:/out writer
+ocre run -d -v my-data:/in:ro reader
+```
+
+A new or empty volume shows the files that the image has at this path:
+
+- Without `:ro`, they are copied into the volume when the container is created. As soon as something is in the volume, no other image adds or replaces files.
+- With `:ro`, nothing is copied, which saves space. The container reads the files directly from its image, so a new container with a newer image has the new files. If another container puts something into the volume, the files of the volume count from then on. On Linux, Ocre looks at this each time the container starts.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, it does so when the container is created and when the device starts.<!-- end -->
+
+For this, the image does not need a [`VOLUME`](../../containers/ImageFormat.md#volumes), which only says where its program writes.
+
+Ocre does not coordinate the containers: if two of them write to the same file, they have to agree on this themselves.
+
 ### ocre volume ls
 
 Lists the volumes.

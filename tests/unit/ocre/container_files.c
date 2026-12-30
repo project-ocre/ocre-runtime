@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <unity.h>
 
@@ -21,6 +22,7 @@
 
 #include "../../../src/ocre/container_files.h"
 #include "../../../src/ocre/oci/info.h"
+#include "../../../src/ocre/util/rm_rf.h"
 #include "../../../src/ocre/volume.h"
 #include "../../../src/vfs/vfs_container.h"
 #include "fail_alloc.h"
@@ -42,12 +44,14 @@ static char warnings[2048];
 
 static bool other_was_faster;
 static int rename_errno;
+static int rename_only; /* Only this call fails. 0 for all of them */
+static int rename_calls;
 
 int __real_ocre_platform_rename_new(const char *path, const char *new_path);
 
 int __wrap_ocre_platform_rename_new(const char *path, const char *new_path)
 {
-	if (rename_errno) {
+	if (rename_errno && (!rename_only || rename_only == ++rename_calls)) {
 		errno = rename_errno;
 		return -1;
 	}
@@ -59,13 +63,30 @@ int __wrap_ocre_platform_rename_new(const char *path, const char *new_path)
 	return __real_ocre_platform_rename_new(path, new_path);
 }
 
+/* The next calls work, and then the disk has an error. Negative if it has none. */
+static int entries_before_error = -1;
+
+struct dirent *__real_readdir(DIR *dir);
+
+struct dirent *__wrap_readdir(DIR *dir)
+{
+	if (!entries_before_error) {
+		errno = EIO;
+		return NULL;
+	}
+
+	entries_before_error -= entries_before_error > 0;
+
+	return __real_readdir(dir);
+}
+
 void setUp(void)
 {
 	ocre_fixture_set_up();
 	error = (struct ocre_error){0};
 	warnings[0] = '\0';
 	other_was_faster = false;
-	rename_errno = 0;
+	rename_errno = rename_only = rename_calls = 0;
 }
 
 void tearDown(void)
@@ -104,6 +125,7 @@ static void store_files(struct ocre_oci_info info)
 	tar_add_link(&tar, '2', "data/one", "/web/index");
 	tar_add(&tar, '0', "var/lib/app/x", "x");
 	tar_add(&tar, '0', "var/other", "o");
+	tar_add(&tar, '5', "var/void", "");
 	tar_add_link(&tar, '2', "current", "web");
 	tar_add_link(&tar, '2', "broken", "nothing");
 	tar_end(&tar);
@@ -198,10 +220,10 @@ static void test_devices(void)
 		       " " IMAGE_CURRENT " " IMAGE_DATA,
 		       LIST("v:/web", "w:/data/sub"), LIST("/var=null"), NULL);
 
-	/* Without VOLUME in the image, nothing is copied */
+	/* The image does not need VOLUME for this */
 
-	TEST_ASSERT_FALSE(tmp_exists("volumes/v/index"));
-	TEST_ASSERT_FALSE(tmp_exists("volumes/w/deep"));
+	assert_file("volumes/v/index", "index");
+	assert_file("volumes/w/deep", "deep");
 	remove_it();
 
 	TEST_ASSERT_NULL(create(NULL, LIST("/x=image,src=web"), NULL));
@@ -337,10 +359,303 @@ static void test_read_only_inside(void)
 	/* A new volume */
 
 	snprintf(all, sizeof(all), "%s:/all", tmp_dir);
-	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(all, "new:/data:ro"), NULL, NULL), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(all, "new:/nothing:ro"), NULL, NULL), error.text);
 	TEST_ASSERT_EQUAL_STRING(
-		"The container can change '/data', because it is also inside of '/all', which is not read-only\n",
+		"The container can change '/nothing', because it is also inside of '/all', which is not read-only\n",
 		warnings);
+}
+
+/* It exists already, for example because its first container has nothing there */
+
+static void test_empty_volume(void)
+{
+	store_files((struct ocre_oci_info){0});
+	tmp_mkdir("volumes");
+	tmp_mkdir("volumes/v");
+
+	struct stat before, after;
+
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("volumes/v"), &before));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/data"), NULL, NULL), error.text);
+	assert_file("volumes/v/settings", "settings");
+	assert_file("volumes/v/sub/deep", "deep");
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
+
+	/* A container can have it open */
+
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("volumes/v"), &after));
+	TEST_ASSERT_EQUAL_UINT64(before.st_ino, after.st_ino);
+	remove_it();
+
+	/* What cannot be moved does not stay anywhere */
+
+	tmp_mkdir("volumes/w");
+	rename_errno = EIO;
+	TEST_ASSERT_NULL(create(LIST("w:/data"), NULL, NULL));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "Failed to fill"), error.text);
+	TEST_ASSERT_FALSE(tmp_exists("volumes/w/settings"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
+
+	/* If only a part can be moved, it goes back. Otherwise, the volume would never get the rest. The first one is
+	 * the hidden directory itself, and there are five entries. */
+
+	for (rename_only = 2; rename_only <= 6; rename_only++) {
+		rename_calls = 0;
+		TEST_ASSERT_NULL(create(LIST("w:/data"), NULL, NULL));
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "Failed to fill"), error.text);
+		TEST_ASSERT_TRUE(ocre_volume_is_empty(tmp_dir, "w"));
+		TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
+		TEST_ASSERT_FALSE(tmp_exists("volumes/.=w"));
+	}
+
+	rename_errno = 0;
+
+	/* If the power was lost before, this is finished first, so nobody uses a volume with only a part of the files
+	 */
+
+	tmp_mkdir("volumes/.=w");
+	tmp_write("volumes/.=w/other", "other", 5);
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("w:/nothing"), NULL, NULL), error.text);
+	assert_file("volumes/w/other", "other");
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.=w"));
+	remove_it();
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("volumes/w/other")));
+	tmp_mkdir("volumes/.=w");
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("w:/data"), NULL, NULL), error.text);
+	assert_file("volumes/w/settings", "settings");
+	assert_file("volumes/w/sub/deep", "deep");
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
+	remove_it();
+}
+
+/* The power is lost while the files are moved */
+
+static void test_half_filled_volume(void)
+{
+	tmp_mkdir("volumes");
+	tmp_mkdir("volumes/v");
+	tmp_write("volumes/v/one", "changed", 7);
+	tmp_mkdir("volumes/.=v");
+	tmp_write("volumes/.=v/one", "1", 1);
+	tmp_write("volumes/.=v/two", "2", 1);
+	tmp_mkdir("volumes/.=v/sub");
+	tmp_write("volumes/.=v/sub/three", "3", 1);
+	tmp_mkdir("volumes/.=missing");
+	tmp_write("volumes/.=missing/one", "1", 1);
+
+	ocre_volume_clean(tmp_dir);
+	assert_file("volumes/v/one", "changed");
+	assert_file("volumes/v/two", "2");
+	assert_file("volumes/v/sub/three", "3");
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.=v"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.=missing"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/missing"));
+
+	/* Without memory, there is all or nothing too */
+
+	for (int i = 1, failed = true; failed; i++) {
+		ocre_util_rm_rf(tmp_path("volumes/v"));
+		ocre_util_rm_rf(tmp_path("volumes/.=v"));
+		tmp_mkdir("volumes/v");
+		tmp_mkdir("volumes/.=v");
+		tmp_write("volumes/.=v/one", "1", 1);
+		tmp_write("volumes/.=v/two", "2", 1);
+		fail_alloc_start(i);
+		ocre_volume_clean(tmp_dir);
+		failed = fail_alloc_stop();
+		TEST_ASSERT_EQUAL_INT(tmp_exists("volumes/v/one"), tmp_exists("volumes/v/two"));
+		TEST_ASSERT_TRUE(failed || tmp_exists("volumes/v/one"));
+
+		/* What is not in the volume yet is still there for the next time */
+
+		TEST_ASSERT_TRUE(tmp_exists("volumes/v/one") != tmp_exists("volumes/.=v/one"));
+		TEST_ASSERT_TRUE(tmp_exists("volumes/v/two") != tmp_exists("volumes/.=v/two"));
+	}
+}
+
+static void count_volume(void *arg, const char *name)
+{
+	TEST_ASSERT_EQUAL_STRING("v", name);
+	(*(int *)arg)++;
+}
+
+/* The end of a directory that cannot be read is not its end */
+static void test_read_error(void)
+{
+	bool failed = true;
+	int count = 0;
+
+	tmp_mkdir("volumes");
+
+	for (int i = 0; failed; i++) {
+		ocre_util_rm_rf(tmp_path("volumes/v"));
+		ocre_util_rm_rf(tmp_path("volumes/.=v"));
+		tmp_mkdir("volumes/v");
+		tmp_mkdir("volumes/.=v");
+		tmp_write("volumes/.=v/one", "1", 1);
+		tmp_write("volumes/.=v/two", "2", 1);
+		error = (struct ocre_error){0};
+		entries_before_error = i;
+
+		const int rc = ocre_volume_create(tmp_dir, "v", NULL, NULL, "c", &error);
+
+		failed = !entries_before_error;
+		entries_before_error = -1;
+		TEST_ASSERT_EQUAL_INT(tmp_exists("volumes/v/one"), tmp_exists("volumes/v/two"));
+		TEST_ASSERT_EQUAL_INT(tmp_exists("volumes/v/one"), !rc);
+		TEST_ASSERT_TRUE(tmp_exists("volumes/v/one") != tmp_exists("volumes/.=v/one"));
+		TEST_ASSERT_TRUE(tmp_exists("volumes/v/two") != tmp_exists("volumes/.=v/two"));
+		TEST_ASSERT_TRUE(!i || i > 3 || rc);
+		ocre_error_clear(&error);
+	}
+
+	/* This one could have files */
+
+	ocre_util_rm_rf(tmp_path("volumes/v"));
+	tmp_mkdir("volumes/v");
+	TEST_ASSERT_TRUE(ocre_volume_is_empty(tmp_dir, "v"));
+
+	for (int i = 0; i < 3; i++) {
+		entries_before_error = i;
+
+		const bool empty = ocre_volume_is_empty(tmp_dir, "v");
+
+		entries_before_error = -1;
+		TEST_ASSERT_FALSE(empty);
+	}
+
+	for (int i = 0; i < 4; i++) {
+		entries_before_error = i;
+
+		const int rc = ocre_volume_list(tmp_dir, count_volume, &count, &error);
+
+		entries_before_error = -1;
+		TEST_ASSERT_EQUAL_INT(-1, rc);
+		TEST_ASSERT_EQUAL_STRING("Failed to read the volumes: Input/output error", error.text);
+		ocre_error_clear(&error);
+	}
+
+	count = 0;
+	TEST_ASSERT_EQUAL_INT(0, ocre_volume_list(tmp_dir, count_volume, &count, &error));
+	TEST_ASSERT_EQUAL_INT(1, count);
+}
+
+/* Nothing is copied for a container that cannot change it */
+
+static void test_read_only_volume(void)
+{
+	store_files((struct ocre_oci_info){.volumes = LIST("/data")});
+
+	for (int i = 0; i < 2; i++) {
+		assert_created("/data=image,src=data /var/lib/app=image,src=var/lib/app "
+			       "/nothing=bind,src=@/volumes/n,ro " IMAGE_PROGRAM " " IMAGE_WEB " " IMAGE_CURRENT
+			       " " IMAGE_VAR,
+			       LIST("v:/./data/:ro", "w:/var/lib/app:ro", "n:/nothing:ro"), NULL, NULL);
+		TEST_ASSERT_EQUAL_STRING("The container cannot write in '/data', because it is mounted with 'ro'\n",
+					 warnings);
+		TEST_ASSERT_TRUE(tmp_exists("volumes/v"));
+		TEST_ASSERT_FALSE(tmp_exists("volumes/v/settings"));
+		remove_it();
+	}
+
+	/* Without files in the image, the container has to see what others write into the volume */
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/var/void:ro"), NULL, NULL), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, "/var/void=bind,src="), fake_last()->devices);
+	remove_it();
+
+	/* A link to a directory with files */
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/current:ro"), NULL, NULL), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, IMAGE_CURRENT), fake_last()->devices);
+	remove_it();
+
+	/* With its own root directory, there is no copy either */
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/data:ro"), NULL, LIST("filesystem")), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, IMAGE_DATA), fake_last()->devices);
+	TEST_ASSERT_FALSE(tmp_exists("containers/c/rootfs/data"));
+	remove_it();
+
+	/* The option can also have an empty value */
+
+	char root[600];
+
+	tmp_mkdir("other");
+
+	for (int i = 0; i < 2; i++) {
+		snprintf(root, sizeof(root), i ? "/data=bind,src=%s,ro=" : "/data=bind,ro=,src=%s", tmp_path("other"));
+		TEST_ASSERT_NOT_NULL_MESSAGE(create(NULL, LIST(root), NULL), error.text);
+		TEST_ASSERT_EQUAL_STRING("The container cannot write in '/data', because it is mounted with 'ro'\n",
+					 warnings);
+		remove_it();
+	}
+
+	/* Another mount for the same path can be writable. A ',' in a path is not an option. */
+
+	snprintf(root, sizeof(root), "/=bind,ro,src=%s", tmp_path("other"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/data"), LIST(root), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("", warnings);
+	remove_it();
+	ocre_util_rm_rf(tmp_path("volumes/v"));
+	tmp_mkdir("a,ro,b");
+
+	char source[600];
+
+	snprintf(source, sizeof(source), "%s:/data", tmp_path("a,ro,b"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(source), NULL, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("", warnings);
+	remove_it();
+	tmp_mkdir("volumes/v");
+
+	/* As soon as there is something in the volume, it counts */
+
+	tmp_write("volumes/v/mine", "mine", 4);
+	assert_created("/data=bind,src=@/volumes/v,ro " IMAGE_PROGRAM " " IMAGE_WEB " " IMAGE_CURRENT " " IMAGE_VAR,
+		       LIST("v:/data:ro"), NULL, NULL);
+}
+
+/* One of the mounts fills the volume, so all of them have to show it */
+static void test_volume_mounted_twice(void)
+{
+	store_files((struct ocre_oci_info){0});
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_NOT_NULL_MESSAGE(
+			create(i ? LIST("v:/data", "v:/web:ro") : LIST("v:/web:ro", "v:/data"), NULL, NULL),
+			error.text);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, "/web=bind,src="), fake_last()->devices);
+		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, "/data=bind,src="), fake_last()->devices);
+		assert_file("volumes/v/settings", "settings");
+		remove_it();
+		ocre_util_rm_rf(tmp_path("volumes/v"));
+	}
+
+	/* If nobody fills it, both read the image */
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/web:ro", "v:/data:ro"), NULL, NULL), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, IMAGE_WEB), fake_last()->devices);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(fake_last()->devices, IMAGE_DATA), fake_last()->devices);
+	remove_it();
+}
+
+/* The container is gone, but the user has to know that something is left */
+static void test_files_stay(void)
+{
+	store_files((struct ocre_oci_info){0});
+
+	struct ocre_container *container = create(NULL, NULL, LIST("filesystem"));
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(container, error.text);
+	entries_before_error = 0;
+
+	const int rc = ocre_context_remove_container(context, container, &error);
+
+	entries_before_error = -1;
+	TEST_ASSERT_EQUAL_INT(-1, rc);
+	TEST_ASSERT_EQUAL_STRING("The container was removed, but not all of its files", error.text);
+	ocre_error_clear(&error);
+	TEST_ASSERT_NULL(ocre_context_get_container_by_id(context, "c", NULL));
 }
 
 static void test_own_volumes(void)
@@ -521,7 +836,7 @@ static void test_failed_create(void)
 {
 	store_files((struct ocre_oci_info){.volumes = LIST("/data")});
 	fake.create_fails = true;
-	TEST_ASSERT_NULL(create(LIST("v:/data", "w:/web"), NULL, LIST("filesystem")));
+	TEST_ASSERT_NULL(create(LIST("v:/data", "w:/nothing"), NULL, LIST("filesystem")));
 	assert_file("volumes/v/settings", "settings");
 	TEST_ASSERT_FALSE(tmp_exists("volumes/w"));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c"));
@@ -777,6 +1092,12 @@ int main(void)
 	RUN_TEST(test_devices);
 	RUN_TEST(test_volumes);
 	RUN_TEST(test_read_only_inside);
+	RUN_TEST(test_empty_volume);
+	RUN_TEST(test_half_filled_volume);
+	RUN_TEST(test_read_error);
+	RUN_TEST(test_read_only_volume);
+	RUN_TEST(test_volume_mounted_twice);
+	RUN_TEST(test_files_stay);
 	RUN_TEST(test_own_volumes);
 	RUN_TEST(test_needs);
 	RUN_TEST(test_protocols);

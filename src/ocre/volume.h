@@ -35,11 +35,12 @@ int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char
 /**
  * Create a volume, if it does not exist
  *
- * It appears with all its files, or not at all. So another container never sees a part of them.
+ * A new one appears with all its files, or not at all. So another container never sees a part of them. One that exists,
+ * but that is still empty, gets the files too, or stays empty if this fails.
  *
  * @param workdir The working directory
  * @param name The name of the volume
- * @param files Where a new volume gets its files from. NULL for an empty one.
+ * @param files Where a new or empty volume gets its files from. NULL to leave it empty.
  * @param path The directory in the image. If there is none, the volume is empty.
  * @param id The ID of the new container. Nobody else can create one with the same ID now.
  * @param error Why it failed. Can be NULL.
@@ -50,7 +51,17 @@ int ocre_volume_create(const char *workdir, const char *name, const struct ocre_
 		       const char *id, struct ocre_error *error);
 
 /**
- * Remove what is left from volumes that were not complete when the power was lost
+ * Tell if there is nothing in a volume, or if it does not exist
+ *
+ * @param workdir The working directory
+ * @param name The name of the volume
+ *
+ * @return false also if this is not known, for example because the directory cannot be opened
+ */
+bool ocre_volume_is_empty(const char *workdir, const char *name);
+
+/**
+ * Complete or remove what is left from volumes that were not complete when the power was lost
  *
  * Nobody can create a container at the same time.
  *

@@ -16,6 +16,7 @@
  * repeat COUNT        Write "line N" this many times
  * write FILE TEXT     Write a line to a new file. The path is absolute.
  * read FILE           Write the content of a file to the output
+ * delete FILE         Delete a file
  * talk FILE TEXT      Write a line and an empty one to a file, and then its answer to the output
  * ls DIR              Write the names in a directory, one in each line
  * mkdir FD NAME       Create a directory in the one with this number, and write "ok" or "error N" to the output
@@ -98,6 +99,7 @@ IMPORT(path_open)
 int32_t path_open(int32_t fd, uint32_t dirflags, const char *path, uint32_t path_len, uint32_t oflags, uint64_t base,
 		  uint64_t inheriting, uint32_t fdflags, int32_t *opened);
 IMPORT(path_create_directory) int32_t path_create_directory(int32_t fd, const char *path, uint32_t path_len);
+IMPORT(path_unlink_file) int32_t path_unlink_file(int32_t fd, const char *path, uint32_t path_len);
 IMPORT(fd_readdir)
 int32_t fd_readdir(int32_t fd, void *buf, uint32_t buf_len, uint64_t cookie, uint32_t *used);
 IMPORT(sock_accept) int32_t sock_accept(int32_t fd, uint32_t flags, int32_t *client);
@@ -263,11 +265,10 @@ static void cat(int32_t fd)
 	}
 }
 
-/* Open a file in the directory with the longest name that is the beginning of the path */
-static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
+/* Find the directory with the longest name that is the beginning of the path. The path is then the rest. */
+static int32_t find_directory(const char **path)
 {
 	int32_t dir = -1;
-	int32_t fd = -1;
 	uint32_t best = 0;
 	struct dir_prestat prestat;
 
@@ -280,7 +281,7 @@ static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
 		}
 
 		name[prestat.name_len] = '\0';
-		while (name[len] && name[len] == path[len]) {
+		while (name[len] && name[len] == (*path)[len]) {
 			len++;
 		}
 
@@ -290,16 +291,33 @@ static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
 		}
 	}
 
-	path += best;
-	while (*path == '/') {
-		path++;
+	*path += best;
+	while (**path == '/') {
+		(*path)++;
 	}
+
+	return dir;
+}
+
+static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
+{
+	int32_t fd = -1;
+	const int32_t dir = find_directory(&path);
 
 	if (dir < 0 || path_open(dir, 0, path, length(path), flags, rights, 0, 0, &fd)) {
 		proc_exit(104);
 	}
 
 	return fd;
+}
+
+static void delete_file(const char *path)
+{
+	const int32_t dir = find_directory(&path);
+
+	if (dir < 0 || path_unlink_file(dir, path, length(path))) {
+		proc_exit(104);
+	}
 }
 
 /* The numbers of the errors are the ones of WASI */
@@ -595,6 +613,9 @@ void _start(void)
 		} else if (equal(strings[i], "mkdir") && i + 2 < count) {
 			create_directory(number(next), strings[i + 2]);
 			i += 2;
+		} else if (equal(strings[i], "delete")) {
+			delete_file(next);
+			i++;
 		} else if (equal(strings[i], "open")) {
 			keep(next, open_file(next, 0, RIGHT_READ));
 			i++;
