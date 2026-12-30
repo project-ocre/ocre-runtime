@@ -17,16 +17,24 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 
 - **Linux programs:** the `ocred` daemon with its `ocre` command line, and an `ocre` command line that needs no daemon. Each container has its own process, so a crash does not affect the others.
 - **[Packages](docs/using/Packages.md)** for Debian, Ubuntu, Raspberry Pi OS and Fedora, with services for systemd. The daemon runs as its own user, and without the daemon, each user has their own containers.
-- **[OCI image](docs/using/OciImage.md)** with the daemon, for Docker and Podman.
+- **[Images](docs/using/Images.md) are OCI images,** the format of Docker and Podman, on all the systems. [Differences from Podman and Docker](docs/using/DifferencesFromPodman.md) has the details.
+- **An image can say what it [needs](docs/using/Images.md#what-an-image-needs),** such as a connection to a server or a pin, and what is optional. If something is missing, the container is not created, and the message says what to add. `--no-need` switches this off.
+- **[Protocols](docs/using/vfs/protocols/README.md)** say what a program can do with a virtual file. An image names one of them, and the user chooses a driver that serves it.
+- **`ocre load` and `ocre save`**, for images in files. `ocre load` also takes a URL. `ocre image inspect` shows what an image has and needs, and `ocre image tag` gives it another name.
+- **[`ocre-image`](docs/containers/BuildingImages.md)** in the Ocre SDK makes an image from a `.wasm` file, and pushes it to a registry. It only needs Python. A Containerfile also works.
+- **An image can have [other files](docs/containers/ImageFormat.md#files-of-an-image)** than its program, and default files for a volume.
+- **`ocre image prune`** removes the images that nobody uses.
+- The [instructions of Lime1](docs/containers/BuildingImages.md#lime1).
+- **[Ocre in Docker and Podman](docs/using/OciImage.md):** an OCI image with the daemon.
 - **Manual pages** in the packages: `man ocre`, `man ocred`, and `man ocre-vfs` with one page for each driver of the virtual files. They are made from the documentation, so they say the same.
 - **[NuttX](docs/building/Nuttx.md):** the same `ocre` command and the same library as on the other systems, a firmware for two boards, and the `mini` and `demo` samples. Containers of the same device can connect to each other with `127.0.0.1`.
 - **New boards:** the Pimoroni Pico Plus 2 W ([NuttX](docs/building/boards/nuttx/pico_plus2_w.md), [Zephyr](docs/building/boards/zephyr/pico_plus2_w.md)) and the ESP32-S3-DevKitC-1 ([NuttX](docs/building/boards/nuttx/esp32s3_devkitc.md), [Zephyr](docs/building/boards/zephyr/esp32s3_devkitc.md)), both with Wi-Fi. The containers use their external memory.
-- **Firmware ready to flash**, for NuttX and Zephyr. It trusts [some certificate authorities](docs/building/samples/firmware.md#the-firmware-of-a-release), so `ocre pull` can download from GitHub and other large services. It has an [SSH server](docs/using/RemoteShell.md), and nobody can log in until you create a user, or start the server with a password.
+- **Firmware ready to flash**, for NuttX and Zephyr. It trusts [some certificate authorities](docs/building/samples/firmware.md#the-firmware-of-a-release), so `ocre load` can download from GitHub and other large services. It has an [SSH server](docs/using/RemoteShell.md), and nobody can log in until you create a user, or start the server with a password.
 - **[Virtual files](docs/using/vfs/README.md)**, some of them experimental: with `-D PATH=DRIVER`, a container gets a timer, random numbers for keys, a pin, a connection to one server, a server on one port, a file of the host, the registers of a device, or messages and connections to other containers. It uses them like any other file, without a special library. The drivers that work like a file, a pipe or a socket are stable. For the [other ones](docs/using/vfs/README.md#stable-and-experimental), such as the random numbers, the timers and the messages, the format of the file can still change, and so can the interface to write your own driver.
 - **[Pins](docs/using/vfs/drivers/gpio.md) and [registers](docs/using/vfs/drivers/mmio.md) on Linux too,** for example on a Raspberry Pi, with the same images as on NuttX and Zephyr.
 - **Restart policies:** `--restart` with `no`, `on-failure[:MAX_RETRIES]`, `always` and `unless-stopped`.
 - **Containers after a restart of the system:** they are still there, also on devices, and the ones with the policies `always` and `unless-stopped` start again. In your own application, this is an [option of the build](docs/building/application/ContainerLifetime.md#containers-after-a-restart).
-- **`ocre pull` with https**, also on devices, and in the simulators and QEMU to try it.
+- **Downloads with https**, also on devices, and in the simulators and QEMU to try it.
 - **`ocre stop`**, which asks a container to end. A program can have a handler for `SIGTERM` to save its data. This also happens when the system shuts down.
 - **`ocre pause`** and `ocre unpause` work, on all the systems.
 - **`ocre logs`**, to see the output of a container.
@@ -51,6 +59,11 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 
 ### Changed
 
+- **A `.wasm` file is not an image anymore.** Make one [with one command](docs/containers/BuildingImages.md#convert-a-compiled-wasm-file). `ocre pull` does not exist anymore: use `ocre load URL`. A container that was created before is in the status `ERROR`, and has to be created again. `-i` and `OCRE_PRELOADED_IMAGES` of the builds, and `OCRE_INPUT_FILE` of the `mini` sample, take a `.tar` file.
+- **`argv[0]`** of a container is the path of the program in the image, such as `/hello.wasm`. Before, it was the path of the image on the host.
+- **`ocre images`** has other columns, and `--porcelain` has two more fields. `struct ocre_image` has them too, and its member `sha256` is now `digest`.
+- **`ocre_context_pull_image()`** is now `ocre_context_download_image()`, and has other arguments.
+- **A custom runtime engine** gets the path of a file, and the position and the size of the program in it. It can say which platforms it runs, so that Ocre [chooses it](docs/building/application/CustomRuntime.md#register-and-select-it) for an image.
 - **The exit status of `ocre_container_wait()`** has the same format as in `waitpid()`. Read it with `OCRE_WIFEXITED()` and the other macros in `ocre/container.h`.
 - **The functions of the library tell why they failed.** The ones that can fail because of the user or of the system have a new last parameter, a pointer to a `struct ocre_error`. After a failure, it has a [code for the program and a text for the user](docs/building/application/OcreLibrary.md#why-something-failed). With `NULL`, they work as before. A [runtime engine](docs/building/application/CustomRuntime.md#tell-the-user-what-is-wrong) and a [driver of virtual files](docs/building/application/WritingDrivers.md#the-options) tell the reason with `ocre_error_set()`.
 - **The `ocre` command says why it failed**, in one line and with the same text on all the systems, such as `Failed to create container: Container with ID 'c' already exists`. Before, the reason was often only in the log.
@@ -64,7 +77,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - **The files of a container** are in the subdirectory `rootfs` of its directory.
 - **The interface of the runtime engines** (`ocre/runtime/vtable.h`): `create` gets one structure, `struct ocre_runtime_create_args`, and not a list of parameters. The standard input is now a parameter of `thread_execute`, because each start of a container can have another one. The shared heap is in the structure too, and each context has its own one. The working directory and the mounts are in the list of devices. There are new functions, for example to pause a container.
 - **The samples `supervisor` and `static_checks` do not exist anymore.** The programs for Linux are in `src/programs`, and the one with the shell for Zephyr is `src/samples/firmware`.
-- The default build for Linux has no container images. Download them, or choose them with `OCRE_SDK_PRELOADED_IMAGES`.
+- The default build for Linux has no images. Load them with `ocre load`, or choose them with `OCRE_SDK_PRELOADED_IMAGES`.
 - `CONFIG_OCRE_NETWORKING` needs `CONFIG_NET_IPV4` or `CONFIG_NET_IPV6`, instead of enabling both.
 - `-v` refuses a source that does not exist, and two mounts with the same path.
 - `ocre image rm` refuses to remove an image that a container uses.
@@ -83,9 +96,9 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 
 - On Zephyr, a container can use several directories, and several containers can use files at the same time.
 - On Zephyr, writing to an existing file replaces its content.
-- `ocre pull` never leaves an incomplete image, also if the system crashes. In the firmware, it reports the errors of the server, and follows redirections.
+- A download never leaves an incomplete image, also if the system crashes. In the firmware, it reports the errors of the server, and follows redirections.
 - A container that is blocked on its input, its output or the network can be killed.
 - On Linux, a container whose output nobody reads, for example because the connection to its terminal is lost, does not block `ocre ps`, `ocre stop` and `ocre kill`.
 - An image that is not valid cannot crash the daemon.
 - Two crashes of the firmware when containers use sockets.
-- On Linux, `ocre pull` does not follow a redirection from https to http.
+- On Linux, a download does not follow a redirection from https to http.
