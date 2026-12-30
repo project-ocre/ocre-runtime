@@ -81,7 +81,7 @@ ocre_add_unit_test(container_restart
 ocre_add_unit_test(keep_containers
     SOURCES keep_containers.c ../../../src/ocre/context.c ../../../src/ocre/ocre.c
     LIBRARIES OcreTestLibrary OcrePlatform uthash
-    WRAP fsync
+    WRAP fsync pthread_cond_wait pthread_cond_timedwait
 )
 
 target_include_directories(test_keep_containers PRIVATE

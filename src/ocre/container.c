@@ -1821,6 +1821,10 @@ int ocre_container_destroy(struct ocre_container *container, struct ocre_error *
 
 	container->status = OCRE_CONTAINER_STATUS_UNKNOWN;
 
+	/* The context frees it. A stop or a kill that has waited until now must not write there. */
+
+	container->directory = NULL;
+
 	if (container->runtime) {
 		container->runtime->destroy(container->runtime_context);
 	}
