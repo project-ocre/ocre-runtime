@@ -330,7 +330,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | Option | Default | Needed |
 |--------|---------|--------|
 | `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for each `ocre` command that runs at the same time. Also 1 for all the connections of `tcp_client`, `tcp_server` and `net` together, 1 for each path of `tcp_client` while the address of a name is looked up, and up to `CONFIG_OCRE_VFS_NET_LOOKUPS` (2) for each path of `net` |
-| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 4 for Ocre (5 with logs), with one context, plus the ones of your application. Also 1 for the server of the `ocre` command, and 1 for each command that runs. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client`, `tcp_server` and `net` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, 1 for all the ones of `gpio` with `edge`, and 1 for all the ones of `mmio` |
+| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 5 for Ocre (6 with logs), with one context, plus the ones of your application. Also 1 for images from a registry. Also 1 for the server of the `ocre` command, and 1 for each command that runs. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client`, `tcp_server` and `net` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, 1 for all the ones of `gpio` with `edge`, and 1 for all the ones of `mmio` |
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 2 for the server of the `ocre` command. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client`, `tcp_server` and `net` together |
 | `CONFIG_OCRE_CONTAINER_THREADS` | 4 | The [threads](#threads) that the containers create with `pthread_create()` |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container, and for each `ocre` command that runs at the same time. These threads stay for the next commands, so the first command needs this memory once. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB. With stacks of 8 KB, this was enough for 4 containers in the same test |
@@ -343,11 +343,11 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |
 | `CONFIG_OCRE_MAX_COMMANDS` | 4 | The `ocre` commands that run at the same time in all the shells, also the ones that wait for a container |
 
-For example, this was enough to run 8 containers at the same time, in the same test:
+For example, this is enough to run 8 containers without virtual files at the same time:
 
 ```text
 CONFIG_POSIX_THREAD_THREADS_MAX=10
-CONFIG_MAX_PTHREAD_MUTEX_COUNT=12
+CONFIG_MAX_PTHREAD_MUTEX_COUNT=14
 CONFIG_MAX_PTHREAD_COND_COUNT=10
 CONFIG_HEAP_MEM_POOL_SIZE=73728
 ```
