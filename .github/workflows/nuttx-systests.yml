@@ -17,7 +17,7 @@ on:
 jobs:
   nuttx-systests:
     name: Build and Run System Tests
-    timeout-minutes: 50
+    timeout-minutes: 65
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/${{ github.repository }}/devcontainer-nuttx:${{ inputs.devcontainer-tag }}
@@ -52,6 +52,8 @@ jobs:
       - name: Build and run
         env:
           OCRE_TEST_COVERAGE: ${{ matrix.board == 'sim' && '1' || '' }}
+          # Less than the limit of this job, so that the test can tell where it hangs
+          OCRE_CLI_TIMEOUT: 1500
         run: tests/system/nuttx/run_suites.sh ${{ matrix.board }} ${{ matrix.suites }}
 
       - name: Collect the coverage

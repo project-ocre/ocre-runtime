@@ -45,9 +45,12 @@ jobs:
 
       - name: Build firmware
         run: |
-          # shellcheck disable=SC2046 # one option for each file
-          src/samples/firmware/nuttx/build.sh $(sed -n 's|^/|-t /|p' src/samples/firmware/certificates.conf) \
-            ${{ matrix.board }}
+          CERTIFICATES=$(grep '^/' src/samples/firmware/certificates.conf)
+          set --
+          for CERTIFICATE in $CERTIFICATES; do
+            set -- "$@" -t "$CERTIFICATE"
+          done
+          src/samples/firmware/nuttx/build.sh "$@" ${{ matrix.board }}
 
       - name: Create the SBOM and the licenses of the firmware
         run: |
@@ -179,4 +182,7 @@ jobs:
           path: build/firmware
 
       - name: Run test
+        env:
+          # Less than the limit of this job, so that the test can tell where it hangs
+          OCRE_CLI_TIMEOUT: 1200
         run: tests/system/cli/test_cli.py nuttx --published ${{ matrix.board }} build

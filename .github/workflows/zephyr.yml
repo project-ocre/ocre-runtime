@@ -53,11 +53,14 @@ jobs:
         run: |
           tar -x -z --no-same-owner -f zephyr-workspace.tar.gz
           rm zephyr-workspace.tar.gz
+          # The files are new for git, and Zephyr would write in the SBOM that all the modules were changed
+          . /opt/zephyr-venv/bin/activate
+          west forall -c 'git update-index -q --refresh'
 
       - name: Set sane board name
         run: |
           BOARD=${{ matrix.board }}
-          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> $GITHUB_ENV
+          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> "$GITHUB_ENV"
 
       - name: Build mini
         run: |
@@ -104,7 +107,8 @@ jobs:
       - name: Build firmware
         run: |
           . /opt/zephyr-venv/bin/activate
-          CERTIFICATES=$(grep '^/' ocre-runtime/src/samples/firmware/certificates.conf | paste -s -d ';' -)
+          CERTIFICATES=$(grep '^/' ocre-runtime/src/samples/firmware/certificates.conf)
+          CERTIFICATES=$(echo "$CERTIFICATES" | paste -s -d ';' -)
           set -- -DCONFIG_BUILD_OUTPUT_META=y
           case "${{ matrix.board }}" in
             # With the network of the computer. Otherwise, it needs a special network interface. It trusts the same
@@ -142,7 +146,7 @@ jobs:
             build/firmware/LICENSES.txt
 
   run-zephyr:
-    name: Run
+    name: Run (${{ matrix.board }}, ${{ matrix.app }})
     needs: build-zephyr
     timeout-minutes: 10
     runs-on: ubuntu-24.04
@@ -155,11 +159,16 @@ jobs:
         app:
           - mini
           - demo
+        include:
+          - app: mini
+            expected: powered by Ocre
+          - app: demo
+            expected: Demo completed successfully
     steps:
       - name: Set sane board name
         run: |
           BOARD=${{ matrix.board }}
-          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> $GITHUB_ENV
+          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> "$GITHUB_ENV"
 
       - name: Download build artifacts
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
@@ -167,11 +176,18 @@ jobs:
           name: ocre-zephyr-${{ env.BOARD_NAME }}-${{ matrix.app }}
 
       - name: Run ${{ matrix.app }} on ${{ matrix.board }}
+        shell: bash # with pipefail, so this fails if the sample does
         run: |
-          EXPECTED_LOG="powered by Ocre"
+          EXPECTED_LOG="${{ matrix.expected }}"
           echo "Running application..."
           chmod +x zephyr/zephyr.exe
-          stdbuf -oL -eL timeout 20s ./zephyr/zephyr.exe | tee zephyr_run.log
+          STATUS=0
+          stdbuf -oL -eL timeout 30s ./zephyr/zephyr.exe | tee zephyr_run.log || STATUS=$?
+          # The demo does not end the simulator, so there the limit does it
+          if [ $STATUS -ne 0 ] && { [ "${{ matrix.app }}" != demo ] || [ $STATUS -ne 124 ]; }; then
+            echo "[ERROR] The sample ended with the status $STATUS"
+            exit 1
+          fi
           echo "===== Checking for expected log ====="
           if grep -q "$EXPECTED_LOG" zephyr_run.log; then
             echo "[OK] Found expected log: $EXPECTED_LOG"
@@ -203,7 +219,7 @@ jobs:
       - name: Set sane board name
         run: |
           BOARD=${{ matrix.board }}
-          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> $GITHUB_ENV
+          echo "BOARD_NAME=$(printf "%s\n" "$BOARD" | tr / _)" >> "$GITHUB_ENV"
 
       - name: Download the firmware
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
@@ -212,6 +228,9 @@ jobs:
           path: build
 
       - name: Run test
+        env:
+          # Less than the limit of this job, so that the test can tell where it hangs
+          OCRE_CLI_TIMEOUT: 1200
         run: |
           chmod +x build/zephyr/zephyr.exe
           tests/system/cli/test_cli.py firmware --published build
