@@ -74,8 +74,6 @@ foreach(source ${OCRE_TESTS})
         Unity
     )
 
-    # The helpers of the daemon and the processes of the containers are forks, so the PID (%p) would not make the name of
-    # the profile unique. With %m, all the processes of a program merge their profiles into one file.
     add_custom_command(
         OUTPUT test_${test}.testpass
         COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_${test} ocre ../test_${test}
@@ -83,6 +81,7 @@ foreach(source ${OCRE_TESTS})
             test_${test}
             ocred
             ocre_cli
+            ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
         VERBATIM
     )
 endforeach()
@@ -92,16 +91,20 @@ target_sources(test_ocred PRIVATE
     ../../unit/common/http_server.c
 )
 
+include(../cli/files.cmake)
+
 # The command line, with the same test as the firmware for Zephyr
 add_custom_command(
     OUTPUT test_cli.testpass
     # It has many cases, and most of them have to wait for something. So it needs more time than the other tests.
-    COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_TIMEOUT=600
+    COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_DEFAULT_TIMEOUT=660
         sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli ocre
         python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py daemon $<TARGET_FILE:ocre_cli> $<TARGET_FILE:ocred>
     DEPENDS
         ocred
         ocre_cli
+        ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
+        ${OCRE_PYTHON_TEST_FILES}
     VERBATIM
 )
 
@@ -109,12 +112,14 @@ add_custom_command(
 foreach(target daemon-tcp daemon-key)
     add_custom_command(
         OUTPUT test_cli_${target}.testpass
-        COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_TIMEOUT=900
+        COMMAND ${CMAKE_COMMAND} -E env OCRE_TEST_DEFAULT_TIMEOUT=960
             sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_cli_${target} ocre
             python3 ${CMAKE_CURRENT_LIST_DIR}/../cli/test_cli.py ${target} $<TARGET_FILE:ocre_cli> $<TARGET_FILE:ocred>
         DEPENDS
             ocred
             ocre_cli
+            ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
+            ${OCRE_PYTHON_TEST_FILES}
         VERBATIM
     )
 endforeach()
@@ -127,6 +132,8 @@ add_custom_command(
     DEPENDS
         ocred
         ocre_cli
+        ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh
+        ${OCRE_PYTHON_TEST_FILES}
     VERBATIM
 )
 

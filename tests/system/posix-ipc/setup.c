@@ -21,6 +21,7 @@
 #include <ocre/platform/local.h>
 
 #include "../remove_all.h"
+#include "../shared_heap.h"
 
 #include "daemon.h"
 
@@ -160,6 +161,7 @@ void tearDown(void)
 	 */
 
 	kill(daemon_pid, SIGTERM);
+	remove_shared_heap("./src/ocre/var/lib/ocre");
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, daemon_wait(daemon_pid), "The daemon did not exit cleanly");
 	TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, access(daemon_socket, F_OK), "The daemon did not remove its socket");
 	TEST_ASSERT_LESS_THAN_INT_MESSAGE(0, access(daemon_pid_file, F_OK), "The daemon did not remove its PID file");
