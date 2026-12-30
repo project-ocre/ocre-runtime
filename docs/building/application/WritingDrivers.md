@@ -274,6 +274,32 @@ const struct ocre_vfs_driver temperature_driver = {
 
 Only the functions that make sense are needed. The smallest driver, [`null`](../../using/vfs/drivers/null.md), has only `read()` and `write()`.
 
+## Say which protocol it serves
+
+An image does not name a driver. It says what it needs with a [protocol](../../using/vfs/protocols/README.md), such as `connection`. These three members of `struct ocre_vfs_driver` tell Ocre what your driver serves. All of them are optional, and our example has none:
+
+| Member | What it is |
+|--------|------------|
+| `protocols` | A list of the protocols that the driver can serve, with `NULL` at the end. The message for a user who has forgotten the option names the drivers from these lists |
+| `protocol()` | Which one it serves with these options, and its words, such as `connection,ro`. Ocre calls it after `mount()`. The text must be valid until `unmount()`. Without this function, it is always the first one of the list |
+| `flags` | `OCRE_VFS_READ_ONLY` if nothing in its files can ever be changed. Then a program that tries it gets the error `EROFS`. `OCRE_VFS_REACHES_NOTHING` if the file gives nothing from outside of the container. Then Ocre [mounts it by itself](../../containers/ImageFormat.md#automatic-mounts) for an image that needs the protocol |
+
+Without `protocols`, the driver has a protocol of its own, with the name of the driver. So an image for our example can have the need `/dev/room=temperature`, and nobody else serves it.
+
+There are two kinds of names:
+
+- **A name without a dot belongs to Ocre,** such as `connection`. Your driver can serve it, if it does everything that the page of the protocol says. For example, a driver for a serial connection that you write can serve `connection`, and then all the images that need one can use it:
+
+  ```c
+  static const char *const protocols[] = {"connection", NULL};
+  ```
+
+- **A new protocol of your own has a name with a dot,** such as `com.example.camera`. Use a domain that belongs to you. Then it never has the same name as another one. Write down what the program can rely on, because this is what the protocol is. If you change it so that an old program does not work anymore, use a new name, such as `com.example.camera/2`. A driver can serve both.
+
+Only set `OCRE_VFS_REACHES_NOTHING` if a container cannot do any harm with the file, and cannot find out anything with it. A temperature is already something from outside. The drivers `null`, `random`, `timer` and `timerfd` have this flag.
+
+The name `image` is reserved for the driver for the [files of an image](../../how-it-works/VirtualFiles.md#the-files-of-an-image).
+
 ## Register it
 
 The application adds the driver with `ocre_vfs_register_driver()`, before it creates containers. This `main.c` simulates a room that gets warmer:
@@ -303,7 +329,7 @@ int main(void)
 
 	struct ocre_context *context = ocre_create_context(NULL, NULL);
 	struct ocre_container *container =
-		context ? ocre_context_create_container(context, "room.wasm", NULL, true, &arguments, NULL) : NULL;
+		context ? ocre_context_create_container(context, "room:1.0", NULL, true, &arguments, NULL) : NULL;
 
 	if (!container || ocre_container_start(container, NULL)) {
 		return EXIT_FAILURE;
@@ -353,6 +379,7 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o room.wasm room.c
+ocre-image build -t room:1.0 -o room.tar room.wasm
 ```
 
 To build the application, add the driver to it.
@@ -373,7 +400,7 @@ CSRCS = temperature.c
 
 On Zephyr, do the same as on Linux with the target `app` of [your application](CustomZephyrApplication.md), and set `CONFIG_OCRE_VFS=y`.
 
-With `room.wasm` in the images, the application prints:
+The working directory needs the image `room:1.0`. [Ocre Library](OcreLibrary.md#a-first-container) shows how to load it. Then the application prints:
 
 <!-- output: main -->
 
@@ -421,7 +448,7 @@ The strings that a driver gets are only valid until the function returns.
 
 ### Keep the contexts separate
 
-Only a driver that connects containers needs this. A context is a working directory with its containers, for example the ones of one daemon. Who creates containers in one of them does not expect that the containers of another one can reach them.
+Only a driver that connects containers needs this. A context is a working directory with its containers, for example the ones of one daemon. Whoever creates containers in one of them does not expect that the containers of another one can reach them.
 
 In the driver of this page, all the containers get the same temperature, so there is nothing to separate. But if one container could write a value for others, each context would need its own value. `ocre_vfs_context_workdir()` tells which one it is:
 

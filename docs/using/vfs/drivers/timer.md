@@ -11,6 +11,8 @@ It works on Linux, NuttX and Zephyr. Only the [precision](#differences-between-t
 
 **Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`timer`](../protocols/timer.md). If an image needs it, Ocre mounts this driver by itself, without options.
+
 ## Options
 
 ```
@@ -50,7 +52,7 @@ Each time that the file is opened, it is another timer. If there is an option, i
 | `every TIME` | Starts it, to expire again and again |
 | `every TIME after TIME` | The same, but the first time is different. The second time in the command is the first one that passes |
 | `once TIME` | Starts it, to expire once |
-| `stop` | Stops it. Who waits in `read()` then gets the end of the file |
+| `stop` | Stops it. Whoever waits in `read()` then gets the end of the file |
 
 A time has the same form as in the options, such as `every 10s after 250ms`. There is exactly one space between the words. An end of the line after the command is allowed. A new command replaces the one before, also what has expired and was not read yet.
 
@@ -69,7 +71,7 @@ Each line is one command. If a `write()` has several lines, the first one runs, 
 - The timer can be late, for example if the system is busy, but it is never early. The next times do not move because of this.
 - The number in the line is at most 2147483647 on a processor with 32 bits.
 
-## For who knows timerfd
+## For anyone who knows timerfd
 
 It works like a `timerfd` of Linux, but with text instead of numbers, and without `timerfd_settime()`. While it is not running, a read returns the end of the file instead of waiting. A program that already uses `timerfd` does not have to change: give it the driver [`timerfd`](timerfd.md).
 
@@ -147,12 +149,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o work.wasm work.c
+ocre-image build -t work:1.0 -o work.tar work.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/tick=timer,every=500 -D /dev/end=timer work.wasm
+ocre run --rm -D /dev/tick=timer,every=500 -D /dev/end=timer work:1.0
 ```
 
 ```

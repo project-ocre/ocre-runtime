@@ -28,7 +28,7 @@ While the container runs, its supervisor listens on a control socket, `container
 
 ### Restart policy
 
-If a container has a [restart policy](../cli/ocre.md#container-create), the supervisor starts the container again if the policy says so. While it waits for this, it is the only process of the container.
+If a container has a [restart policy](../cli/ocre.md#ocre-container-create), the supervisor starts the container again if the policy says so. While it waits for this, it is the only process of the container.
 
 ## Working directory
 
@@ -48,7 +48,7 @@ Use the commands of `ocre` to control a container. But other programs can also s
 
 | Process | Signal | What happens |
 | ------- | ------ | ------------ |
-| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../cli/ocre.md#container-stop) does, so the container gets an [emulated `SIGTERM`](../../containers/WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits. The container only starts again [at boot](#start-at-boot). |
+| Supervisor | `SIGTERM`, `SIGINT` | It asks the container to end, as [`ocre stop`](../cli/ocre.md#ocre-container-stop) does, so the container gets an [emulated `SIGTERM`](../../containers/WritingContainers.md#stop). After 10 seconds, it kills the container. It saves the exit status and exits. The container only starts again [at boot](#start-at-boot). |
 | Supervisor | `SIGKILL` | The container ends immediately, and nothing can be saved. It is shown as `EXITED`, `ocre wait` prints 137, and it can be started again. With `--rm`, the next `ocre` command removes it. It is the same if the system loses its power. |
 | Container | `SIGTERM` | The container gets the emulated `SIGTERM`, but there is no time limit, and its restart policy can start it again. |
 | Container | `SIGKILL` | The container ends immediately. Its supervisor saves this, and its restart policy can start it again. |
@@ -57,7 +57,7 @@ If both processes get `SIGTERM`, as when the system shuts down, the container on
 
 ## Start at boot
 
-After the system has started, there is no program that could start the containers. So two commands are for the system, and not for the user: [`ocre boot`](../cli/ocre.md#boot) starts the containers that should run, and [`ocre shutdown`](../cli/ocre.md#shutdown) stops all of them. The difference to `ocre stop` is that the next `ocre boot` still knows which ones should run.
+After the system has started, there is no program that could start the containers. So two commands are for the system, and not for the user: [`ocre boot`](../cli/ocre.md#ocre-boot) starts the containers that should run, and [`ocre shutdown`](../cli/ocre.md#ocre-shutdown) stops all of them. The difference to `ocre stop` is that the next `ocre boot` still knows which ones should run.
 
 Run `ocre boot` once when the system starts, for example with a service of systemd. The [package](../Packages.md#start-with-the-system) has one, which the administrator enables for each user. `ocre shutdown` is optional, because the supervisors do the same when the system sends them `SIGTERM`.
 
@@ -70,7 +70,7 @@ They work [as with the daemon](daemon.md#input-and-output-of-the-containers), an
 - A user only sees their own containers, and the ones of nobody else.
 - No container starts at boot, unless the administrator enables the service for this user.
 - The working directory cannot be in use by a daemon at the same time.
-- If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies. The [OCI image](../OciImage.md) of Ocre does not need this, because it has the daemon.
+- If `ocre` runs inside of a container of Docker or Podman, start that one with the `--init` option. Otherwise, there is nobody to collect the processes that end, and they stay as zombies. The [OCI image with Ocre](../OciImage.md) does not need this, because it has the daemon.
 
 ## Build it from the source
 
@@ -97,8 +97,8 @@ make
 ./src/programs/daemonless/ocre ps
 ```
 
-Note that this command should be run from the build directory (i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`), unless there is [another working directory](#working-directory).
+Note that this command should be run from the build directory (i.e. the directory that contains `./src/ocre/var/lib/ocre/`), unless there is [another working directory](#working-directory).
 
 The commands are the ones in the page of [`ocre`](../cli/ocre.md). Just replace `ocre` with `./src/programs/daemonless/ocre`.
 
-The build does not include any images. Download them with [`ocre pull`](../cli/ocre.md), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
+The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).

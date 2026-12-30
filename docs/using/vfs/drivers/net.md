@@ -15,6 +15,8 @@ It works on Linux, NuttX and Zephyr, with some [differences](#differences-betwee
 
 **Experimental:** the names of the files in this directory, and the text that some of them have, can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental). A connection itself works like a socket, and this does not change.
 
+The [protocol](../protocols/README.md) of this directory is [`network`](../protocols/network.md).
+
 ## Options
 
 ```
@@ -104,14 +106,15 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o fetch.wasm fetch.c
+ocre-image build -t fetch:1.0 -o fetch.tar fetch.wasm
 ```
 
-To try it, use the web server of the [first example](../README.md#the-first-example):
+Then [load the image](../README.md#the-first-example), and those of the next examples in the same way. To try it, use the web server of the [first example](../README.md#the-first-example):
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -k networking fetch.wasm 127.0.0.1:8000
+ocre run --rm -k networking fetch:1.0 127.0.0.1:8000
 ```
 
 ```
@@ -123,7 +126,7 @@ Without the network, there is no such file:
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm fetch.wasm example.com:80
+ocre run --rm fetch:1.0 example.com:80
 ```
 
 ```
@@ -135,7 +138,7 @@ If the options do not allow it, the error is another one:
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /net=net,listen fetch.wasm example.com:80
+ocre run --rm -D /net=net,listen fetch:1.0 example.com:80
 ```
 
 ```
@@ -256,15 +259,16 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o who.wasm who.c
+ocre-image build -t who:1.0 -o who.tar who.wasm
 ```
 
-The client is the program `fetch.wasm` in another container of the same device:
+The client is the image `fetch:1.0` in another container of the same device:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n who -D /net=net,listen=8080 who.wasm 8080
-ocre run --rm -D /net=net,connect fetch.wasm 127.0.0.1:8080
+ocre run -d -n who -D /net=net,listen=8080 who:1.0 8080
+ocre run --rm -D /net=net,connect fetch:1.0 127.0.0.1:8080
 ```
 
 ```
@@ -336,6 +340,7 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o query.wasm query.c
+ocre-image build -t query:1.0 -o query.tar query.wasm
 ```
 
 The next section has a server for it.
@@ -398,21 +403,22 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o echo.wasm echo.c
+ocre-image build -t echo:1.0 -o echo.tar echo.wasm
 ```
 
 <!-- run: linux, udp -->
 
 ```sh
-ocre run -d -n echo -D /net=net,udp echo.wasm 8080
-ocre run --rm -D /net=net,udp query.wasm 127.0.0.1:8080 one
-ocre run --rm -D /net=net,udp query.wasm 127.0.0.1:8080 two
+ocre run -d -n echo -D /net=net,udp echo:1.0 8080
+ocre run --rm -D /net=net,udp query:1.0 127.0.0.1:8080 one
+ocre run --rm -D /net=net,udp query:1.0 127.0.0.1:8080 two
 ```
 
 ```
 two
 ```
 
-The first `query.wasm` shows `one`. Then remove the server with `ocre rm echo`.
+The first `query:1.0` shows `one`. Then remove the server with `ocre rm echo`.
 
 ### dns: the addresses of a name
 
@@ -434,7 +440,7 @@ The file is a text with one address in each line, for IPv4 and for IPv6, in the 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -k networking show.wasm /net/dns/127.0.0.1
+ocre run --rm -k networking show:1.0 /net/dns/127.0.0.1
 ```
 
 ```
@@ -519,7 +525,7 @@ On Linux, all the containers of a daemon can be in a separate network, which has
 NetworkNamespacePath=/run/netns/devices
 ```
 
-Then this is the only network for the daemon, also for `ocre pull`.
+Then this is the only network for the daemon, also for `ocre load URL`.
 
 <!-- end -->
 

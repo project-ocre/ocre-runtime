@@ -61,7 +61,7 @@ It uses the image in the way that the documentation says:
 - `docker stop`, with containers that end by themselves and with ones that do not, and also if Docker or Podman does not wait for them.
 - Which containers start after `docker restart`, `docker kill`, and with a new OCI container on the same volume.
 - A container that is a web server, on a port that is published.
-- `ocre pull` with `https`, with a certificate that is trusted and with one that is not.
+- `ocre load` from a server with `https`, with a certificate that is trusted and with one that is not.
 - Another user, a file system that is read-only, and an image that adds other files to this one.
 
 It also needs `openssl`. The names of all the containers, volumes and images that it creates start with `ocre-img-test`, and it removes them at the end.

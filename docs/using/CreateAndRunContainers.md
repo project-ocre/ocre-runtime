@@ -27,11 +27,33 @@ cmake ..
 make
 ```
 
-The image is now the file `filesystem.wasm` in this directory.
+This compiles the program to `filesystem.wasm`, and makes the image `filesystem.tar` with it, both in this directory. The name of the image is `filesystem`.
+
+The examples use a [function for CMake](../containers/BuildingImages.md#with-cmake) for this. [Building images](../containers/BuildingImages.md) shows the other ways, for your own programs.
 
 ## Bring it to the device
 
-There are two ways: put the image there when you [build Ocre](#with-the-build), or download it [from a web server](#from-a-web-server) while Ocre runs.
+There are two ways: load the file [on the device](#load-it-on-the-device), or put the image there when you [build Ocre](#with-the-build). For an image in a registry, get [the file](Images.md#get-an-image-from-a-registry) first.
+
+### Load it on the device
+
+On Linux:
+
+```sh
+ocre load filesystem.tar
+```
+
+On a device, download the file. This is the same with NuttX and Zephyr, and it also works on Linux. A device must have a network. Start a web server on your computer, in the directory of `filesystem.tar`:
+
+```sh
+python3 -m http.server 8000
+```
+
+Then load the image. Replace `<host-ip>` with the address of your computer. A firewall on the computer must not block the port 8000:
+
+```sh
+ocre load http://<host-ip>:8000/filesystem.tar
+```
 
 ### With the build
 
@@ -42,16 +64,16 @@ On Linux, use the `OCRE_PRELOADED_IMAGES` cmake variable:
 ```sh
 mkdir build
 cd build
-cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/../ocre-sdk/generic/filesystem/build/filesystem.wasm
+cmake .. -DOCRE_PRELOADED_IMAGES=${PWD}/../ocre-sdk/generic/filesystem/build/filesystem.tar
 make
 ```
 
-This builds the library, the samples and the programs, and copies the image to the state information directory inside the build directory. There, the `ocre` program finds it, if you start it from the `build` directory, for example as `./src/programs/daemonless/ocre`.
+This builds the library, the samples and the programs, and writes the image to the state information directory inside the build directory. There, the `ocre` program finds it, if you start it from the `build` directory, for example as `./src/programs/daemonless/ocre`.
 
 For NuttX, give the image to the script that builds the [firmware sample](../building/samples/firmware.md#images-for-nuttx), with `-i`. This is for the simulator:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -i ocre-sdk/generic/filesystem/build/filesystem.wasm sim
+src/samples/firmware/nuttx/build.sh -i ocre-sdk/generic/filesystem/build/filesystem.tar sim
 ```
 
 The image is a part of the firmware, which copies it to the flash when it starts. So [flash the firmware](../building/samples/firmware.md#flash-it-with-nuttx) as usual.
@@ -59,27 +81,13 @@ The image is a part of the firmware, which copies it to the flash when it starts
 For Zephyr, use the same variable as on Linux for the [firmware sample](../building/samples/firmware.md#images-for-zephyr). This is also for the simulator:
 
 ```sh
-west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesystem.wasm
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/generic/filesystem/build/filesystem.tar
 ```
 
 The image is in the storage partition, which is not a part of the firmware. In the simulator, the build does everything. On a board, [flash both](../building/samples/firmware.md#flash-it-with-zephyr) with the file `merged.hex`:
 
 ```sh
 west flash --hex-file=build/zephyr/merged.hex
-```
-
-### From a web server
-
-This is the same on Linux, NuttX and Zephyr. A device must have a network. Start a web server on your computer, in the directory of `filesystem.wasm`:
-
-```sh
-python3 -m http.server 8000
-```
-
-Then download the image. Replace `<host-ip>` with the address of your computer. A firewall on the computer must not block the port 8000:
-
-```sh
-ocre pull http://<host-ip>:8000/filesystem.wasm
 ```
 
 ## Run it
@@ -93,7 +101,7 @@ ocre images
 Run a container with it. This one needs the [capability](../containers/WritingContainers.md#capabilities) `filesystem`, for its files:
 
 ```sh
-ocre run -k filesystem filesystem.wasm
+ocre run -k filesystem filesystem
 ```
 
-The page of [`ocre`](cli/ocre.md) has all the commands and options. To write a container, check [Writing containers](../containers/WritingContainers.md).
+[Images](Images.md) explains the names of images, and what to do if one is refused. The page of [`ocre`](cli/ocre.md) has all the commands and options. To write a container, check [Writing containers](../containers/WritingContainers.md).

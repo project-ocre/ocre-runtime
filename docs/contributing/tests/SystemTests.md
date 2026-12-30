@@ -62,7 +62,7 @@ A test program that does not finish in 300 seconds fails. Set the `OCRE_TEST_TIM
 
 The test programs share the same Ocre working directory, so `make` never runs two of them at the same time.
 
-You can also run one test program `test_*` alone. Run it from the `ocre` subdirectory of the build directory, because it looks for the images in `./src/ocre/var/lib/ocre/images/`:
+You can also run one test program `test_*` alone. Run it from the `ocre` subdirectory of the build directory, because it looks for the images in `./src/ocre/var/lib/ocre/`:
 
 ```sh
 cd ocre

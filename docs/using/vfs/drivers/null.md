@@ -11,6 +11,8 @@ It is the same on Linux, NuttX and Zephyr. On the last two, it needs `CONFIG_OCR
 
 **Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`null`](../protocols/null.md). If an image needs it, Ocre mounts this driver by itself. With a warning, the driver can also take the place of another protocol that is one file.
+
 ## Options
 
 It has none:
@@ -72,14 +74,17 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o verbose.wasm verbose.c
+ocre-image build -t verbose:1.0 -o verbose.tar verbose.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 The log is not needed here:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /var/log/app.log=null verbose.wasm
+ocre run --rm -D /var/log/app.log=null verbose:1.0
 ```
 
 ```

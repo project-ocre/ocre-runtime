@@ -40,7 +40,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 | `--allow-tcp-without-key` | Is needed for `tcp://` without `-K`. **Everybody who can reach the address gets the permissions of the daemon.** |
 | `-G GROUP` | The members of this group can also use the local sockets. By default, only the user that runs the daemon and root can |
 | `-P PID_FILE` | Writes the process ID of the daemon to this file, and removes it at the end. By default, there is none. This is for systems without systemd |
-| `-l LOG_FILE` | Appends the messages to this file, and not to the standard error. If the daemon does not start, the reason is still in the standard error. To rotate the file, rename it and send a `SIGHUP`: then the daemon creates a new one. The output of the containers is not in it, but in [`ocre logs`](ocre.md#container-logs) |
+| `-l LOG_FILE` | Appends the messages to this file, and not to the standard error. If the daemon does not start, the reason is still in the standard error. To rotate the file, rename it and send a `SIGHUP`: then the daemon creates a new one. The output of the containers is not in it, but in [`ocre logs`](ocre.md#ocre-container-logs) |
 | `-h` | Shows the options |
 
 ## Signals
@@ -52,7 +52,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 
 ## Environment
 
-The daemon downloads the images for `ocre pull`. So these are the variables of the daemon, and not the ones of who types the command. For the service, set them with `sudo systemctl edit ocred.service`.
+The daemon downloads the images for `ocre load URL`. So these are the variables of the daemon, and not the ones of whoever types the command. For the service, set them with `sudo systemctl edit ocred.service`.
 
 | Variable | What it is |
 |----------|------------|

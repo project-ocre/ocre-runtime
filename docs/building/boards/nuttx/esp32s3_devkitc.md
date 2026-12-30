@@ -13,7 +13,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | Flash, depending on the [module](#modules) | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 512 KB of internal RAM | Used by NuttX |
 | 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the [containers](#memory) |
-| Wi-Fi | For `ocre pull` and for the containers |
+| Wi-Fi | For `ocre load URL` and for the containers |
 | Bluetooth | Not used |
 | LED with colors, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
 
@@ -62,7 +62,7 @@ picocom -b 115200 /dev/ttyUSB0
 The name of the device can be different on your computer. Press Enter to see the prompt, and run a container. `ocred` is already running:
 
 ```
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 ```
 
 ## Wi-Fi
@@ -89,7 +89,7 @@ How much a container needs depends on its image. To reduce it, check [Writing co
 For a container, they are [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`. The LED can have any color. Here, it is white, and not very bright. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```
-nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 There are [two versions of the board](../zephyr/esp32s3_devkitc.md#led), and the LED is not on the same pin. NuttX itself assumes 1.0, but this firmware is for 1.1. If the LED does not light, build it for 1.0 with the option `-c src/samples/firmware/nuttx/boards/esp32s3-devkit-v1.0.conf`.
@@ -99,7 +99,7 @@ There are [two versions of the board](../zephyr/esp32s3_devkitc.md#led), and the
 A container can also use the pins of the headers that nothing else on the board needs: 1 to 18, 21, 39 to 42, 45 to 47, and the one of 38 and 48 that is not the LED. They have no [name](../../../using/vfs/drivers/gpio.md#names), so use the number. For example, with another LED on the pin 4:
 
 ```
-nsh> ocre run --rm -D /dev/led=gpio,port=gpio0,pin=4,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run --rm -D /dev/led=gpio,port=gpio0,pin=4,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 The pins 3, 45 and 46 also tell the chip how to start. So what is connected to them must not change their level while the board starts.

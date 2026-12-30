@@ -20,8 +20,10 @@ The [mini](../samples/mini.md) and [demo](../samples/demo.md) samples are such a
 ## A first container
 
 ```c
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #include <ocre/ocre.h>
 
@@ -43,7 +45,21 @@ int main(void)
 		return 1;
 	}
 
-	struct ocre_container *hello = ocre_context_create_container(ocre, "hello.wasm", NULL, false, NULL, &error);
+	int fd = open("hello.tar", O_RDONLY);
+	if (fd < 0) {
+		perror("hello.tar");
+		return 1;
+	}
+
+	rc = ocre_context_load_image(ocre, fd, "hello:1.0", NULL, &error);
+	close(fd);
+	if (rc) {
+		fprintf(stderr, "Failed to load the image: %s\n", error.text);
+		ocre_error_clear(&error);
+		return 1;
+	}
+
+	struct ocre_container *hello = ocre_context_create_container(ocre, "hello:1.0", NULL, false, NULL, &error);
 	if (!hello) {
 		fprintf(stderr, "Failed to create container: %s\n", error.text);
 		ocre_error_clear(&error);
@@ -73,10 +89,11 @@ This is what it does:
 
 1. `ocre_initialize()` prepares the library. Call it once, before everything else. `NULL` means that there is no [custom runtime engine](CustomRuntime.md).
 2. `ocre_create_context()` opens a [working directory](../../how-it-works/StateInformation.md), with the images and the files of the containers. `NULL` is the default one of the system.
-3. `ocre_context_create_container()` creates a container with the image `hello.wasm`, which must be in the `images` directory of the working directory.
-4. `ocre_container_start()` starts it. This container is not detached, so this function returns when the container has ended.
-5. `ocre_container_wait()` tells how it ended. The third argument is only to [cancel the call](#cancel-a-call-that-waits), and -1 means never.
-6. The last three functions remove the container, and release everything.
+3. `ocre_context_load_image()` stores the [image](#images) of the file `hello.tar` in the working directory, with the name `hello:1.0`. It is still there the next time, so this is only necessary once.
+4. `ocre_context_create_container()` creates a container of this image.
+5. `ocre_container_start()` starts it. This container is not detached, so this function returns when the container has ended.
+6. `ocre_container_wait()` tells how it ended. The third argument is only to [cancel the call](#cancel-a-call-that-waits), and -1 means never.
+7. The last three functions remove the container, and release everything.
 
 The arguments of `ocre_context_create_container()` after the image are:
 
@@ -92,8 +109,62 @@ The arguments of `ocre_context_create_container()` after the image are:
   };
   ```
 
-  The header `ocre/context.h` describes all the members.
+  The header `ocre/context.h` describes all the members. If the image [needs](#what-an-image-needs) something, it must be there.
 - Where to put [the reason of a failure](#why-something-failed), or `NULL`.
+
+## Images
+
+An application gets its [images](../../using/Images.md) with these functions. The function that creates a container never downloads one: if the image is not there, `ocre_context_create_container()` fails with `OCRE_ERROR_NOT_FOUND`. So your application decides when it uses the network.
+
+| Function | What it does |
+|----------|--------------|
+| `ocre_context_load_image()` | Reads images from a file descriptor, in the format of `ocre load`. It only reads forward, so this can also be a pipe or a socket |
+| `ocre_context_download_image()` | The same for a file on a web server, with http or https |
+| `ocre_context_save_image()` | Writes one or more images to a file descriptor |
+| `ocre_context_get_images()` | Calls a function for each image, with its name, digest, platform, size and date |
+| `ocre_context_inspect_image()` | Calls a function for each [field](../../using/cli/ocre.md#ocre-image-inspect) of an image, with its name and its value. So your application can show to a user what an image needs, and ask |
+| `ocre_context_tag_image()` | Gives an image another name |
+| `ocre_context_remove_image()` | Removes a name, and with the last one the image |
+| `ocre_context_prune_images()` | Removes all the images that nobody uses, as [`ocre image prune`](../../using/cli/ocre.md#ocre-image-prune), and calls a function for each one |
+
+This is how to download an image if it is not there yet:
+
+```c
+if (ocre_context_get_images(ocre, "hello:1.0", NULL, NULL, NULL)) {
+	if (ocre_context_download_image(ocre, "http://192.0.2.10/hello.tar", "hello:1.0", -1, NULL, &error)) {
+		fprintf(stderr, "Failed to download the image: %s\n", error.text);
+	}
+
+	ocre_error_clear(&error);
+}
+```
+
+- The name is the one for the image, instead of the one in the file. With `NULL`, this is the one in the file.
+- After the name, `ocre_context_download_image()` has a terminal for the progress on Linux, or -1.
+- Both functions can get a `struct ocre_image_options`. `platform` is the one of [`ocre load`](../../using/cli/ocre.md#ocre-image-load), and the function `loaded` is called for each image that was stored. `NULL` means the defaults.
+- `ocre_context_download_image()` needs one more library or option: on Linux, link `OcrePull`. On NuttX, enable `CONFIG_NETUTILS_WEBCLIENT`. On Zephyr, enable `CONFIG_OCRE_DOWNLOAD`, and link `OcrePull`. The other functions are always there.
+- If your application has its image in its own memory, write it to a file, as the [mini](../samples/mini.md) sample, or to a pipe from another thread.
+- The same image can be loaded as often as you want. What is already here is not stored twice.
+
+### What an image needs
+
+An image can [need](../../containers/ImageFormat.md#needs) a virtual file, an environment variable or a capability. Ocre compares this with your `struct ocre_container_args`:
+
+- If something required is missing, or does not fit, `ocre_context_create_container()` fails, and the text of the error has the [complete list](../../using/Images.md#what-an-image-needs).
+- To switch off a need, write its name in the list `no_needs`: `.no_needs = (const char *[]){"led", NULL}`. With `"all"`, nothing is checked, and Ocre mounts nothing by itself.
+- For the warnings, for example about something optional, give a function. Ocre calls it once for each one, before `ocre_context_create_container()` returns. Without it, you do not get them:
+
+```c
+static void show_warning(void *arg, const char *text)
+{
+	fprintf(stderr, "Warning: %s\n", text);
+}
+
+const struct ocre_container_args arguments = {
+	.devices = (const char *[]){"/dev/server=tcp_client,dst=192.168.1.7,port=5000", NULL},
+	.warning = show_warning,
+};
+```
 
 ## Why something failed
 
@@ -123,7 +194,7 @@ ocre_error_clear(&error);
 | `OCRE_ERROR_FAILED` | Everything else. The text has the reason |
 
 - You do not have to initialize the structure. Each function first empties it, without freeing anything. So call `ocre_error_clear()` before you use it again, or the text is lost.
-- After a failure, `text` is never `NULL`. It is one line, without a line feed. It can change in another version of Ocre, so a program must only look at the code.
+- After a failure, `text` is never `NULL`. It is one line, without a line feed. The only exception is an image that [needs](#what-an-image-needs) more than what you give: then there is one line for each need. The text can change in another version of Ocre, so a program must only look at the code.
 - `ocre_error_clear()` frees the text. It is also possible after a success, and more than once.
 - With `NULL` instead of the pointer, you only get the value that the function returns.
 
@@ -152,6 +223,5 @@ If `ocre_container_start_and_wait()` is cancelled, the container was started, an
 - [Containers that start again](ContainerLifetime.md), remove themselves, or stay after a restart
 - [Virtual files in the library](VirtualFiles.md), and how to [write a VFS driver](WritingDrivers.md)
 - [Custom runtime engine](CustomRuntime.md), to run something that is not WebAssembly
-- `ocre_context_pull_image()` downloads an image. On Linux, also link `OcrePull`. On NuttX, it needs `CONFIG_NETUTILS_WEBCLIENT`. On Zephyr, it needs `CONFIG_OCRE_DOWNLOAD`, and also link `OcrePull`
 
 The [design](../../how-it-works/Design.md#library-contexts-and-containers) explains the contexts, the containers and their states. All the functions are in the headers `ocre/library.h`, `ocre/context.h` and `ocre/container.h`, and in the API reference of the [rendered documentation](../../contributing/RenderDocs.md). A few of them only work on some systems, such as the ones for the logs of the containers. The comment of each function says it.

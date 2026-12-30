@@ -40,12 +40,12 @@ The commands are the same, and so is the code of the client. The main difference
 | The server crashes | The containers keep running, and the next daemon controls them | The whole device crashes |
 | After a restart | The containers are there, with their logs and exit codes | The [containers are there](../cli/ocre.md#start-at-boot), but their logs and exit codes are lost. The ones that do not start again are `CREATED` |
 | When the containers start again | Before the daemon serves the first command | 5 seconds after the server has started, by default. So there is time to remove a container that resets the device |
-| The [logs](../cli/ocre.md#container-logs) | In files | In RAM. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of each one, 4 KB by default |
+| The [logs](../cli/ocre.md#ocre-container-logs) | In files | In RAM. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of each one, 4 KB by default |
 | Who can control the containers | Root, the user that runs the daemon, and the members of a group that you choose | Everybody who can use a shell, and every program of the device. There are no users, so nothing checks who can read the source of `-v` |
 | Options to choose a daemon or a working directory | [Several](../cli/ocred.md#options) | The `ocre` command has none, because there is only one set of containers. Most of the settings are options of the build |
 | `ocre -v` | Shows the requests and the answers | Shows nothing more. The messages are where `ocred` was started, or in the log of Zephyr |
-| `ocre pull` with https | Yes | If it is enabled in the build. There are [more differences](../cli/ocre.md#differences-between-the-systems) |
-| After Ctrl-D in `ocre attach` | The container can read again | The container [cannot read more](../cli/ocre.md#container-attach) until its next start |
+| Downloads with https, which most registries need | Yes | If it is enabled in the build. There are [more differences](../cli/ocre.md#differences-between-the-systems) |
+| After Ctrl-D in `ocre attach` | The container can read again | The container [cannot read more](../cli/ocre.md#ocre-container-attach) until its next start |
 | [AOT images](../../containers/WritingContainers.md#aot-images) | They can always be stopped, killed and paused | Not always, while such a container only calculates |
 | [Virtual files](../vfs/README.md) | | There are also drivers for the pins and the registers of the board |
 
@@ -102,8 +102,8 @@ If a container is shown as `ERROR`, `ocred` writes the reason to its terminal.
 The input and the output of a command can be files and other programs, [as on Linux](daemon.md#input-and-output-of-the-containers):
 
 ```text
-nsh> ocre run cat.wasm < input.txt > output.txt
-nsh> cat input.txt | ocre run cat.wasm | ocre run count.wasm
+nsh> ocre run cat < input.txt > output.txt
+nsh> cat input.txt | ocre run cat | ocre run count
 ```
 
 Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these bugs in its shell. Our builds correct them, with [patches](../../contributing/BuildSystemNuttx.md#changes-in-nuttx). Without the patches:
@@ -142,7 +142,7 @@ With MCUmgr, there is no keyboard. So `ocre attach` and `ocre logs -f` are not p
 
 It ends the commands that wait for a container, [as on Linux](daemon.md#ctrl-c). To notice it, such a command reads all the keys after its first second. So the other keys that you type are lost, and do not go to the next command. If the command runs a container that is not detached, the container gets them.
 
-A download with `ocre pull` cannot be interrupted.
+A download with `ocre load` cannot be interrupted.
 
 ## See also
 

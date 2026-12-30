@@ -7,14 +7,14 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This is the smallest program that uses the Ocre Library: it runs a single container. It is for Linux, NuttX and Zephyr. Read it, in `src/samples/mini/main.c`, to learn how to use the library.
 
-This sample will create the image `sample.wasm` in the state information directory (`/data/ocre/images/sample.wasm` in NuttX, `/lfs/ocre/images/sample.wasm` in Zephyr) if it does not exist. Then it will execute this container, which prints a nice ASCII art.
+The program has an image inside, as the content of a `.tar` file. By default, it is the one of `hello-world`, which prints a nice ASCII art. This is what the sample does:
 
-If the file already exists, it is not replaced. So, to run a different container, delete the old file first.
+1. It writes the content to a file in the [working directory](../../how-it-works/StateInformation.md), and loads it from there with `ocre_context_load_image()`, with the name `sample`. Then it removes the file.
+2. It creates a container of the image `sample`, and runs it.
 
-It does not require the preloading of any other containers in the state information
-directory because the container, which is `hello-world.wasm` by default, is hardcoded.
+If there is already an image with the name `sample`, for example from an older version of the program, the new one replaces it.
 
-It is possible to customize what container is hardcoded and created. Check [Customization](#customization).
+It is possible to change which image is inside. Check [Customization](#customization).
 
 ## Building and running
 
@@ -55,7 +55,7 @@ Run the mini sample:
 ```
 
 Note that this command should be run from the build directory
-(i.e. the directory that contains `./src/ocre/var/lib/ocre/images/`).
+(i.e. the directory that contains `./src/ocre/var/lib/ocre/`).
 
 ### NuttX
 
@@ -113,26 +113,26 @@ If you monitor the UART or console from your Zephyr board, you should get the ex
 
 ## Customization
 
-It is possible to customize the container executed by mini sample through the `OCRE_INPUT_FILE` variable.
+The variable `OCRE_INPUT_FILE` chooses the image that the mini sample runs. It is a `.tar` file, which [`ocre-image`](../../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes from a `.wasm` file.
 
 For Linux:
 
 ```sh
-cmake .. -DOCRE_INPUT_FILE=/absolute/path/to/my_container.wasm
+cmake .. -DOCRE_INPUT_FILE=/absolute/path/to/my_image.tar
 ```
 
 For NuttX, it is a variable of the environment:
 
 ```sh
-OCRE_INPUT_FILE=/absolute/path/to/my_container.wasm src/samples/mini/nuttx/build.sh <board>
+OCRE_INPUT_FILE=/absolute/path/to/my_image.tar src/samples/mini/nuttx/build.sh <board>
 ```
 
 For Zephyr:
 
 ```sh
-west build -b <board> src/samples/mini/zephyr -- -DOCRE_INPUT_FILE=/absolute/path/to/my_container.wasm
+west build -b <board> src/samples/mini/zephyr -- -DOCRE_INPUT_FILE=/absolute/path/to/my_image.tar
 ```
 
-The path must be absolute. The sample then runs this container. If the container needs [capabilities](../../containers/WritingContainers.md#capabilities), add them to the source code of the sample.
+The path must be absolute. The sample gives the container no options. If the image [needs](../../using/Images.md#what-an-image-needs) something, the container is not created, and the sample prints what is missing. Add it to the source code of the sample.
 
 For more options of the build, check the [Linux build system](../../contributing/BuildSystemLinux.md), the [NuttX build system](../../contributing/BuildSystemNuttx.md) or the [Zephyr build system](../../contributing/BuildSystemZephyr.md).

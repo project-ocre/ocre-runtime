@@ -26,13 +26,13 @@ These options should not be changed by the user and the defaults should be used.
 
 Some relevant build-time variables are described below:
 
-- `OCRE_CONTAINER_LOG_SIZE`: Maximum size in bytes of the [logs](../using/cli/ocre.md#container-logs) of each container, in the daemon and daemonless programs. The library alone has no logs. The default is 1048576 (1 MB). With 0, there are no logs.
-- `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
+- `OCRE_CONTAINER_LOG_SIZE`: Maximum size in bytes of the [logs](../using/cli/ocre.md#ocre-container-logs) of each container, in the daemon and daemonless programs. The library alone has no logs. The default is 1048576 (1 MB). With 0, there are no logs.
+- `OCRE_INPUT_FILE`: Absolute path of the image (`.tar`) that the mini sample runs.
 - `OCRE_KEEP_CONTAINERS`: With `ON`, the Ocre Library [keeps the containers](../building/application/CustomLinuxApplication.md#containers-after-a-restart-of-your-application) of your application in the working directory. The programs do not need this.
 - `OCRE_MAN_DIR`: Directory with the [manual pages](RenderDocs.md#manual-pages), made by `docs/build_man.sh`. Only with `OCRE_SYSTEM_PATHS`. Without it, the programs are installed without manual pages.
-- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images to be added to the state information directory.
+- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images (`.tar`) to be added to the state information directory.
 - `OCRE_SBOM`: With `ON`, the target `sbom` lists everything that is in the programs, and their licenses. Check [SBOM and licenses](Sbom.md).
-- `OCRE_SDK_PRELOADED_IMAGES`: List of ocre-sdk submodule target images to be added to the state information directory.
+- `OCRE_SDK_PRELOADED_IMAGES`: List of examples of the ocre-sdk submodule, such as `hello-world`. The build makes an image of each one, with the same name, and adds it to the state information directory.
 - `OCRE_SYSTEM_PATHS`: With `ON`, the programs do not use the build directory by default. The daemon uses `/var/lib/ocre` and `/run/ocre`, and daemonless a directory in the home of each user. This is for the [packages](../using/Packages.md), which are only available with it.
 
 ### Images
@@ -42,9 +42,11 @@ By default, the build does not include any images, and needs neither the `ocre-s
 To add other images to the state information directory, for example for testing, use the variables above:
 
 ```sh
-cmake .. "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;filesystem.wasm"
+cmake .. "-DOCRE_SDK_PRELOADED_IMAGES=hello-world;filesystem"
 make
 ```
+
+The script [`ocre-image`](../containers/BuildingImages.md#with-ocre-image) of the `ocre-sdk` submodule writes them there, with its option [`--output-storage`](../using/cli/ocre-image.md#ocre-image-build). It writes the same files as `ocre load`. A `.wasm` file in `OCRE_PRELOADED_IMAGES` is an error, and the message has the command to convert it.
 
 ### State information directory
 

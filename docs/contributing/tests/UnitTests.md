@@ -36,7 +36,9 @@ If a test fails, its output is printed and the command fails. The logs have the 
 | Directory | Component | Replaced by a fake |
 | --------- | --------- | ------------------ |
 | `tests/unit/ocre` | Ocre Library: life cycle of the library, contexts and containers | The runtime engine |
+| `tests/unit/ocre/oci` | The reader of OCI images. The images in `data` were made by `data/make_images.sh` | |
 | `tests/unit/shell` | Command line: options and commands | The Ocre Library |
+| `tests/unit/oci` | Names, needs, and the format of the images, also with files that are wrong on purpose: a path with `..`, a size that is not right, the same key twice, a small file that becomes very large. Also the storage: load, save, list and remove | The connection to the daemon |
 | `tests/unit/platform` | POSIX platform. All the implementations of `ocre_platform_load_file()` run the same tests. Also the download of images, for Linux and for Zephyr, but not for NuttX | The HTTP client and TLS of Zephyr |
 | `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, the server of a control socket, and the PID file | |
 | `tests/unit/programs` | Parts of the programs. For Linux: what is kept on the disk for each container, its process, and the default working directory of daemonless. For NuttX and Zephyr: how the server executes the requests. For all of them: the errors in the client library | |
@@ -52,6 +54,18 @@ Test what the headers and the documentation define, and not how it is implemente
 - To test the lack of memory, use `fail_alloc_start()`.
 - To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test.
 - To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this.
+
+### Random data
+
+An OCI image comes from the network, so its reader also has a program that gives it random data, with [libFuzzer](https://llvm.org/docs/LibFuzzer.html). It is not a part of `run-unittests`, and needs clang. The first byte of the data chooses the parser. From the build directory:
+
+```sh
+make fuzz_oci
+mkdir corpus
+./ocre/oci/fuzz_oci -max_total_time=600 corpus
+```
+
+It stops at the first problem, prints it, and writes the data to a file. To see it again, use this file as the only argument. `corpus` keeps the data that reaches new code, for the next time.
 
 ### Known bugs
 

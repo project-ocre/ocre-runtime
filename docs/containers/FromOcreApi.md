@@ -85,12 +85,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o ticks.wasm ticks.c
+ocre-image build -t ticks:1.0 -o ticks.tar ticks.wasm
 ```
+
+Then [load the image](../using/vfs/README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/tick=timer ticks.wasm
+ocre run --rm -D /dev/tick=timer ticks:1.0
 ```
 
 ```
@@ -109,10 +112,10 @@ The page of the driver `gpio` has a [program that blinks a real LED](../using/vf
 
 ## Timers
 
-The driver is [`timer`](../using/vfs/drivers/timer.md). For example, `/dev/tick` is a timer that the program starts:
+If the image [says that it needs](BuildingImages.md#say-what-the-program-needs) `/dev/tick=timer`, no option is necessary. The driver is [`timer`](../using/vfs/drivers/timer.md). For example, `/dev/tick` is a timer that the program starts:
 
 ```sh
-ocre run -D /dev/tick=timer my-image.wasm
+ocre run -D /dev/tick=timer my-image
 ```
 
 | With `ocre:api` | With virtual files |
@@ -131,7 +134,7 @@ ocre run -D /dev/tick=timer my-image.wasm
 The driver is [`gpio`](../using/vfs/drivers/gpio.md). For example, a LED and a button that have a name in the board:
 
 ```sh
-ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/button=gpio,name=sw0,edge=both my-image.wasm
+ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/button=gpio,name=sw0,edge=both my-image
 ```
 
 Each pin is a directory. The program uses the files in it, such as `/dev/led/value`.
@@ -153,7 +156,7 @@ Each pin is a directory. The program uses the files in it, such as `/dev/led/val
 The driver is [`messages`](../using/vfs/drivers/messages.md). For example, a container that can use all the topics:
 
 ```sh
-ocre run -D /dev/bus=messages my-image.wasm
+ocre run -D /dev/bus=messages my-image
 ```
 
 | With `ocre:api` | With virtual files |

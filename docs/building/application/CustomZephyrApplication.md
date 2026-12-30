@@ -56,7 +56,7 @@ Include `<ocre/ocre.h>`, and call the functions of the library. [Ocre Library](O
 
 The `ocre` command line is also a part of the module, for the [monolithic mode](../../using/modes/monolithic.md). [Below](#the-ocre-command) is how to add it.
 
-The images have to be in the `images` directory of the [working directory](../../how-it-works/StateInformation.md). The build can [put them there](../../contributing/BuildSystemZephyr.md#build-time-variables), or your application downloads them. To download images, also link `OcrePull`.
+The build can put [images](OcreLibrary.md#images) into the storage partition, with these [variables](../../contributing/BuildSystemZephyr.md#build-time-variables). Or your application gets them from a file or its own memory with `ocre_context_load_image()`, or from a web server with `ocre_context_download_image()`. For the second one, also link `OcrePull`.
 
 ## The ocre command
 

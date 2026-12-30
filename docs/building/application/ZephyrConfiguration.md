@@ -49,8 +49,9 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#zephyr), with an option for each driver. Without it, a container that needs them is not created | None. Use the option `-D` |
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
-| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()`, to download images with http. Link the application to `OcrePull` | None |
+| `CONFIG_OCRE_DOWNLOAD` | `ocre_context_download_image()`, to download images with http. Link the application to `OcrePull` | None |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None |
+| `CONFIG_OCRE_IMAGE_GZIP` | [Images](#images) that are compressed with gzip. It is enabled by default | None |
 
 [Writing containers](../../containers/WritingContainers.md#capabilities) explains what each capability gives.
 
@@ -135,9 +136,23 @@ Zephyr enables IPv6 by default together with `CONFIG_NETWORKING`, but not IPv4. 
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The application has to do it, for example with `CONFIG_NET_DHCPV4`. Ocre does not wait for the network either. The `firmware` sample has a complete example, with larger stacks and buffers for the network.
 
+### Images
+
+The code that reads an [image](../../using/Images.md) is always in the firmware. These parts are options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
+| `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs 4 to 5 KB of flash, and 41 KB of the memory for the containers while an image is loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
+
+While an image is loaded, Ocre also needs about 5 KB of memory, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB. All of it is in the [external RAM](#external-ram), if there is one.
+
+```sh
+```
+
 ### Downloads with https
 
-By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. It needs `CONFIG_OCRE_DOWNLOAD`, which `CONFIG_OCRE_SHELL` enables, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
+By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, they also support https. It needs `CONFIG_OCRE_DOWNLOAD`, which `CONFIG_OCRE_SHELL` enables, and the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre.
 
 This has a cost. For the `firmware` sample, it is about:
 
@@ -259,16 +274,16 @@ These numbers were measured with Zephyr 4.5.1 on `mps2/an521/cpu0`, which is an 
 | What | Memory | Area |
 |------|--------|------|
 | Ocre, with one context and no containers | 1.8 KB | C library heap |
-| Each container that was created | About 3 to 4 times the size of the image file. For example, 54 KB for an image of 17 KB, and 125 KB for one of 37 KB | C library heap |
+| Each container that was created | About 3 to 4 times the size of the program. For example, 54 KB for a program of 17 KB, and 125 KB for one of 37 KB. `ocre image inspect` shows the size | C library heap |
 | Each container that is running, in addition | The memory of the container, plus about 18 KB | C library heap |
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` | C library heap |
 | Each container that is running, in addition | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 | The largest number of `ocre` commands that ran at the same time, for each one | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` | System heap |
 | The [threads](#threads) that the containers can create | `CONFIG_OCRE_CONTAINER_THREADS` times `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE` and 184 bytes | Static RAM of the firmware |
 
-A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack. The stack of the last container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
+A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#ocre-container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack. The stack of the last container that has removed itself (`--rm`) is freed when Ocre is used the next time, for example by any `ocre` command about containers.
 
-The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
+The program is in RAM until the container is removed, not only while it runs. If two containers use the same image, it is there twice.
 
 To reduce the memory of a container, check [Writing containers](../../containers/WritingContainers.md#memory).
 
@@ -391,8 +406,8 @@ The commands say why they fail, and in your own application, the [last parameter
 | `The certificate of ... is not trusted` | The certificate authority of the server is not one of the [trusted certificates](#trusted-certificates) |
 | `The certificate of the server is not for ...` | The URL must have one of the names in the certificate. An IP address only works if it is there |
 | `The certificate of ... has expired, or is not valid yet` | Also possible if the [clock](#expired-certificates) is not set |
-| `Too many redirections`, or `The URL of the redirection is too long` | Use the URL where the file really is. The [limits](../../using/cli/ocre.md#differences-between-the-systems) are fixed |
-| `The server redirects from https to http` | This is never allowed. Use the http URL directly, if you trust the network |
+| `Too many redirections`, or `The URL of the redirection is too long` | For `ocre load`, use the URL where the file really is. The [limits](../../using/cli/ocre.md#differences-between-the-systems) are fixed |
+| `The server redirects from https to http` | This is never allowed. For `ocre load`, use the http URL directly, if you trust the network |
 | `The TLS handshake with ... failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
 | There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](../../contributing/BuildSystemZephyr.md#mergedhex) |
 

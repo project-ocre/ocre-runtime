@@ -1,0 +1,168 @@
+<!-- @copyright Copyright (c) contributors to Project Ocre,
+which has been established as Project Ocre a Series of LF Projects, LLC
+
+SPDX-License-Identifier: Apache-2.0 -->
+
+# Differences from Podman and Docker
+
+This page is for anyone who knows Podman or Docker. It has everything that is different in Ocre: the images, the files, the commands, and the reason if it is not clear. Everything that is not here works as you know it.
+
+The tables say `Podman` for both, except where Docker does something else.
+
+## In short
+
+- The images have the same format. But the program in them is WebAssembly, and not a program for Linux.
+- The files of an image are not a system: there is no shell, no `/bin` and no `/etc`. An image has one program.
+- An image can say what it [needs](Images.md#what-an-image-needs). Ocre checks this before the container is created.
+- A container has nothing from outside: no network, no files and no environment of the host, until you give it.
+- Ocre never completes a name with a registry.
+- Ocre does not download from a registry yet. [Another program](Images.md#get-an-image-from-a-registry) does this.
+
+## What an image can contain
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| Platform | `linux/amd64`, `linux/arm64` and others | `wasip1/wasm`, `wasip1/wasm/lime1`, and [compiled programs](../containers/ImageFormat.md#aot) for the processor. `linux/...` is refused | Build the program for `wasip1/wasm` |
+| A component (WASI preview 2) | `crun` decides | Refused | Build a module, with the target `wasm32-wasip1` |
+| An image of `FROM alpine` or another system | Usual | Refused, because its platform is `linux/...` and its program is not WebAssembly | Use `FROM scratch` |
+| Programs in an image | Any number, and one can start another one | Any number, but only the one of `ENTRYPOINT` or `CMD` runs | Make an image for each program |
+| Other files in an image | Yes | Yes, at most 4096 on Linux and 256 on a board | |
+| Layers with zstd | Yes | Refused | `compression=gzip`, or `uncompressed` for boards |
+| Layers with gzip | Usual | Yes. On a board, they need more memory, and cannot be saved | `compression=uncompressed` |
+| Wasm OCI Artifact, as from `wkg` or `oras` | `podman load` refuses it | Yes, without settings | |
+| Entrypoint without brackets, `ENTRYPOINT hello` | Runs with `/bin/sh -c` | Refused, because there is no shell | `ENTRYPOINT ["/hello.wasm"]` |
+| Size | No limit for the config | [Limits](../containers/ImageFormat.md#limits) for everything | |
+
+## Settings of an image
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| `CMD` and arguments of `run` | The arguments replace `CMD`. Without `ENTRYPOINT`, the first one is the program | The arguments replace `CMD`. Without `ENTRYPOINT`, they are an error | Use `ENTRYPOINT` for the program |
+| `ENTRYPOINT` | `--entrypoint` replaces it | There is no such option | Make an image for each program |
+| A program without a `/` | Looked for in the directories of `PATH` | It is relative to `WORKDIR` | Write the complete path |
+| `ENV` | `-e` replaces it | The same | |
+| `-e NAME` without a value | Takes it from the host | An error. It must be `-e NAME=VALUE` | `-e NAME="$NAME"` |
+| Variables that the engine adds | `HOME`, `HOSTNAME`, `container` and others | None | |
+| `argv[0]` | The first word of `ENTRYPOINT` | The same | |
+| `WORKDIR` | The current directory of the program | Only used to find the program. If it is not `/`, there is a warning | Use absolute paths in the program |
+| `USER`, `--user` | The user in the container | Ignored in the image. There is no option, because WASI has no users | |
+| `STOPSIGNAL` | Any signal | Only `SIGTERM`. Another one gives a warning | |
+| `EXPOSE` | Information, and the ports for `-P` | Only information. There is no `-P` | |
+| `HEALTHCHECK` | Runs a command in the container | Ignored, because only one program can run in it | |
+| `ONBUILD` | Used by the next build | Ignored | |
+
+## Files and volumes
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| Files of the image | The container can change them. The changes are lost with the container | Read-only. A write fails with `EROFS` | `VOLUME`, with `-v` or `-k filesystem` |
+| Files that are not in the image | The container can write everywhere | Nothing can be written | `-v`, or `-k filesystem` for its own directory |
+| Links in the image | Yes | Yes, at most 8 one after the other | |
+| Devices and named pipes in the image | Yes | Refused | [Drivers](vfs/README.md) |
+| `VOLUME /data` with `-v NAME:/data` | A new volume gets a copy of the files of the image | The same | |
+| `VOLUME /data` without `-v` | Creates a volume without a name | Creates nothing. There is a warning, and `/data` is read-only | `-v NAME:/data` |
+| `VOLUME /data` with `-k filesystem` | There is no such option | Its own copy for the container, which is deleted with it | |
+| `-v NAME:/web` without `VOLUME /web` | A new volume gets a copy of the files of the image | It stays empty | Add `VOLUME /web` to the image |
+| `-v` on `/` | Not allowed | The same | [`-D /=bind,src=...`](vfs/drivers/bind.md) |
+| `-v /srv/data:/data`, and `/srv/data` does not exist | Podman: an error. Docker: creates it | An error | Create it first |
+| Options of `-v` | `ro`, `rw`, `z`, `Z`, `U` and others | Only `ro` | |
+| Owner and permissions | In the image and in the volumes | A container does not see them. On Linux, the user of Ocre must have the permission | [Mount a directory](Packages.md#mount-a-directory) |
+| `--device /dev/...` | Gives a device | There is no such option | `-v /dev/ttyUSB0:/dev/device`, or a [driver](vfs/README.md) |
+| `--tmpfs` | A directory in the memory | There is no such option | `-k filesystem` with `--rm` |
+| `cp`, `diff`, `commit`, `export` | Yes | They do not exist | Use a volume |
+
+## Network
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| Network without any option | Its own network | None | The [drivers](vfs/README.md#the-drivers) for one server or one port, or `-k networking` |
+| `-p 8080:80` | Gives a port of the host to the container | There is no such option. The container uses the ports of the device directly | `-D /net/web=tcp_server,port=8080`. In the program, open this path |
+| `--network`, and names of other containers | Yes | They do not exist | [`stream`](vfs/drivers/stream.md) and [`pipe`](vfs/drivers/pipe.md) connect containers without a network |
+
+## What only Ocre has
+
+| | Ocre | The same image in Podman |
+|---|---|---|
+| Needs, in the labels `org.project-ocre.need.*` | Checked when the container is created. If something required is missing, or [does not fit](Images.md#if-the-driver-does-not-fit), it is not created | They are only labels, so nothing is checked |
+| `--no-need NAME` | Switches a need off | An error, because the option does not exist |
+| [Automatic mounts](../containers/ImageFormat.md#automatic-mounts) of `null`, `random`, `timer` and `timerfd` | The files are there without an option | They do not exist, except `/dev/null` and `/dev/random` |
+| `-D`, for virtual files such as a timer, a pin or a server | [Drivers](vfs/README.md#the-drivers) | They do not exist |
+| The runtime engine, in the label `org.project-ocre.runtime` and with `-r` | Chooses the engine in Ocre | Only a label. `--runtime` chooses another program, such as `crun-wasm` |
+
+## Names
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| `run hello`, and there is no such image | Docker: downloads `docker.io/library/hello`. Podman: asks, or looks in a list of registries | An error, with an explanation | Load the image first |
+| `docker.io/hello` | The same as `docker.io/library/hello` | Refused, and the message has the right name | `docker.io/library/hello` |
+| The name of an image that was built or loaded as `hello:1.0` | Podman: `localhost/hello:1.0`. Docker: `docker.io/library/hello:1.0` in its files | `hello:1.0`. The two others are found too, if they are here | |
+| An image that `ocre-image` or `ocre save` has written with the name `hello:1.0` | Podman: `localhost/hello:1.0`. Docker: loads it, but does not find it | `hello:1.0` | For Docker, use a full name |
+| A name without a tag | `latest` | The same | |
+| `localhost/hello` | A local name in Podman | The same | |
+| ID of an image | The digest of its config | There is none. [The digest of the image](Images.md#use-a-digest) takes its place | `sha256:` and at least 12 digits |
+
+## Commands
+
+These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `ps`, `rm`, `logs`, `attach`, `images`, `load`, `save`, `volume ls` and `volume rm`.
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| `run --name NAME` | The name of the container | `-n NAME` | |
+| `run -it` | A terminal in the container | There is no `-t`. Without `-d`, a container always has the input of the command | |
+| `run -d -i` | Keeps the input open | The same | |
+| `ps` | Only the containers that run. `-a` shows all of them | Always all of them. There is no `-a` | |
+| `rm -f` | Kills the container first | There is no `-f` | `ocre kill`, then `ocre rm` |
+| `rmi` | Removes an image | `ocre image rm` | |
+| `tag` | Gives an image another name | `ocre image tag` | |
+| `inspect` | A container or an image, as JSON | `ocre image inspect`, as text. There is none for a container | `-f FIELD` prints one field |
+| `ps --format`, `images --format` | A template | There is no such option | [`--porcelain`](cli/ocre.md#output-for-programs) |
+| `images -q` | Prints the IDs | Prints the names, or the digest if an image has none | |
+| `build` | Builds an image | There is no such command | [`ocre-image build`](cli/ocre-image.md), or `podman build` |
+| `pull` | Downloads an image from a registry | There is no such command yet, and `run` and `create` do not download either | [Get the image as a file](Images.md#get-an-image-from-a-registry), then `ocre load` |
+| `login`, `logout` | For a registry | They do not exist | The ones of the program that downloads |
+| `push` | Sends an image to a registry | There is no such command | [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `podman push` |
+| `exec` | Runs another program in the container | There is no such command, because an image has only one program | |
+| `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |
+| `volume create` | Creates a volume | There is no such command. `-v NAME:/PATH` creates it | |
+| `image prune` | `-a` also removes the images with a name. It asks before | The same, but it does not ask. `-n` only shows what it would remove | |
+| `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same | |
+| `--memory`, `--cpus` and other limits | Yes | They do not exist | The [program itself](../containers/WritingContainers.md#memory) can have a maximum memory |
+
+### Load and save
+
+| | Podman | Ocre | What to do |
+|---|---|---|---|
+| `load` for another platform | There is no such option | `--platform`. There is only one platform of an image at a time | |
+| `load` from a URL | Podman: with `-i URL`. Docker: not possible | `ocre load URL`, with http and https | |
+| `load` of a file with a layer that is not compressed | Yes | The same | |
+| `load` of the older format of `docker save` | Yes | Refused | `podman save --format oci-archive`, or Docker 25 and later |
+| `load` of a file with several platforms | Podman: an error. `podman pull oci-archive:FILE:TAG` can do it | Stores the one that this Ocre runs | |
+| `load -t NAME` | It does not exist | The name for the image | |
+| `save` in the format of OCI | Podman: only with `--format oci-archive` | Always | |
+| The digest after `save` | Podman: another one, except with `--uncompressed` for an image that is not compressed. Docker: the same | Always the same. On a board, an image that was compressed cannot be saved | `compression=uncompressed` |
+
+## Signatures
+
+Ocre does not check signatures yet, and `ocre save` does not keep them. If you need them, check the image with another program, such as `cosign`, before you load it.
+
+## Run the same image in both
+
+The image from [Building images](../containers/BuildingImages.md#convert-a-compiled-wasm-file) runs in both. This is with Podman 6.2, and the package `crun-wasm` of Fedora:
+
+```sh
+ocre load hello.tar
+ocre run --rm hello:1.0
+
+podman load -i hello.tar
+podman run --rm --annotation run.oci.handler=wasm localhost/hello:1.0
+```
+
+- Podman gives a warning, because the platform is not the one of the computer.
+- **Without the annotation, Podman tries to run the file as a program for Linux,** and fails with `Exec format error`. The list of Podman has only the older names, such as `wasi/wasm`. To add the new one, write this into `/etc/containers/containers.conf`. Then the annotation is not needed:
+
+  ```toml
+  [engine.platform_to_oci_runtime]
+  "wasip1/wasm" = "crun-wasm"
+  ```
+
+- A container that needs a [virtual file](vfs/README.md), such as a timer, starts, but does not find it. Give it a usual file or directory in the same path with `-v`.

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Building for Linux
 
-This page is for those who want to build Ocre for Linux from its source code. It explains which tools you need, and how to build and run the library, the samples and the programs. To only use Ocre, [install a package](../using/Packages.md), or use the [OCI image](../using/OciImage.md) with Docker or Podman.
+This page is for those who want to build Ocre for Linux from its source code. It explains which tools you need, and how to build and run the library, the samples and the programs. To only use Ocre, [install a package](../using/Packages.md), or run [Ocre in Docker or Podman](../using/OciImage.md).
 
 The same page for the other systems is the one for [NuttX](Nuttx.md) and for [Zephyr](Zephyr.md).
 
@@ -136,10 +136,10 @@ The working directory should be the `build` directory. `ocre_demo` requires the 
 
 For more information about the `demo` sample, refer to the [demo sample documentation](samples/demo.md).
 
-To run a container from the command line, download its image first with `ocre pull`, or use one of the images of the demo, which are there after `make ocre_demo`. From the `build` directory, execute:
+To run a container from the command line, [load its image](../using/Images.md#load-an-image-from-a-file) first, or use one of the images of the demo, which are there after `make ocre_demo`. From the `build` directory, execute:
 
 ```sh
-./src/programs/daemonless/ocre run hello-world.wasm
+./src/programs/daemonless/ocre run hello-world
 ```
 
 The page of [`ocre`](../using/cli/ocre.md) has all the commands.

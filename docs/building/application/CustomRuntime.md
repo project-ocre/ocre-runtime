@@ -17,7 +17,7 @@ It only works in your own application, with the [Ocre Library](OcreLibrary.md). 
 
 ## The sample
 
-The sample in `src/samples/custom-runtime` is a complete runtime engine, in a little more than 200 lines. Its images are text files with one command per line:
+The sample in `src/samples/custom-runtime` is a complete runtime engine, in a little more than 200 lines. Its programs are text files with one command per line, and each one is in an [image](#the-image):
 
 ```text
 echo Hello from a script!
@@ -38,9 +38,9 @@ Between the messages of Ocre, it prints:
 
 ```text
 Hello from a script!
-hello.script: exit code 3
+hello: exit code 3
 Sleeping...
-forever.script: terminated by signal 9
+forever: terminated by signal 9
 ```
 
 ## Register and select it
@@ -56,11 +56,13 @@ struct ocre_context *context = ocre_create_context(NULL, NULL);
 
 const struct ocre_container_args arguments = {.runtime = "sample/script"};
 
-struct ocre_container *container = ocre_context_create_container(context, "hello.script", NULL, true, &arguments, NULL);
+struct ocre_container *container = ocre_context_create_container(context, "hello", NULL, true, &arguments, NULL);
 ```
 
 - `wamr/wasip1` is always registered too, and it is the first one.
-- If the name of the runtime engine is `NULL`, Ocre always uses `wamr/wasip1`. It does not look at the image.
+- If the name of the runtime engine is `NULL`, Ocre [chooses one for the image](../../containers/ImageFormat.md#the-runtime-engine): the one that the image names, or the first one that runs its platform. For this, an engine has the member [`platforms`](#platforms).
+- If you give the name, or the image has it, Ocre does not check the platform and the content of the program. The engine decides if it can run it.
+- The container keeps its engine. Another order in a later version of your application only changes the new containers.
 - The array can be temporary, but each `struct ocre_runtime_vtable` must be valid until `ocre_deinitialize()` returns. Ocre keeps a pointer to it.
 
 The option `-r` of the `ocre` [command line](../../using/cli/ocre.md) also selects the runtime engine. This only makes sense in the [monolithic mode](../../using/modes/monolithic.md) on Zephyr, where your application runs the containers of the command.
@@ -76,13 +78,50 @@ The name can be any string. If two runtime engines have the same name, `ocre_ini
 
 Use the name of your engine or of your company as the first part, such as `mycompany/engine`.
 
+### Platforms
+
+These two members of `struct ocre_runtime_vtable` say what the engine can run. Both are optional:
+
+| Member | Meaning |
+|--------|---------|
+| `platforms` | The [platforms](../../containers/ImageFormat.md#platform) of the images that it runs, the best one first, and `NULL` at the end. If it is `NULL`, Ocre never chooses this engine by itself: it needs its name |
+| `aot` | The format of the compiled programs that it runs, such as `wamr-6`. It is compared with the label [`org.project-ocre.aot`](../../containers/ImageFormat.md#aot). If it is `NULL`, it runs none |
+
+For example, for a second engine for WebAssembly:
+
+```c
+static const char *const platforms[] = {"wasip1/wasm/lime1", "wasip1/wasm", NULL};
+```
+
+With `wasip1/wasm`, the engine runs every module for WASI preview 1. If there are several such engines, the first one that was registered wins, and this is `wamr/wasip1`. So the user, or the image, has to give the name of the other one.
+
 ## The image
 
-Ocre does not open the image. It only makes the path, which is `images/NAME` in the [working directory](../../how-it-works/StateInformation.md), and gives it to the runtime engine. So the format of the file is up to you.
+The program is in an [OCI image](../../containers/ImageFormat.md), as for the built-in engine. It does not have to be WebAssembly, so give it a platform of your own, and the name of the engine. `ocre-image` only takes WebAssembly, so use a [Containerfile](../../containers/BuildingImages.md#with-a-containerfile). This is the one for a script of the sample:
 
-Ocre does not check if the file exists either. If the runtime engine cannot open it, `create()` must fail. Only it knows this, so it also [tells the user](#tell-the-user-what-is-wrong).
+```dockerfile
+FROM scratch
+COPY hello.script /
+ENTRYPOINT ["/hello.script"]
+LABEL org.project-ocre.runtime="sample/script"
+```
 
-The name of the image can only have lowercase letters, digits, `_`, `-` and `.`, and cannot start with `.` or `-`.
+```sh
+docker buildx build --platform sample/script --provenance=false \
+    --output type=oci,dest=hello.tar,compression=uncompressed .
+ocre load -t hello hello.tar
+```
+
+The label with the name of the engine is why `-r` is not necessary to run it. An Ocre without this engine refuses the image, and says which one is missing.
+
+Ocre reads the image, checks its digest, and gives the engine the place of the program:
+
+- It is a part of a larger file, because the layer stays a tar file. It begins at the byte `img_offset` of the file `img_path`, and has `img_size` bytes. The offset is a multiple of 512.
+- The file does not change while the container exists. Open it only for reading.
+- If the image has [other files](../../containers/ImageFormat.md#files-of-an-image), your engine does not get them, because only the built-in one can serve them. Whoever creates the container gets a warning. The copy in a volume works with every engine.
+- Ocre only checks the first bytes of the program for its own platforms. Yours can have any content, so do not trust it.
+
+If the program is not valid, `create()` must fail, and [tell the user](#tell-the-user-what-is-wrong) why.
 
 ## The functions
 
@@ -134,26 +173,31 @@ The thread of `thread_execute()` has a stack of about 256 KB on Linux, of `CONFI
 | Member | Meaning | Can be `NULL` |
 |--------|---------|---------------|
 | `container_id` | Name of the container | No |
-| `img_path` | Path of the image. If the working directory is relative, as the default one on Linux, this is relative too | No |
+| `img_path` | Path of the file with the [program](#the-image). If the working directory is relative, as the default one on Linux, this is relative too | No |
+| `img_offset` | Where the program begins in this file, in bytes | It can be 0 |
+| `img_size` | Size of the program in bytes, or 0 for everything after `img_offset` | It can be 0 |
+| `image` | Name of the image, for messages | Yes |
+| `program` | The path of the program in the image, such as `/hello.wasm`, for `argv[0]` | Yes |
 | `context_workdir` | [Working directory of the context](#the-context). If you do not need it, ignore it | No |
 | `capabilities` | [What the container is allowed to use](#capabilities) | Yes |
-| `argv` | Arguments, without the name of the program | Yes |
-| `envp` | Environment variables, as `NAME=value` | Yes |
+| `argv` | Arguments, without the name of the program. The default ones of the image, if the user gave none | Yes |
+| `envp` | Environment variables, as `NAME=value`, with the ones of the image | Yes |
 | `devices` | [Files and directories](#files-and-directories) for the container | Yes |
+| `image_files`, `check_files`, `check_files_arg` | Only for the built-in runtime engine. [Ignore them](#files-and-directories) | Yes |
 | `shared_heap`, `shared_heap_size` | [Memory](#shared-heap) in common with other containers | Yes, and the size is then 0 |
 | `error` | [Why it failed](#tell-the-user-what-is-wrong) | Yes |
 | `stdout_fd`, `stderr_fd` | File descriptors for the output. The one for the input is an argument of [`thread_execute()`](#run-a-container) | Never negative |
 
 The lists end with `NULL`. A list can also be there, but be empty.
 
-Ocre sets all the members. If you call the `create()` of another runtime engine yourself, only `img_path` must be there. For the other members, zero is a good default: no list, no memory, and the standard streams of the program. A later version of Ocre can add members, and zero then means the same as before.
+Ocre sets all the members. If you call the `create()` of another runtime engine yourself, only `img_path` and `img_size` must be there. For the other members, zero is a good default: no list, no memory, and the standard streams of the program. A later version of Ocre can add members, and zero then means the same as before.
 
 **Most of these pointers are only valid until `create()` returns**, and so is the structure. Copy what you need later:
 
 | Valid until | Members |
 |-------------|---------|
-| `create()` returns | The structure, `container_id`, `img_path`, `context_workdir`, `capabilities`, `devices`, `error` |
-| `destroy()` returns | `argv`, `envp`, `shared_heap` |
+| `create()` returns | The structure, `container_id`, `img_path`, `image`, `context_workdir`, `capabilities`, `devices`, `check_files`, `check_files_arg`, `error` |
+| `destroy()` returns | `program`, `argv`, `envp`, `shared_heap` |
 
 ### Tell the user what is wrong
 
@@ -163,15 +207,15 @@ If `create()` fails, set the reason with `ocre_error_set()` before it returns `N
 FILE *script = fopen(args->img_path, "r");
 
 if (!script) {
-	const int code = errno == ENOENT ? OCRE_ERROR_NOT_FOUND : OCRE_ERROR_FAILED;
-
-	ocre_error_set(args->error, code, "Cannot open the script: %s", strerror(errno));
+	ocre_error_set(args->error, OCRE_ERROR_FAILED, "Cannot open the script: %s", strerror(errno));
 	return NULL;
 }
+
+fseek(script, args->img_offset, SEEK_SET);
 ```
 
 - The format is the one of `printf()`. Write one sentence for the user, without a line feed.
-- The code is for programs. Use `OCRE_ERROR_NOT_FOUND` if there is no such image, and `OCRE_ERROR_FAILED` for everything else.
+- The code is for programs. Use `OCRE_ERROR_FAILED`, except if something that the user named does not exist: this is `OCRE_ERROR_NOT_FOUND`.
 - `args->error` can be `NULL`, and `ocre_error_set()` accepts this.
 - The first reason stays. So the function that finds the problem sets it, and the ones that call it can still set a more general one.
 - Do not write the same to the log. Ocre does it, at the level for debugging.
@@ -203,10 +247,13 @@ Everything that the container can open is in `devices`. Each one is `PATH=DRIVER
 | A mount, `SOURCE:PATH` | `PATH=bind,src=SOURCE`. The source is a directory, a file or a device, and an absolute path. If it is a volume, this is its directory |
 | A mount, `SOURCE:PATH:ro` | `PATH=bind,src=SOURCE,ro`. The container must not change anything there |
 | A virtual file | The same text, only the path can be written in another way |
+| Each file or directory at the top of the image, if it has more than the program | `PATH=image,src=NAME`. Only the built-in runtime engine can read them |
 
 - Ocre checks that each path is only there once. It is absolute, without `.`, `..` and repeated `/`.
 - In a path and in a value, there is a `\` before each `=`, `,` and `\`.
 - Ocre checks that the source of each `bind` exists when the container is created. It does not check it again later, and not for a container that was [kept](../../how-it-works/StateInformation.md#ocre-library) and is loaded again. So the source can be gone when `thread_execute()` runs. Ocre does not check if the VFS driver exists.
+
+The images for your engine can have [needs](../../containers/ImageFormat.md#needs) too. Ocre checks if the option or the mount is there. An automatic mount is also in this list, for example `/dev/tick=timer`. If a driver serves the right protocol is only checked by an engine that uses the drivers of Ocre, with `check_files`.
 
 A custom runtime engine cannot use the VFS drivers of Ocre: the interface for this is not public, because it still follows what the built-in runtime engine needs. So a custom runtime engine has to serve by itself the devices that its containers can have, such as the directories of `bind`.
 

@@ -90,7 +90,7 @@ If this works, the Ocre Library can be built together with your application. The
 
 ## Use Ocre from your application
 
-Replace `main.c` with the [example of the Ocre Library](OcreLibrary.md#a-first-container), which is explained there. Use another working directory, so that the images are easy to find:
+Replace `main.c` with the [example of the Ocre Library](OcreLibrary.md#a-first-container), which is explained there. Use another working directory, so that it does not depend on where you start the application:
 
 ```c
 	struct ocre_context *ocre = ocre_create_context("/tmp/ocre", NULL);
@@ -98,11 +98,10 @@ Replace `main.c` with the [example of the Ocre Library](OcreLibrary.md#a-first-c
 
 Build again, by running `make` in the build directory.
 
-The images are in the `images` directory of the working directory. Create it, and copy the image of the mini sample to it, with the name `hello.wasm`. From the build directory:
+The example loads the image from the file `hello.tar` in the current directory. The image of the mini sample is such a file. In the build directory:
 
 ```sh
-mkdir -p /tmp/ocre/images
-cp ../ocre-runtime/src/samples/mini/hello-world.wasm /tmp/ocre/images/hello.wasm
+cp ../ocre-runtime/src/samples/mini/hello-world.tar hello.tar
 ```
 
 Now you can run your application:
@@ -111,7 +110,7 @@ Now you can run your application:
 ./app
 ```
 
-It runs the `hello.wasm` container, and then prints its exit code. To use your own image, check [Create and run containers](../../using/CreateAndRunContainers.md).
+It runs a container of the image `hello:1.0`, and then prints its exit code. For your own program, check [Building images](../../containers/BuildingImages.md).
 
 ## Containers after a restart of your application
 

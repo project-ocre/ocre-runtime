@@ -3,9 +3,13 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
 
-# OCI image
+# Ocre in Docker and Podman
 
-This page is for who wants to use Ocre with Docker, Podman or another program that runs OCI containers. The OCI image has Ocre ready to use. It is good to try it, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
+This page is for anyone who wants to run Ocre itself in a container of Docker, Podman or another program that runs OCI containers. There is an OCI image for this, with Ocre ready to use.
+
+**This page is not about the images that Ocre runs.** They are OCI images too, but with a WebAssembly program: check [Images](Images.md).
+
+The image of this page is good to try Ocre, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
 
 On a small device, [install a package](Packages.md) instead. Then nothing else is necessary.
 
@@ -33,7 +37,7 @@ There are two kinds of containers here. This one is the OCI container, and it ha
 docker exec ocre ocre ps
 ```
 
-There are no programs in it yet. Write one in the file `hello.c`:
+Write a first program, in the file `hello.c`:
 
 ```c
 #include <stdio.h>
@@ -45,16 +49,17 @@ int main(void)
 }
 ```
 
-Compile it, for example with the OCI image of the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), copy it to Ocre and run it:
+Compile it, for example with the OCI image of the [WASI SDK](https://github.com/WebAssembly/wasi-sdk). Then make an [image](../containers/BuildingImages.md#with-ocre-image) of it, give it to Ocre, and run it:
 
 ```sh
 docker run --rm -v "$PWD:/work:z" -w /work ghcr.io/webassembly/wasi-sdk:wasi-sdk-29 \
     /opt/wasi-sdk/bin/clang -Os -o hello.wasm hello.c
-docker cp hello.wasm ocre:/var/lib/ocre/images/
-docker exec ocre ocre run hello.wasm
+ocre-image build -t hello:1.0 -o hello.tar hello.wasm
+docker exec -i ocre ocre load < hello.tar
+docker exec ocre ocre run hello:1.0
 ```
 
-If the program is on a web server, download it with `docker exec ocre ocre pull https://example.com/hello.wasm` instead. For a web server on your own computer, the address is `host.docker.internal` in Docker Desktop, and `host.containers.internal` in Podman.
+With `ocre load URL`, the image is downloaded by Ocre, and not by Docker. For a web server on your own computer, the address is `host.docker.internal` in Docker Desktop, and `host.containers.internal` in Podman.
 
 To remove everything, also the containers of Ocre:
 
@@ -70,7 +75,7 @@ With an alias, the commands are the same as in the rest of the documentation:
 
 ```sh
 alias ocre="docker exec -i ocre ocre"
-ocre run -d -n web --restart always web.wasm
+ocre run -d -n web --restart always ghcr.io/user/web:1.0
 ocre logs web
 ```
 
@@ -104,7 +109,7 @@ ocre -H ~/ocre/run/ocre.sock ps
 - **The user must be the same.** `ocre` only trusts a daemon that runs as your own user, or as root. This is why there is `--user`, and why the state is in a directory of yours. With Podman without root, use `--userns keep-id:uid=1000,gid=1000` instead of `--user`.
 - **Mount the directory of the socket,** and not the socket. The daemon creates a new one each time that it starts.
 - **The paths are the ones in the OCI container.** With `ocre run -v /path:/data`, the daemon looks for `/path` there, and not on your computer. In the example, `~/ocre/data` has the same path on both sides, so it does not matter.
-- **The daemon does the downloads.** So `ocre pull` uses the proxy and the certificates of the [OCI container](#network), and `localhost` is not your computer.
+- **The daemon does the downloads.** So `ocre load URL` uses the proxy and the certificates of the [OCI container](#network), and `localhost` is not your computer.
 
 ## Run it as a service
 
@@ -162,7 +167,7 @@ A container of Ocre can only get the directories and files that are inside of th
 
 ```sh
 docker run -d --name ocre -v /srv/data:/data ghcr.io/project-ocre/ocre-runtime/ocre
-docker exec ocre ocre run -v /data:/mnt program.wasm
+docker exec ocre ocre run -v /data:/mnt my-image
 ```
 
 To write there, the user of Ocre needs the permission for it.
@@ -174,7 +179,7 @@ A device of your computer also has to be inside of the OCI container first, and 
 ```sh
 docker run -d --name ocre --device /dev/gpiochip0 --group-add "$(stat -c %g /dev/gpiochip0)" \
     ghcr.io/project-ocre/ocre-runtime/ocre
-docker exec ocre ocre run -D /dev/led=gpio,port=gpiochip0,pin=17,out program.wasm
+docker exec ocre ocre run -D /dev/led=gpio,port=gpiochip0,pin=17,out my-image
 ```
 
 This only works if the group can use the device. If it belongs to root alone, check [how to change this](Packages.md#security-of-the-daemon).
@@ -185,20 +190,26 @@ The containers of Ocre use the network of the OCI container, if they have the `n
 
 ```sh
 docker run -d --name ocre -p 8080:8080 ghcr.io/project-ocre/ocre-runtime/ocre
-docker exec ocre ocre run -d -n web -k networking web.wasm
+docker exec ocre ocre run -d -n web -k networking ghcr.io/user/web:1.0
 ```
 
 They share this network, so only one of them can use each port.
 
-`ocre pull` accepts the servers with a certificate of a public authority. For your own authority, mount a file with its certificate, which replaces all the others: `-v /path/to/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro`. For a proxy, set `-e https_proxy=http://proxy.example.com:3128`.
+`ocre load` accepts the servers with a certificate of a public authority. For your own authority, mount a file with its certificate, which replaces all the others: `-v /path/to/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro`. For a proxy, set `-e https_proxy=http://proxy.example.com:3128`.
 
 ## An image with your programs
 
-The image has no WebAssembly programs. To add yours, use this `Containerfile` or `Dockerfile`:
+The image has no WebAssembly programs. To add yours, write its image into a directory, in the form in which Ocre keeps it:
+
+```sh
+ocre-image build -t hello:1.0 --output-storage images hello.wasm
+```
+
+Then use this `Containerfile` or `Dockerfile`:
 
 ```dockerfile
 FROM ghcr.io/project-ocre/ocre-runtime/ocre
-COPY hello.wasm /var/lib/ocre/images/
+COPY --chown=ocre:ocre images/ /var/lib/ocre/images/
 ```
 
 They are only copied to the volume if it is new and empty.

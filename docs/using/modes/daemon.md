@@ -16,7 +16,7 @@ NuttX also has a program with the name `ocred`, but there, the containers are it
 
 [Daemonless](daemonless.md) is the other mode with this command. [Daemon or daemonless](../Packages.md#daemon-or-daemonless) compares them.
 
-To get it, install the [`ocre-daemon` package](../Packages.md), or use the [OCI image](../OciImage.md).
+To get it, install the [`ocre-daemon` package](../Packages.md), or run [Ocre in Docker or Podman](../OciImage.md).
 
 ## How it works
 
@@ -26,7 +26,7 @@ The containers are in the working directory. They exist until they are removed w
 
 If a request fails, the answer has the reason, and `ocre` shows it.
 
-The daemon also downloads the images, and not the client.
+The daemon also downloads the images, and not the client. But the client opens the files of `ocre load` and `ocre save`, so your own permissions count for them.
 
 The memory of `ocre:shared_heap` is common to all the containers in the same working directory.
 
@@ -57,7 +57,7 @@ When the daemon starts, it first starts the containers that [should start at boo
 
 ## Start and stop it
 
-The package has a [service](../Packages.md#start-with-the-system) for it. Without the package, start `ocred` before the first `ocre` command. It does not go to the background by itself. To stop it, send a `SIGTERM` to it, or press Ctrl-C if you did not start it with `&`. This also stops all the running containers, as [`ocre stop`](../cli/ocre.md#container-stop) does. So it can take 10 seconds, if a container does not end by itself.
+The package has a [service](../Packages.md#start-with-the-system) for it. Without the package, start `ocred` before the first `ocre` command. It does not go to the background by itself. To stop it, send a `SIGTERM` to it, or press Ctrl-C if you did not start it with `&`. This also stops all the running containers, as [`ocre stop`](../cli/ocre.md#ocre-container-stop) does. So it can take 10 seconds, if a container does not end by itself.
 
 The page of [`ocred`](../cli/ocred.md#options) has its options and signals.
 
@@ -65,7 +65,7 @@ The page of [`ocred`](../cli/ocred.md#options) has its options and signals.
 
 The daemon does not start if the working directory, the control socket, or the PID file are in use by another daemon. To run more than one, give each one its own `-w` and `-H`. The default socket is `/run/ocre/ocre.sock` in the package, and `/tmp/ocre.sock` in a build from the source.
 
-The client only trusts a daemon that is run by the same user or by root. Anybody can create a socket in a directory like `/tmp`, and would get the input and output of who connects to it by mistake. The exception is `/run/ocre/ocre.sock`, the socket of the [package](../Packages.md): there, the client also trusts the user that owns `/run/ocre`, because only root can create this directory.
+The client only trusts a daemon that is run by the same user or by root. Anybody can create a socket in a directory like `/tmp`, and would get the input and output of whoever connects to it by mistake. The exception is `/run/ocre/ocre.sock`, the socket of the [package](../Packages.md): there, the client also trusts the user that owns `/run/ocre`, because only root can create this directory.
 
 If the control socket is not the default, the client needs to know about it, either from the `-H` option, which must come before the command, or from the `OCRE_SOCKET` environment variable:
 
@@ -83,13 +83,13 @@ To control the daemon from another computer, see [Remote control](../RemoteContr
 The standard input, output and error of a container that is not detached are the ones of the client that starts it. So it is possible to use pipes and redirections:
 
 ```sh
-echo hello | ocre run cat.wasm > output.txt
-ocre run cat.wasm < input.txt | ocre run count.wasm
+echo hello | ocre run cat > output.txt
+ocre run cat < input.txt | ocre run count
 ```
 
 If nobody reads the output of a container anymore, writing to it fails. If the `ocre` command is interrupted, for example with [Ctrl-C](#ctrl-c), the container is killed.
 
-A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../cli/ocre.md#container-attach) to connect to it. There, Ctrl-X and then D leaves it running, Ctrl-C kills it, and Ctrl-D ends its input. At the end of a file or a pipe, the container still waits for more. Use [`ocre logs`](../cli/ocre.md#container-logs) to see it. The output of the other containers is also in their logs.
+A detached container has no input, unless it was created with `-i`, and its output only goes to its log. Use [`ocre attach`](../cli/ocre.md#ocre-container-attach) to connect to it. There, Ctrl-X and then D leaves it running, Ctrl-C kills it, and Ctrl-D ends its input. At the end of a file or a pipe, the container still waits for more. Use [`ocre logs`](../cli/ocre.md#ocre-container-logs) to see it. The output of the other containers is also in their logs.
 
 The supervisor of the container receives its output, and writes it to the log and to where it should go. If this is a terminal, or only the log, then the container also writes to a terminal, so each line appears immediately. Otherwise it is a pipe, and many programs only write when they have a large block, or when they exit.
 
@@ -106,7 +106,7 @@ What it does depends on the command:
 | `ocre attach` with an input that is not a terminal, and `ocre logs -f` | Only stop showing the output |
 | `ocre wait` | Stops waiting, and the container keeps running |
 | `ocre stop` | Stops waiting. The container was asked to end, but if it takes too long, nobody kills it |
-| `ocre pull` | Cancels the download |
+| `ocre load` | Cancels it. Nothing of the image is left |
 | Any other | Ends the command |
 
 If this kills the container, you get the shell back when it has ended. If this takes too long, press Ctrl-C again. In all the other cases, you get the shell back at once. This is the same if the command is a part of a pipeline, such as `ocre logs -f web | cat`. The exit status is 130, but not always for `ocre attach`.
@@ -121,7 +121,7 @@ If the terminal is gone, for example because a connection was lost, `ocre attach
 
 ## Build it from the source
 
-This is for who does not use the package.
+This is for anyone who does not use the package.
 
 Make sure you are using the [Devcontainer](../../building/Devcontainers.md) or have the necessary
 tools for Linux described in the [Building for Linux](../../building/Linux.md) guide.
@@ -149,7 +149,7 @@ Start the daemon:
 ```
 
 Note that this command should be run from the build directory
-(i.e. the directory that contains files in the relative path `./src/ocre/var/lib/ocre/images/`),
+(i.e. the directory that contains `./src/ocre/var/lib/ocre/`),
 unless another working directory is specified with the `-w` option.
 
 On another terminal, run the client:
@@ -160,7 +160,7 @@ On another terminal, run the client:
 
 The commands are the ones in the page of [`ocre`](../cli/ocre.md). Just replace `ocre` with `./src/programs/daemon/ocre`.
 
-The build does not include any images. Download them with [`ocre pull`](../cli/ocre.md), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
+The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
 
 ## Your own programs
 
