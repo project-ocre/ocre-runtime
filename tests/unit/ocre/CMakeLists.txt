@@ -137,7 +137,7 @@ ocre_add_unit_test(pull
 ocre_add_unit_test(registry
     SOURCES registry.c fake_registry.c
     LIBRARIES OcrePull OcreTestOci OcreTestLibrary
-    WRAP sleep
+    WRAP sleep fsync pthread_mutex_lock ocre_platform_download
 )
 
 ocre_add_unit_test(images

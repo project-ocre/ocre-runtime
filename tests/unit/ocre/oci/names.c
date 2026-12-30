@@ -239,6 +239,52 @@ static void test_reference_messages(void)
 	ASSERT_FAILS("at most 456 characters", parse_reference(text, &reference));
 }
 
+/* What the file with the settings of the registries can have, and "ocre login" */
+static void test_start_of_reference(void)
+{
+	static const char *const valid[] = {"ghcr.io", "localhost:5000",       "127.0.0.1:1",	"[::1]:5000",
+					    "a.b/c",   "registry.a:5/x/y-z.1", "docker.io/hub", "GHCR.io"};
+	static const char *const invalid[] = {"",
+					      "ghcr",
+					      "localhost",
+					      "a/b.c",
+					      "http://a.b",
+					      "a.b/",
+					      "/a.b",
+					      "a.b//c",
+					      "a.b/C",
+					      "a.b/c:1",
+					      "a.b/../c",
+					      "a.b:0",
+					      "a.b:x",
+					      "a.b c",
+					      "a.b\n",
+					      "a..b",
+					      "a.b@sha256",
+					      "\xef\xbb\xbf"
+					      "a.b",
+					      "a.b/c@sha256:1"};
+	char text[300];
+
+	for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
+		TEST_ASSERT_TRUE_MESSAGE(ocre_oci_reference_is_start(valid[i]), valid[i]);
+	}
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		TEST_ASSERT_FALSE_MESSAGE(ocre_oci_reference_is_start(invalid[i]), invalid[i]);
+	}
+
+	/* The longest one, and one more character */
+
+	memset(text, 'a', sizeof(text));
+	memcpy(text, "a.b/", 4);
+	text[255] = '\0';
+	TEST_ASSERT_TRUE(ocre_oci_reference_is_start(text));
+	text[255] = 'a';
+	text[256] = '\0';
+	TEST_ASSERT_FALSE(ocre_oci_reference_is_start(text));
+}
+
 static void test_reference_without_memory(void)
 {
 	struct ocre_oci_reference reference;
@@ -314,6 +360,7 @@ int main(void)
 	RUN_TEST(test_need_without_memory);
 	RUN_TEST(test_references);
 	RUN_TEST(test_reference_messages);
+	RUN_TEST(test_start_of_reference);
 	RUN_TEST(test_reference_without_memory);
 	RUN_TEST(test_clean_path);
 	RUN_TEST(test_text);

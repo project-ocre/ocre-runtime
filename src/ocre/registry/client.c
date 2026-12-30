@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <ocre/error.h>
+#include <ocre/local_host.h>
 #include <ocre/platform/download.h>
 #include <ocre/platform/sha256.h>
 
@@ -29,8 +30,23 @@
 #define MAX_RETRIES	    5
 #define RETRY_DELAY_SECONDS 1
 
-/* For the answer with a token */
+/* For the answer with a token, and for the one that tells if a login is right, which nobody reads */
 #define MAX_TOKEN_SIZE	    (64 * 1024)
+
+/* A document usually has less than 2 KB. The memory of a small device can be in many pieces, so only take more if it is
+ * necessary.
+ */
+#define FIRST_TEXT_SIZE	    1024
+
+/* What a registry can tell the user in one download */
+#define MAX_WARNINGS	    8
+#define MAX_WARNING_SIZE    512
+
+/* A longer time to wait is not possible, or not meant for people */
+#define MAX_RETRY_AFTER	    (24 * 60 * 60)
+
+/* A registry can cut the list of what belongs to an image into pages */
+#define MAX_PAGES	    8
 
 #define HEX_SIZE	    (2 * OCRE_OCI_DIGEST_SIZE)
 
@@ -59,27 +75,35 @@ struct ocre_registry {
 	struct ocre_platform_downloads *downloads;
 	struct server servers[2]; /* The mirror comes first */
 	size_t count;
+	char *warnings[MAX_WARNINGS]; /* What the user knows already */
+	size_t warnings_count;
 };
 
 /* Where the data goes: a file, a text, or nowhere */
 struct sink {
 	int fd; /* Or negative */
-	char *text;
+	bool is_text;
+	char *text;	 /* NULL as long as nothing has arrived */
+	size_t capacity; /* The memory of the text */
 	size_t max_size;
 	size_t size; /* What has arrived */
 	struct ocre_platform_sha256 *hash;
 	bool failed; /* Because of us, so there is no reason to try it again */
+	int status;  /* The last one, or 0 if there was no answer */
+	char *next;  /* Where a list goes on, as the registry has written it, or NULL */
 };
 
 /* One request, with the headers of its answer that are important */
 struct exchange {
-	const struct ocre_registry *registry;
+	struct ocre_registry *registry;
 	struct sink *sink;
 	struct ocre_error *error;
 	int status;
-	size_t skip; /* What is already there, but the server sends it again */
+	bool from_registry; /* And not from another server, to which it has redirected us */
+	size_t skip;	    /* What is already there, but the server sends it again */
 	char *challenge;
 	char *location;
+	char *next;
 	unsigned long retry_after;
 };
 
@@ -105,10 +129,27 @@ static void to_hex(const uint8_t *digest, char hex[HEX_SIZE + 1])
 
 /* The answer */
 
+/* Tell something to the user, but only once. A registry sends the same with each part of an image. */
+static void warn(struct ocre_registry *registry, const char *text)
+{
+	for (size_t i = 0; i < registry->warnings_count; i++) {
+		if (!strcmp(registry->warnings[i], text)) {
+			return;
+		}
+	}
+
+	char *copy = registry->warnings_count < MAX_WARNINGS ? strdup(text) : NULL;
+
+	if (copy) {
+		registry->warnings[registry->warnings_count++] = copy;
+		registry->options->warning(registry->options->arg, text);
+	}
+}
+
 /* The specification asks to show it: Warning: 299 - "The text". It comes from the server, so it must not do anything in
  * the terminal.
  */
-static void show_warning(const struct ocre_registry *registry, const char *value)
+static void show_warning(struct ocre_registry *registry, const char *value)
 {
 	const char *start = strchr(value, '"');
 	const char *end = strrchr(value, '"');
@@ -118,7 +159,7 @@ static void show_warning(const struct ocre_registry *registry, const char *value
 	}
 
 	char *text = malloc((size_t)(end - start));
-	char *out = text;
+	size_t size = 0;
 
 	if (!text) {
 		return;
@@ -126,16 +167,54 @@ static void show_warning(const struct ocre_registry *registry, const char *value
 
 	for (const char *in = start + 1; in < end; in++) {
 		in += *in == '\\' && in + 1 < end ? 1 : 0;
-		*out++ = *in;
+		text[size++] = *in;
 	}
 
-	*out = '\0';
+	if (size > MAX_WARNING_SIZE) {
+		/* Not in the middle of a character */
 
-	if (ocre_oci_is_text(text, (size_t)(out - text))) {
-		registry->options->warning(registry->options->arg, text);
+		for (size = MAX_WARNING_SIZE; size && ((unsigned char)text[size] & 0xc0) == 0x80; size--) {
+		}
+	}
+
+	text[size] = '\0';
+
+	if (ocre_oci_is_text(text, size)) {
+		warn(registry, text);
 	}
 
 	free(text);
+}
+
+/* The seconds to wait. It can also be a date, or not make sense. Then this is 0. */
+static unsigned long read_retry_after(const char *value)
+{
+	const unsigned long seconds = ocre_oci_is_digit(*value) ? strtoul(value, NULL, 10) : 0;
+
+	return seconds <= MAX_RETRY_AFTER ? seconds : 0;
+}
+
+/* Find the address of the next page: Link: </v2/user/hello/referrers/sha256:1234?last=5678>; rel="next". Returns a text
+ * to be freed, or NULL.
+ */
+static char *find_next_page(const char *value)
+{
+	const char *end;
+
+	for (const char *start = strchr(value, '<'); start && (end = strchr(start, '>')); start = strchr(end, '<')) {
+		const char *relation = strstr(end, "rel=");
+
+		if (relation && relation < end + strcspn(end, ",")) {
+			relation += strlen("rel=");
+			relation += *relation == '"' ? 1 : 0;
+
+			if (!strncasecmp(relation, "next", strlen("next"))) {
+				return strndup(start + 1, (size_t)(end - start - 1));
+			}
+		}
+	}
+
+	return NULL;
 }
 
 static void read_header(void *arg, const char *name, const char *value)
@@ -151,9 +230,9 @@ static void read_header(void *arg, const char *name, const char *value)
 	} else if (!strcasecmp(name, "Location")) {
 		replace_text(&exchange->location, strdup(value));
 	} else if (!strcasecmp(name, "Retry-After")) {
-		/* It can also be a date. Then this is 0. */
-
-		exchange->retry_after = strtoul(value, NULL, 10);
+		exchange->retry_after = read_retry_after(value);
+	} else if (!strcasecmp(name, "Link")) {
+		replace_text(&exchange->next, find_next_page(value));
 	} else if (!strcasecmp(name, "Warning")) {
 		show_warning(exchange->registry, value);
 	}
@@ -174,6 +253,53 @@ static int write_file(int fd, const char *data, size_t size)
 	}
 
 	return 0;
+}
+
+/* Make room for more, and for a zero after it */
+static int grow_text(struct sink *sink, size_t size)
+{
+	const size_t needed = sink->size + size + 1;
+	size_t capacity = sink->capacity ? sink->capacity : FIRST_TEXT_SIZE;
+
+	if (needed <= sink->capacity) {
+		return 0;
+	}
+
+	while (capacity < needed) {
+		capacity *= 2;
+	}
+
+	/* One that is too large was already refused */
+
+	capacity = capacity < sink->max_size + 1 ? capacity : sink->max_size + 1;
+
+	char *text = realloc(sink->text, capacity);
+
+	if (!text) {
+		return -1;
+	}
+
+	sink->text = text;
+	sink->capacity = capacity;
+
+	return 0;
+}
+
+/* Everything has arrived. Returns the text, which has only the memory that it needs, or NULL if there is not enough.
+ * The sink does not have it anymore.
+ */
+static char *take_text(struct sink *sink)
+{
+	char *text = realloc(sink->text, sink->size + 1);
+
+	text = text ? text : sink->text;
+	sink->text = NULL;
+
+	if (text) {
+		text[sink->size] = '\0';
+	}
+
+	return text;
 }
 
 static int write_data(void *arg, const void *data, size_t size)
@@ -198,7 +324,12 @@ static int write_data(void *arg, const void *data, size_t size)
 		return -1;
 	}
 
-	if (sink->text) {
+	if (sink->is_text) {
+		if (grow_text(sink, size)) {
+			sink->failed = true;
+			return no_memory(exchange->error);
+		}
+
 		memcpy(sink->text + sink->size, bytes, size);
 	} else if (sink->fd >= 0 && write_file(sink->fd, bytes, size)) {
 		sink->failed = true;
@@ -220,6 +351,7 @@ static void clear_exchange(struct exchange *exchange)
 {
 	replace_text(&exchange->challenge, NULL);
 	replace_text(&exchange->location, NULL);
+	replace_text(&exchange->next, NULL);
 }
 
 /* The request */
@@ -304,6 +436,7 @@ static int request_from(struct exchange *exchange, const struct server *server, 
 	for (int i = 0; !ret; i++) {
 		const bool same = is_same_server(current, server->url);
 
+		exchange->from_registry = same;
 		ret = send_request(exchange, current, same ? server->authorization : NULL,
 				   same ? server->settings.certificates : NULL, !same, demand, error);
 
@@ -473,7 +606,7 @@ static void not_found(const struct ocre_oci_reference *reference, struct ocre_er
 }
 
 /* Who is not allowed to see an image is not told if it exists */
-static void refused(const struct ocre_registry *registry, const struct server *server, struct ocre_error *error)
+static void refuse(const struct ocre_registry *registry, const struct server *server, struct ocre_error *error)
 {
 	if (server->login || !registry->reference) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' does not accept this user and password", server->host);
@@ -488,8 +621,13 @@ static void explain_status(const struct exchange *exchange, const struct server 
 {
 	const int status = exchange->status;
 
-	if (status == 401 || status == 403) {
-		refused(exchange->registry, server, error);
+	if ((status == 401 || status == 403) && exchange->from_registry) {
+		refuse(exchange->registry, server, error);
+	} else if (status == 416 && is_part) {
+		/* We only ask for the rest of a part if something is missing */
+
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The registry has another size for a part of the image than its manifest");
 	} else if (status == 404 && is_part) {
 		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "The registry has no image for this name anymore");
 	} else if (status == 404 && exchange->registry->reference) {
@@ -513,12 +651,12 @@ static int get_token(struct ocre_registry *registry, struct server *server, cons
 {
 	int ret = -1;
 	const struct demand demand = {.messages = -1};
-	struct sink sink = {.text = malloc(MAX_TOKEN_SIZE), .max_size = MAX_TOKEN_SIZE};
-	struct exchange exchange = {.registry = registry, .sink = &sink};
+	struct sink sink = {.is_text = true, .max_size = MAX_TOKEN_SIZE};
+	struct exchange exchange = {.registry = registry, .sink = &sink, .from_registry = true};
 	char *url = make_token_url(server, challenge);
 	char *login = server->login ? ocre_util_path("Authorization: Basic %s", server->login) : NULL;
 
-	if (!sink.text || (server->login && !login)) {
+	if (server->login && !login) {
 		no_memory(error);
 	} else if (!url || (is_https(server->url) && !is_https(url))) {
 		/* The password would be visible in the network */
@@ -538,7 +676,8 @@ static int get_token(struct ocre_registry *registry, struct server *server, cons
 		}
 
 		if (!ret) {
-			replace_text(&server->authorization, make_token_header(sink.text, sink.size));
+			replace_text(&server->authorization,
+				     sink.size ? make_token_header(sink.text, sink.size) : NULL);
 
 			if (!server->authorization) {
 				ocre_error_set(error, OCRE_ERROR_FAILED, "The registry has sent no token");
@@ -563,7 +702,7 @@ static int authorize(struct ocre_registry *registry, struct server *server, cons
 	}
 
 	if (strncasecmp(challenge, "Basic", strlen("Basic")) || !server->login) {
-		refused(registry, server, error);
+		refuse(registry, server, error);
 		return -1;
 	}
 
@@ -572,14 +711,17 @@ static int authorize(struct ocre_registry *registry, struct server *server, cons
 	return server->authorization ? 0 : no_memory(error);
 }
 
-/* Get a file from a server. The first answer often only tells how to get a token, and a token can also be too old. */
+/* Get a file from a server. The first answer often only tells how to get a token, and a token can also be too old. Only
+ * the registry itself can ask for this: another server, to which it has redirected us, would tell us to send the
+ * password to where it wants.
+ */
 static int get_file(struct ocre_registry *registry, struct server *server, const char *url, const struct demand *demand,
 		    struct sink *sink, struct ocre_error *error)
 {
 	struct exchange exchange = {.registry = registry, .sink = sink};
 	int ret = request_from(&exchange, server, url, demand, error);
 
-	if (!ret && exchange.status == 401 && exchange.challenge) {
+	if (!ret && exchange.status == 401 && exchange.from_registry && exchange.challenge) {
 		ret = authorize(registry, server, exchange.challenge, error);
 		ret = ret ? ret : request_from(&exchange, server, url, demand, error);
 	}
@@ -593,6 +735,9 @@ static int get_file(struct ocre_registry *registry, struct server *server, const
 		ret = -1;
 	}
 
+	sink->status = exchange.status;
+	replace_text(&sink->next, ret ? NULL : exchange.next);
+	exchange.next = ret ? exchange.next : NULL;
 	clear_exchange(&exchange);
 
 	return ret;
@@ -600,15 +745,37 @@ static int get_file(struct ocre_registry *registry, struct server *server, const
 
 /* Open and close */
 
-static bool starts_with(const char *text, const char *start)
-{
-	return !strncmp(text, start, strlen(start));
-}
-
-/* On the same computer, nobody can listen */
+/* On the same computer, nobody can listen. There can be a port, and an address of IPv6 has brackets. */
 static bool is_local(const char *host)
 {
-	return starts_with(host, "127.") || !strcmp(host, "localhost") || starts_with(host, "localhost:");
+	char name[OCRE_LOCAL_HOST_SIZE];
+	const bool brackets = *host == '[';
+	const char *start = host + (brackets ? 1 : 0);
+	const size_t len = strcspn(start, brackets ? "]" : ":");
+
+	if (len >= sizeof(name)) {
+		return false;
+	}
+
+	memcpy(name, start, len);
+	name[len] = '\0';
+
+	return ocre_is_local_host(name);
+}
+
+/* A file with logins that is not valid is not used, and then the registry only says that there is no such image */
+static char *find_login(struct ocre_registry *registry, const char *host)
+{
+	struct ocre_error problem = {0};
+	char *login = ocre_registry_login_find(registry->options->workdir, host, &problem);
+
+	if (problem.text && registry->options->warning) {
+		warn(registry, problem.text);
+	}
+
+	ocre_error_clear(&problem);
+
+	return login;
 }
 
 /* The path is NULL if this is not about an image */
@@ -631,7 +798,7 @@ static int add_server(struct ocre_registry *registry, const char *host, const ch
 	server->url =
 		ocre_util_path("%s://%s/v2/%s%s", http ? "http" : "https",
 			       strcmp(host, DOCKER_HUB) ? host : DOCKER_HUB_SERVER, path ? path : "", path ? "/" : "");
-	server->login = ocre_registry_login_find(options->workdir, host);
+	server->login = find_login(registry, host);
 
 	return server->host && server->url && (!path || server->path) ? 0 : no_memory(error);
 }
@@ -712,6 +879,10 @@ void ocre_registry_close(struct ocre_registry *registry)
 		ocre_registry_settings_clear(&server->settings);
 	}
 
+	for (size_t i = 0; i < registry->warnings_count; i++) {
+		free(registry->warnings[i]);
+	}
+
 	struct ocre_platform_downloads *downloads = registry->downloads;
 
 	free(registry);
@@ -765,12 +936,12 @@ static int get_image_from(struct ocre_registry *registry, struct server *server,
 	char *url =
 		ocre_util_path("%smanifests/%s", server->url, reference->digest ? reference->digest : reference->tag);
 	struct sink sink = {
-		.text = malloc(OCRE_OCI_MAX_DOCUMENT_SIZE + 1),
+		.is_text = true,
 		.max_size = OCRE_OCI_MAX_DOCUMENT_SIZE,
 		.hash = ocre_platform_sha256_create(),
 	};
 
-	if (!url || !sink.text || !sink.hash) {
+	if (!url || !sink.hash) {
 		no_memory(error);
 	} else {
 		ret = get_file(registry, server, url, &demand, &sink, error);
@@ -791,18 +962,46 @@ static int get_image_from(struct ocre_registry *registry, struct server *server,
 
 	ocre_platform_sha256_destroy(sink.hash);
 	free(url);
+	free(sink.next);
 
 	if (ret) {
 		free(sink.text);
 		return ret;
 	}
 
-	sink.text[sink.size] = '\0';
+	*text = take_text(&sink);
+
+	if (!*text) {
+		return no_memory(error);
+	}
+
 	descriptor->size = sink.size;
-	descriptor->media = get_media(sink.text, sink.size);
-	*text = sink.text;
+	descriptor->media = get_media(*text, sink.size);
 
 	return 0;
+}
+
+/* Something between us and a mirror can answer with a page for a browser */
+static bool is_image(const struct ocre_oci_descriptor *descriptor, const char *text)
+{
+	struct ocre_oci_index index;
+	struct ocre_oci_manifest manifest;
+
+	if (descriptor->media == OCRE_OCI_MEDIA_INDEX) {
+		const bool valid = !ocre_oci_index_parse(text, (size_t)descriptor->size, &index, NULL);
+
+		ocre_oci_index_free(&index);
+
+		return valid;
+	}
+
+	const bool valid = !ocre_oci_manifest_parse(text, (size_t)descriptor->size, &manifest, NULL);
+
+	if (valid) {
+		ocre_oci_manifest_free(&manifest);
+	}
+
+	return valid;
 }
 
 int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_descriptor *descriptor, char **text,
@@ -815,6 +1014,13 @@ int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_desc
 
 		ret = get_image_from(registry, &registry->servers[i], descriptor, text, &problem);
 
+		/* If the registry itself sends something else, whoever reads it tells what is wrong */
+
+		if (!ret && i + 1 < registry->count && !is_image(descriptor, *text)) {
+			free(*text);
+			continue;
+		}
+
 		if (!ret || !try_next(registry, i, ret, &problem, error)) {
 			break;
 		}
@@ -825,74 +1031,141 @@ int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_desc
 
 /* Signatures */
 
-/* Get a list of what belongs to an image. The specification calls them referrers. The text is NULL if there is no list.
- */
-static int get_list(struct ocre_registry *registry, struct server *server, char *url, char **text, size_t *size,
-		    struct ocre_error *error)
+/* The list that is made from the pages of a registry. It only has the signatures. */
+struct list {
+	char *text; /* NULL if there is none */
+	size_t size;
+	size_t count;
+};
+
+static int add_text(struct list *list, const char *text, size_t size)
 {
-	int ret;
-	const struct demand demand = {.accept = accept_documents, .messages = -1};
-	struct sink sink = {.text = malloc(OCRE_OCI_MAX_DOCUMENT_SIZE + 1), .max_size = OCRE_OCI_MAX_DOCUMENT_SIZE};
+	char *longer = realloc(list->text, list->size + size + 1);
 
-	*text = NULL;
-	ret = url && sink.text ? get_file(registry, server, url, &demand, &sink, error) : no_memory(error);
-	free(url);
-
-	if (ret) {
-		free(sink.text);
-		return ret;
+	if (!longer) {
+		return -1;
 	}
 
-	sink.text[sink.size] = '\0';
-	*text = sink.text;
-	*size = sink.size;
+	memcpy(longer + list->size, text, size);
+	list->text = longer;
+	list->size += size;
+	longer[list->size] = '\0';
 
 	return 0;
 }
 
-static bool has_signature(const char *text, size_t size)
+/* Other things also belong to an image, such as a list of its parts, and not all registries can leave them out. So they
+ * do not count for the maximum. A page that is not valid has no signatures.
+ */
+static int add_signatures(struct list *list, const char *text, size_t size)
 {
-	struct ocre_oci_index index;
-	bool found = false;
+	static const char start[] = "{\"schemaVersion\":2,\"manifests\":[";
+	struct ocre_oci_json document;
+	struct ocre_oci_json manifests;
+	struct ocre_oci_json entry;
+	struct ocre_oci_json type;
+	struct ocre_oci_json_position position = {0};
 
-	if (!text || ocre_oci_index_parse(text, size, &index, NULL)) {
-		return false;
+	if (ocre_oci_json_parse(text, size, &document) || ocre_oci_json_get(&document, "manifests", &manifests) <= 0 ||
+	    manifests.type != OCRE_OCI_JSON_ARRAY) {
+		return 0;
 	}
 
-	for (size_t i = 0; i < index.count; i++) {
-		found = found || index.entries[i].is_signature;
+	while (list->count < OCRE_OCI_MAX_MANIFESTS && ocre_oci_json_next(&manifests, &position, NULL, &entry)) {
+		if (entry.type != OCRE_OCI_JSON_OBJECT || ocre_oci_json_get(&entry, "artifactType", &type) <= 0 ||
+		    type.type != OCRE_OCI_JSON_STRING || !ocre_oci_json_is(&type, OCRE_OCI_SIGNATURE_TYPE) ||
+		    list->size + entry.size + strlen(start) + strlen("]}") > OCRE_OCI_MAX_DOCUMENT_SIZE) {
+			continue;
+		}
+
+		if (add_text(list, list->count ? "," : start, list->count ? 1 : strlen(start)) ||
+		    add_text(list, entry.text, entry.size)) {
+			return -1;
+		}
+
+		list->count++;
 	}
 
-	ocre_oci_index_free(&index);
-
-	return found;
+	return 0;
 }
 
-static int find_signatures_at(struct ocre_registry *registry, struct server *server, const char *hex, char **text,
-			      size_t *size, struct ocre_error *error)
+/* The complete address of the next page. NULL if it is on another server, or if there is not enough memory. */
+static char *make_page_url(const struct server *server, const char *next)
 {
-	struct ocre_error problem = {0};
-	char *type = encode_for_url(OCRE_OCI_SIGNATURE_TYPE);
-	int ret =
-		get_list(registry, server,
-			 type ? ocre_util_path("%sreferrers/sha256:%s?artifactType=%s", server->url, hex, type) : NULL,
-			 text, size, &problem);
-
-	free(type);
-	ocre_error_clear(&problem);
-
-	if (!ret || ret == OCRE_PLATFORM_DOWNLOAD_CANCELED) {
-		return ret;
+	if (next[0] == '/' && next[1] != '/') {
+		return ocre_util_path("%.*s%s", (int)get_origin_size(server->url), server->url, next);
 	}
 
-	/* An old registry does not know this question. Then whoever signs an image writes the list, with this tag. */
+	return is_same_server(next, server->url) ? strdup(next) : NULL;
+}
 
-	ret = get_list(registry, server, ocre_util_path("%smanifests/sha256-%s", server->url, hex), text, size,
-		       &problem);
+/* Add the signatures of one page. Then the URL is the one of the next page, or NULL. The status is 0 if this failed for
+ * another reason than the answer.
+ */
+static int get_page(struct ocre_registry *registry, struct server *server, char **url, struct list *list, int *status,
+		    struct ocre_error *error)
+{
+	const struct demand demand = {.accept = accept_documents, .messages = -1};
+	struct sink sink = {.is_text = true, .max_size = OCRE_OCI_MAX_DOCUMENT_SIZE};
+	int ret = *url ? get_file(registry, server, *url, &demand, &sink, error) : no_memory(error);
 
-	if (ret && problem.code == OCRE_ERROR_NOT_FOUND) {
-		ret = 0;
-	} else if (ret) {
+	*status = sink.status == 200 ? 0 : sink.status;
+
+	if (!ret && sink.size && add_signatures(list, sink.text, sink.size)) {
+		ret = no_memory(error);
+	}
+
+	replace_text(url, !ret && sink.next ? make_page_url(server, sink.next) : NULL);
+	free(sink.next);
+	free(sink.text);
+
+	return ret;
+}
+
+/* Ask with the interface for this. Without an answer that has a list, the status tells why. */
+static int get_referrers(struct ocre_registry *registry, struct server *server, const char *hex, struct list *list,
+			 int *status, struct ocre_error *error)
+{
+	int ret = 0;
+	char *type = encode_for_url(OCRE_OCI_SIGNATURE_TYPE);
+	char *url = type ? ocre_util_path("%sreferrers/sha256:%s?artifactType=%s", server->url, hex, type) : NULL;
+
+	free(type);
+
+	for (int page = 0; !ret && (!page || url) && page < MAX_PAGES && list->count < OCRE_OCI_MAX_MANIFESTS; page++) {
+		ret = get_page(registry, server, &url, list, status, error);
+	}
+
+	free(url);
+
+	return ret;
+}
+
+static int find_signatures_at(struct ocre_registry *registry, struct server *server, const char *hex, bool needed,
+			      struct list *list, struct ocre_error *error)
+{
+	int status = 0;
+	struct ocre_error problem = {0};
+	int ret = get_referrers(registry, server, hex, list, &status, &problem);
+
+	/* An old registry does not know this question. Then whoever signs an image writes the list, with this tag. If
+	 * the registry was old at that time, only this tag has it, so also ask if the signature is important.
+	 */
+
+	if (!list->count && (ret ? ret != OCRE_PLATFORM_DOWNLOAD_CANCELED && status : needed)) {
+		char *url = ocre_util_path("%smanifests/sha256-%s", server->url, hex);
+
+		ocre_error_clear(&problem);
+		ret = get_page(registry, server, &url, list, &status, &problem);
+		ret = problem.code == OCRE_ERROR_NOT_FOUND ? 0 : ret;
+		free(url);
+	}
+
+	/* If only a later page is missing, there is already something to check */
+
+	ret = list->count && ret != OCRE_PLATFORM_DOWNLOAD_CANCELED ? 0 : ret;
+
+	if (ret) {
 		ocre_error_set(error, problem.code, "%s", problem.text ? problem.text : "There is not enough memory");
 	}
 
@@ -904,29 +1177,52 @@ static int find_signatures_at(struct ocre_registry *registry, struct server *ser
 int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t digest[OCRE_OCI_DIGEST_SIZE],
 				  bool needed, char **text, size_t *size, struct ocre_error *error)
 {
+	int ret = 0;
 	char hex[HEX_SIZE + 1];
+	struct list list = {0};
 
 	to_hex(digest, hex);
 
-	for (size_t i = 0;; i++) {
-		const bool is_last = i + 1 == registry->count;
-		const int ret =
-			find_signatures_at(registry, &registry->servers[i], hex, text, size, is_last ? error : NULL);
+	for (size_t i = 0; i < registry->count; i++) {
+		struct ocre_error problem = {0};
+
+		ret = find_signatures_at(registry, &registry->servers[i], hex, needed, &list, &problem);
 
 		/* A mirror can have the image without its signatures */
 
-		if (is_last || ret == OCRE_PLATFORM_DOWNLOAD_CANCELED ||
-		    (!ret && (!needed || has_signature(*text, *size)))) {
-			return ret;
+		if (ret ? !try_next(registry, i, ret, &problem, error) : list.count || !needed) {
+			break;
 		}
-
-		free(*text);
 	}
+
+	if (!ret && list.count && add_text(&list, "]}", strlen("]}"))) {
+		ret = no_memory(error);
+	}
+
+	if (ret || !list.count) {
+		free(list.text);
+		list = (struct list){0};
+	}
+
+	*text = list.text;
+	*size = list.size;
+
+	return ret;
 }
 
-/* Get the rest of a part. A layer can be large, so it goes on after the connection was lost. */
-static int get_part_from(struct ocre_registry *registry, struct server *server, const char *url, const char *accept,
-			 uint64_t size, struct sink *sink, int messages, struct ocre_error *error)
+/* Tell if it can work the next time. A layer can be large, so it goes on after the connection was lost. A new
+ * connection can also fail, because the network is still away. But a server that is too slow has already had enough
+ * time.
+ */
+static bool can_retry(int ret, const struct sink *sink, int retry)
+{
+	return ret != OCRE_PLATFORM_DOWNLOAD_CANCELED && ret != OCRE_PLATFORM_DOWNLOAD_TOO_SLOW && !sink->failed &&
+	       retry < MAX_RETRIES && (ret == OCRE_PLATFORM_DOWNLOAD_LOST || sink->size || retry);
+}
+
+/* Get all of a part, if necessary with several requests */
+static int get_whole_part(struct ocre_registry *registry, struct server *server, const char *url, const char *accept,
+			  uint64_t size, struct sink *sink, int messages, struct ocre_error *error)
 {
 	for (int retry = 0;; retry++) {
 		struct ocre_error problem = {0};
@@ -940,64 +1236,49 @@ static int get_part_from(struct ocre_registry *registry, struct server *server, 
 		if (!ret && sink->size < size) {
 			ocre_error_set(&problem, OCRE_ERROR_FAILED,
 				       "The answer of the server is not complete, or not valid");
-			ret = -1;
+			ret = OCRE_PLATFORM_DOWNLOAD_LOST;
+		} else if (ret && ret != OCRE_PLATFORM_DOWNLOAD_CANCELED && !sink->failed && sink->size == size) {
+			/* Only the end of the connection was not right. The digest tells if the data is. */
+
+			ret = 0;
 		}
 
-		/* If nothing has arrived at all, it was not a connection that was lost */
+		const bool again = ret && can_retry(ret, sink, retry);
 
-		if (!ret || ret == OCRE_PLATFORM_DOWNLOAD_CANCELED || sink->failed || !sink->size ||
-		    retry == MAX_RETRIES) {
-			if (ret) {
-				ocre_error_set(error, problem.code, "%s", problem.text ? problem.text : "");
-			}
-
-			ocre_error_clear(&problem);
-			return ret;
+		if (ret && !again) {
+			ocre_error_set(error, problem.code, "%s",
+				       problem.text ? problem.text : "There is not enough memory");
 		}
 
 		ocre_error_clear(&problem);
+
+		if (!again) {
+			return ret;
+		}
+
 		sleep(RETRY_DELAY_SECONDS);
 	}
 }
 
-int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci_descriptor *part, int fd,
-			   struct ocre_error *error)
+static int get_part_from(struct ocre_registry *registry, struct server *server, const struct ocre_oci_descriptor *part,
+			 int fd, struct ocre_error *error)
 {
 	int ret = -1;
 	char hex[HEX_SIZE + 1];
 	const bool is_document = part->media == OCRE_OCI_MEDIA_MANIFEST || part->media == OCRE_OCI_MEDIA_INDEX;
 	const bool is_layer = part->media == OCRE_OCI_MEDIA_TAR || part->media == OCRE_OCI_MEDIA_TAR_GZIP ||
 			      part->media == OCRE_OCI_MEDIA_WASM;
-	struct sink sink = {.fd = fd, .hash = ocre_platform_sha256_create()};
-
-	if (part->size > SIZE_MAX) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The image is too large");
-		ocre_platform_sha256_destroy(sink.hash);
-		return -1;
-	}
-
-	if (!sink.hash) {
-		return no_memory(error);
-	}
+	struct sink sink = {.fd = fd, .max_size = (size_t)part->size, .hash = ocre_platform_sha256_create()};
 
 	to_hex(part->digest, hex);
-	sink.max_size = (size_t)part->size;
 
-	for (size_t i = 0; i < registry->count; i++) {
-		struct ocre_error problem = {0};
-		struct server *server = &registry->servers[i];
-		char *url = ocre_util_path("%s%s/sha256:%s", server->url, is_document ? "manifests" : "blobs", hex);
+	char *url = ocre_util_path("%s%s/sha256:%s", server->url, is_document ? "manifests" : "blobs", hex);
 
-		ret = url ? get_part_from(registry, server, url, is_document ? accept_documents : NULL, part->size,
-					  &sink, is_layer ? registry->options->messages : -1, &problem)
-			  : no_memory(&problem);
-		free(url);
-
-		/* The next server goes on where this one has stopped, because it is the same content */
-
-		if (!ret || !try_next(registry, i, ret, &problem, error)) {
-			break;
-		}
+	if (!url || !sink.hash) {
+		no_memory(error);
+	} else {
+		ret = get_whole_part(registry, server, url, is_document ? accept_documents : NULL, part->size, &sink,
+				     is_layer ? registry->options->messages : -1, error);
 	}
 
 	if (!ret) {
@@ -1009,6 +1290,40 @@ int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci
 	}
 
 	ocre_platform_sha256_destroy(sink.hash);
+	free(sink.next);
+	free(url);
+
+	return ret;
+}
+
+int ocre_registry_get_part(struct ocre_registry *registry, const struct ocre_oci_descriptor *part, int fd,
+			   struct ocre_error *error)
+{
+	int ret = -1;
+
+	if (part->size > SIZE_MAX) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "The image is too large");
+		return -1;
+	}
+
+	for (size_t i = 0; i < registry->count; i++) {
+		struct ocre_error problem = {0};
+
+		/* What the server before it has sent can be wrong, so begin again. The file cannot become too long,
+		 * because no server can send more than the size of the part, and only all of it is a success.
+		 */
+
+		if (i && lseek(fd, 0, SEEK_SET)) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The image cannot be stored: %s", strerror(errno));
+			return -1;
+		}
+
+		ret = get_part_from(registry, &registry->servers[i], part, fd, &problem);
+
+		if (!ret || !try_next(registry, i, ret, &problem, error)) {
+			break;
+		}
+	}
 
 	return ret;
 }
@@ -1018,7 +1333,7 @@ int ocre_registry_check_login(const char *host, const char *login, const struct 
 {
 	int ret = -1;
 	const struct demand demand = {.messages = -1};
-	struct sink sink = {.fd = -1, .max_size = SIZE_MAX};
+	struct sink sink = {.fd = -1, .max_size = MAX_TOKEN_SIZE};
 	struct ocre_registry *registry = create_registry(options, error);
 
 	if (!registry) {
@@ -1035,6 +1350,7 @@ int ocre_registry_check_login(const char *host, const char *login, const struct 
 	}
 
 	ocre_registry_close(registry);
+	free(sink.next);
 
 	return ret ? -1 : 0;
 }

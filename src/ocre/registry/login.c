@@ -62,6 +62,12 @@ static int read_logins(const char *path, struct logins *logins)
 	return 0;
 }
 
+/* Why read_logins() has failed */
+static const char *explain(void)
+{
+	return errno == EINVAL ? "it is not valid" : strerror(errno);
+}
+
 static bool next_login(const struct logins *logins, struct ocre_oci_json_position *position, char **name,
 		       struct ocre_oci_json *value)
 {
@@ -106,7 +112,7 @@ static bool is_base64(const char *text)
 	return data && size;
 }
 
-static char *find_in_file(const char *path, const char *host)
+static char *find_in_file(const char *path, const char *host, struct ocre_error *problem)
 {
 	char *login = NULL;
 	char *name;
@@ -115,7 +121,12 @@ static char *find_in_file(const char *path, const char *host)
 	struct ocre_oci_json auth;
 	struct ocre_oci_json_position position = {0};
 
-	if (path && !read_logins(path, &logins)) {
+	if (!path) {
+		ocre_error_set(problem, OCRE_ERROR_FAILED, "There is not enough memory for the logins");
+		return NULL;
+	}
+
+	if (!read_logins(path, &logins)) {
 		while (!login && next_login(&logins, &position, &name, &value)) {
 			if (name && is_for_host(name, host) && value.type == OCRE_OCI_JSON_OBJECT &&
 			    ocre_oci_json_get(&value, "auth", &auth) > 0) {
@@ -129,19 +140,21 @@ static char *find_in_file(const char *path, const char *host)
 
 			free(name);
 		}
+	} else if (errno != ENOTDIR) {
+		/* Without its directory, there is no file */
+
+		ocre_error_set(problem, OCRE_ERROR_FAILED, "The logins in '%s' are not used: %s", path, explain());
 	}
 
-	if (path) {
-		free(logins.text);
-	}
+	free(logins.text);
 
 	return login;
 }
 
-char *ocre_registry_login_find(const char *workdir, const char *host)
+char *ocre_registry_login_find(const char *workdir, const char *host, struct ocre_error *problem)
 {
 	char *path = ocre_util_path("%s/" FILE_NAME, workdir);
-	char *login = find_in_file(path, host);
+	char *login = find_in_file(path, host, problem);
 
 	free(path);
 
@@ -159,7 +172,7 @@ char *ocre_registry_login_find(const char *workdir, const char *host)
 
 		if (directory && *directory) {
 			path = ocre_util_path("%s/%s", directory, others[i].path);
-			login = find_in_file(path, host);
+			login = find_in_file(path, host, problem);
 			free(path);
 		}
 	}
@@ -237,7 +250,7 @@ int ocre_registry_login_save(const char *workdir, const char *host, const char *
 	}
 
 	if (read_logins(path, &logins)) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to read '%s': %s", path, strerror(errno));
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to read '%s': %s", path, explain());
 		goto finish;
 	}
 

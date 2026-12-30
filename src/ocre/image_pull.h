@@ -43,12 +43,14 @@ struct ocre_oci_load *ocre_image_pull_get_load(const struct ocre_image_pull *pul
 void ocre_image_pull_end(struct ocre_image_pull *pull);
 
 /**
- * @brief Check the user and the password for a registry, and save them
+ * @brief Check the user and the password for a registry
  *
- * @param login From ocre_registry_login_encode(), or NULL to remove what is saved
+ * This can take a while. After it, only ocre_registry_login_save() is missing, for which the caller needs a lock.
+ *
+ * @param login From ocre_registry_login_encode(), or NULL to only check the name of the registry
  *
  * @return 0 on success, negative on failure
  */
-int ocre_image_login(const char *workdir, const char *registry, const char *login, struct ocre_error *error);
+int ocre_image_check_login(const char *workdir, const char *registry, const char *login, struct ocre_error *error);
 
 #endif /* IMAGE_PULL_H */

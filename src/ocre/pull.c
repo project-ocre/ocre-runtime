@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <pthread.h>
 #include <stdlib.h>
 
 #include <ocre/ocre.h>
@@ -15,6 +16,9 @@
 #include "image_pull.h"
 #include "registry/login.h"
 #include "oci/load.h"
+
+/* For the file with the logins. No other process can use the working directory of a context. */
+static pthread_mutex_t logins_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 int ocre_context_download_image(struct ocre_context *context, const char *url, const char *name, int messages_fd,
 				const struct ocre_image_options *options, struct ocre_error *error)
@@ -87,7 +91,14 @@ int ocre_context_login(struct ocre_context *context, const char *registry, const
 		return -1;
 	}
 
-	const int ret = ocre_image_login(ocre_context_get_working_directory(context), registry, login, error);
+	const char *workdir = ocre_context_get_working_directory(context);
+	int ret = ocre_image_check_login(workdir, registry, login, error);
+
+	if (!ret) {
+		pthread_mutex_lock(&logins_mutex);
+		ret = ocre_registry_login_save(workdir, registry, login, error);
+		pthread_mutex_unlock(&logins_mutex);
+	}
 
 	free(login);
 

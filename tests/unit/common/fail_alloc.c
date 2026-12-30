@@ -20,6 +20,7 @@ char *__real_strdup(const char *s);
 
 static __thread int remaining = 0;
 static __thread bool failed = false;
+static __thread size_t max_size = 0; /* 0 if there is none */
 
 void fail_alloc_start(int n)
 {
@@ -27,16 +28,25 @@ void fail_alloc_start(int n)
 	failed = false;
 }
 
+void fail_alloc_above(size_t size)
+{
+	max_size = size;
+	failed = false;
+}
+
 bool fail_alloc_stop(void)
 {
 	remaining = 0;
+	max_size = 0;
 
 	return failed;
 }
 
-static bool should_fail(void)
+static bool should_fail(size_t size)
 {
-	if (remaining == 0 || --remaining > 0) {
+	const bool too_large = max_size && size > max_size;
+
+	if (!too_large && (remaining == 0 || --remaining > 0)) {
 		return false;
 	}
 
@@ -48,20 +58,20 @@ static bool should_fail(void)
 
 void *__wrap_malloc(size_t size)
 {
-	return should_fail() ? NULL : __real_malloc(size);
+	return should_fail(size) ? NULL : __real_malloc(size);
 }
 
 void *__wrap_calloc(size_t count, size_t size)
 {
-	return should_fail() ? NULL : __real_calloc(count, size);
+	return should_fail(count * size) ? NULL : __real_calloc(count, size);
 }
 
 void *__wrap_realloc(void *p, size_t size)
 {
-	return should_fail() ? NULL : __real_realloc(p, size);
+	return should_fail(size) ? NULL : __real_realloc(p, size);
 }
 
 char *__wrap_strdup(const char *s)
 {
-	return should_fail() ? NULL : __real_strdup(s);
+	return should_fail(strlen(s) + 1) ? NULL : __real_strdup(s);
 }

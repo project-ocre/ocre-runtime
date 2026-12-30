@@ -229,6 +229,21 @@ failed:
 	return -1;
 }
 
+bool ocre_oci_reference_is_start(const char *text)
+{
+	char host[MAX_NAME_SIZE + 1];
+	const size_t len = strcspn(text, "/");
+
+	if (strlen(text) > MAX_NAME_SIZE || strcspn(text, ".:") >= len) {
+		return false;
+	}
+
+	memcpy(host, text, len);
+	host[len] = '\0';
+
+	return is_host(host) && (!text[len] || is_path(text + len + 1));
+}
+
 void ocre_oci_reference_free(struct ocre_oci_reference *reference)
 {
 	free(reference->block);

@@ -21,14 +21,15 @@ struct ocre_error;
 /**
  * @brief Find the user and the password for a registry
  *
- * A file that cannot be read has none.
+ * A file that cannot be read has none, and the next one is used.
  *
  * @param workdir The working directory
  * @param host The registry, as in the name of an image
+ * @param[out] problem Which file cannot be read, and why. It is only set if there is one. Can be NULL.
  *
  * @return USER:PASSWORD in base64, to be freed by the caller, or NULL if there is none
  */
-char *ocre_registry_login_find(const char *workdir, const char *host);
+char *ocre_registry_login_find(const char *workdir, const char *host, struct ocre_error *problem);
 
 /** @brief Make the text that ocre_registry_login_find() returns. NULL if there is not enough memory */
 char *ocre_registry_login_encode(const char *user, const char *password);
@@ -36,7 +37,8 @@ char *ocre_registry_login_encode(const char *user, const char *password);
 /**
  * @brief Save the user and the password for a registry, or remove them
  *
- * Only the owner can read the file.
+ * Only the owner can read the file. It has the logins of all the registries, so the caller has to make sure that nobody
+ * else changes it at the same time.
  *
  * @param workdir The working directory
  * @param host The registry
