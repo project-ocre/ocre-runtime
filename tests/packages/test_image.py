@@ -149,7 +149,8 @@ class ImageTest(unittest.TestCase):
             "stat", "-c", "%a %U", "/run/ocre/ocre.sock"))
         # No images, but the licenses are there
         self.assertEqual(1, len(self.ocre("images").splitlines()))
-        self.execute("test", "-s", "/usr/share/doc/ocre-daemon/copyright")
+        for package in ("ocre-client", "ocre-server"):
+            self.execute("test", "-s", f"/usr/share/doc/{package}/copyright")
 
     def test_first_steps(self):
         self.run_image()

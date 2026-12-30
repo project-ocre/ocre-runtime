@@ -41,16 +41,16 @@ for FIRMWARE in zephyr-b_u585i_iot02a zephyr-pico_plus2_rp2350b_m33_0_w zephyr-e
     expect "ocre-firmware-$VERSION-$FIRMWARE.zip"
 done
 
-for PROGRAM in daemon daemonless; do
+for PACKAGE in client server daemonless; do
     for ARCHITECTURE in amd64 arm64; do
-        expect "ocre-${PROGRAM}_$VERSION-1_$ARCHITECTURE.deb"
-        expect "ocre-${PROGRAM}_$VERSION-1_$ARCHITECTURE.deb.spdx.json"
+        expect "ocre-${PACKAGE}_$VERSION-1_$ARCHITECTURE.deb"
+        expect "ocre-${PACKAGE}_$VERSION-1_$ARCHITECTURE.deb.spdx.json"
     done
 
     for ARCHITECTURE in x86_64 aarch64; do
         # In the middle is the version of Fedora
-        expect "ocre-$PROGRAM-$VERSION-1".*".$ARCHITECTURE.rpm"
-        expect "ocre-$PROGRAM-$VERSION-1".*".$ARCHITECTURE.rpm.spdx.json"
+        expect "ocre-$PACKAGE-$VERSION-1".*".$ARCHITECTURE.rpm"
+        expect "ocre-$PACKAGE-$VERSION-1".*".$ARCHITECTURE.rpm.spdx.json"
     done
 done
 

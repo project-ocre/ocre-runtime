@@ -318,14 +318,14 @@ class FilesTest(Test):
 
     def test_all_the_files(self):
         self.create()
-        packages = [f"ocre-{program}_{VERSION}-1_{architecture}.deb" for program in ("daemon", "daemonless")
+        packages = [f"ocre-{package}_{VERSION}-1_{architecture}.deb" for package in ("client", "server", "daemonless")
                     for architecture in ("amd64", "arm64")]
-        packages += [f"ocre-{program}-{VERSION}-1.fc44.{architecture}.rpm" for program in ("daemon", "daemonless")
+        packages += [f"ocre-{package}-{VERSION}-1.fc44.{architecture}.rpm" for package in ("client", "server", "daemonless")
                      for architecture in ("x86_64", "aarch64")]
         for name in (f"ocre-runtime-{VERSION}.tar.gz", *packages, *(f"{name}.spdx.json" for name in packages)):
             self.write(self.files / name, "x")
         self.run_script("check_release_files.sh", self.files,
-                        message="All the 22 files are there", fails=False)
+                        message="All the 30 files are there", fails=False)
 
         for path in sorted(self.files.iterdir()):
             with self.subTest(path.name):
@@ -340,7 +340,7 @@ class FilesTest(Test):
 
         self.write(self.files / "other", "x")
         self.run_script("check_release_files.sh", self.files,
-                        message="there are 23 files, and not 22")
+                        message="there are 31 files, and not 30")
 
 
 if __name__ == "__main__":

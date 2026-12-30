@@ -145,7 +145,7 @@ def main():
     parser.add_argument("--licenses", type=pathlib.Path,
                         default=CONFIGURATION, help="instead of licenses.conf")
     parser.add_argument("--name", required=True,
-                        help="name of what has the programs, such as ocre-daemon")
+                        help="name of what has the programs, such as ocre-server")
     parser.add_argument("--package", type=pathlib.Path,
                         help="the package with the programs, to add its checksum")
     parser.add_argument("--output", type=pathlib.Path, required=True)

@@ -61,7 +61,8 @@ create_sbom() {
 }
 
 FORMAT="$1"
-create_sbom ocre-daemon src/programs/daemon/ocred/ocred src/programs/daemon/ocre
+create_sbom ocre-client src/programs/daemon/ocre
+create_sbom ocre-server src/programs/daemon/ocred/ocred
 create_sbom ocre-daemonless src/programs/daemonless/ocre
 python3 -B /source/scripts/sbom/check.py packages/*.spdx.json
 

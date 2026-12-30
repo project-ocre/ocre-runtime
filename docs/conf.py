@@ -34,17 +34,17 @@ extensions = ["breathe", "myst_parser", "sphinxcontrib.mermaid"]
 # README.md is included by index.rst
 exclude_patterns = ["README.md"]
 
-# The manual pages of a package for Linux, with "-t man", and "-t daemon" or "-t daemonless". They are the page of each
+# The manual pages of the packages for Linux, with "-t man", and "-t daemon" or "-t daemonless". They are the page of each
 # program, and the pages of the virtual files, with the drivers that work on Linux. What is only for other readers is
 # not there: check guards.py. manual_names has the name of each manual page, such as "ocre-vfs-timer(7)".
 manual_names = {}
 
 if tags.has("man"):  # noqa: F821, Sphinx defines it
-    package = "daemon" if tags.has("daemon") else "daemonless"  # noqa: F821
-    how = "with the Ocre daemon" if package == "daemon" else "without a daemon"
+    mode = "daemon" if tags.has("daemon") else "daemonless"  # noqa: F821
+    how = "with the Ocre daemon" if mode == "daemon" else "without a daemon"
     man_pages = [("using/cli/ocre", "ocre",
                   f"run WebAssembly containers, {how}", "", 1)]
-    if package == "daemon":
+    if mode == "daemon":
         man_pages.append(
             ("using/cli/ocred", "ocred", "the Ocre daemon", "", 8))
     man_pages += [
@@ -68,7 +68,7 @@ if tags.has("man"):  # noqa: F821, Sphinx defines it
         """What is in the manual page of a page"""
         try:
             text = (DOCS / f"{page}.md").read_text(encoding="utf-8")
-            text = select(text, package)
+            text = select(text, mode)
         except ValueError as error:
             raise ValueError(f"{page}.md, {error}") from None
 

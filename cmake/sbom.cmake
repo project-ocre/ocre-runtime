@@ -23,12 +23,14 @@ set(OCRE_SBOM_COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_LIST_DIR}/../scri
 )
 
 add_custom_target(sbom
-    COMMAND ${OCRE_SBOM_COMMAND} --name ocre-daemon --output sbom/ocre-daemon.spdx.json
-        $<TARGET_FILE:ocred> $<TARGET_FILE:ocre_cli>
+    COMMAND ${OCRE_SBOM_COMMAND} --name ocre-client --output sbom/ocre-client.spdx.json
+        $<TARGET_FILE:ocre_cli>
+    COMMAND ${OCRE_SBOM_COMMAND} --name ocre-server --output sbom/ocre-server.spdx.json
+        $<TARGET_FILE:ocred>
     COMMAND ${OCRE_SBOM_COMMAND} --name ocre-daemonless --output sbom/ocre-daemonless.spdx.json
         $<TARGET_FILE:ocre>
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_LIST_DIR}/../scripts/sbom/check.py
-        sbom/ocre-daemon.spdx.json sbom/ocre-daemonless.spdx.json
+        sbom/ocre-client.spdx.json sbom/ocre-server.spdx.json sbom/ocre-daemonless.spdx.json
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     DEPENDS ocred ocre_cli ocre
     VERBATIM
