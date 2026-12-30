@@ -145,7 +145,7 @@ To run a container from the command line, use one of the images of the demo, whi
 For another image, [load its file](../using/Images.md#load-an-image-from-a-file) first, with the same program and also from the `build` directory:
 
 ```sh
-./src/programs/daemonless/ocre load /path/to/hello.tar
+./src/programs/daemonless/ocre load -t hello:1.0 /path/to/hello.tar
 ./src/programs/daemonless/ocre run hello:1.0
 ```
 

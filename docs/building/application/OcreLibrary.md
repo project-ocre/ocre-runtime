@@ -136,11 +136,15 @@ static void ignore_image(void *arg, const struct ocre_image *image)
 ```
 
 ```c
-if (ocre_context_get_images(ocre, "hello:1.0", ignore_image, NULL, NULL)) {
-	if (ocre_context_download_image(ocre, "http://192.0.2.10/hello.tar", "hello:1.0", -1, NULL, &error)) {
-		fprintf(stderr, "Failed to download the image: %s\n", error.text);
-	}
+int rc = ocre_context_get_images(ocre, "hello:1.0", ignore_image, NULL, &error);
 
+if (rc && error.code == OCRE_ERROR_NOT_FOUND) {
+	ocre_error_clear(&error);
+	rc = ocre_context_download_image(ocre, "http://192.0.2.10/hello.tar", "hello:1.0", -1, NULL, &error);
+}
+
+if (rc) {
+	fprintf(stderr, "Failed to get the image: %s\n", error.text);
 	ocre_error_clear(&error);
 }
 ```

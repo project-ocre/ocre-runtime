@@ -81,7 +81,7 @@ On NuttX and Zephyr, an AOT image must not calculate forever without calling the
 
 ## Arguments, environment, input and output
 
-- `argv[0]` is the path of the program in the image, such as `/hello.wasm`, and not the name of the container. A Wasm OCI Artifact has no such path, so there it is the [last part of the name](ImageFormat.md#settings) of the image. Your arguments start at `argv[1]`.
+- `argv[0]` is the path of the program in the image, such as `/hello.wasm`, and not the name of the container. A Wasm OCI Artifact has no such path, so there it is the [last part of the name](ImageFormat.md#settings) of the image, or `sha256` if the user has only written the digest. Your arguments start at `argv[1]`.
 - The image can have default arguments. If the user gives other ones, they replace all of them.
 - The container only gets the environment variables of the image, and the ones that were given to it. It does not see the ones of the host.
 - The standard input, output and error work as in any other program.
