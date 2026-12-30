@@ -99,7 +99,6 @@ generated/ca_certificates.inc: ocre FORCE
 	$(Q) python3 $(SRC)/platform/common/ca_certificates.py $@.new $(CA_FILES)
 	$(Q) if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
-.PHONY: FORCE
 context:: generated/ca_certificates.inc
 endif
 
@@ -114,6 +113,8 @@ generated/trusted_keys.inc: ocre FORCE
 	$(Q) if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 context:: generated/trusted_keys.inc
+
+.PHONY: FORCE
 
 # Virtual files. They use internal parts of WAMR. Each driver has its own option.
 
