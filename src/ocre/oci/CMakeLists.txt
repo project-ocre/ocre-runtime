@@ -56,3 +56,24 @@ target_include_directories(OcreOci
     # The settings of miniz
     miniz
 )
+
+# The public keys that sign the images, in a firmware
+if(OCRE_TRUST_FILES)
+    foreach(file ${OCRE_TRUST_FILES})
+        if(NOT IS_ABSOLUTE "${file}" OR NOT EXISTS "${file}")
+            message(FATAL_ERROR "OCRE_TRUST_FILES: there is no file with the absolute path '${file}'")
+        endif()
+    endforeach()
+
+    add_custom_command(OUTPUT trusted_keys.inc
+        COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/trusted_keys.py ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc
+            ${OCRE_TRUST_FILES}
+        DEPENDS ${CMAKE_CURRENT_LIST_DIR}/trusted_keys.py ${OCRE_TRUST_FILES}
+        COMMENT "Generating the trusted keys"
+        VERBATIM
+    )
+
+    target_sources(OcreOci PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc)
+    target_include_directories(OcreOci PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    target_compile_definitions(OcreOci PRIVATE OCRE_HAS_FIRMWARE_KEYS)
+endif()

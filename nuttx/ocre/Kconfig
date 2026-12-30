@@ -94,6 +94,16 @@ config OCRE_HTTPS_CA_FILES
 		spaces, in the PEM or DER format. The build puts them into the
 		firmware. Without any, all the downloads with https fail.
 
+config OCRE_TRUST_FILES
+	string "Files with the public keys that sign the images"
+	default ""
+	---help---
+		Absolute paths of public keys of the type ECDSA P-256, separated by
+		spaces, in the PEM format. The build puts them into the firmware.
+		With one or more, only images with a signature of one of them are
+		accepted. More keys can be in the directory "trust" of the working
+		directory.
+
 config OCRE_TLS_TEST_RANDOM
 	bool "Allow https with random numbers that can be predicted"
 	default n
