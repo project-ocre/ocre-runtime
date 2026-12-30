@@ -10,8 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
-#include <sys/stat.h>
-#include <errno.h>
 
 #include <ocre/ocre.h>
 
@@ -22,82 +20,62 @@
 extern const unsigned char ocre_mini_sample_image[];
 extern const size_t ocre_mini_sample_image_len;
 
-static char *image_path(const char *workdir, const char *name)
-{
-	const size_t size = strlen(workdir) + strlen("/images/") + strlen(name) + 1;
-
-	char *path = malloc(size);
-	if (path) {
-		snprintf(path, size, "%s/images/%s", workdir, name);
-	}
-
-	return path;
-}
-
-/* If the file already exists, it is not replaced. A file with the name of the image must always be complete, also if
- * the device loses its power now. So write it with another name first. The name of an image cannot begin with a dot.
+/* The image is in the memory of this program, and Ocre reads it from a file. So write one, and remove it afterwards. An
+ * image that is already there with this name is replaced.
  */
-static int create_sample_file(const char *workdir)
+static int load_sample_image(struct ocre_context *ocre)
 {
+	static const char name[] = "/sample.tar";
 	int rc = -1;
-	struct stat st;
-	char *path = image_path(workdir, "sample.wasm");
-	char *temporary = image_path(workdir, ".sample");
+	struct ocre_error error;
 
-	if (!path || !temporary) {
-		fprintf(stderr, "Failed to allocate memory for sample path\n");
-		goto finish;
-	}
-
-	if (!stat(path, &st)) {
-		fprintf(stderr, "Sample file '%s' already exists\n", path);
-		rc = 0;
-		goto finish;
-	}
-
-	fprintf(stderr, "Creating sample file '%s'\n", path);
-
-	int fd = open(temporary, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-	if (fd == -1) {
-		perror("Failed to create sample file");
-		goto finish;
-	}
-
-	ssize_t bytes_written = write(fd, ocre_mini_sample_image, ocre_mini_sample_image_len);
-
-	/* This writes what is still in the buffers, so it can fail too */
-
-	if (close(fd) || bytes_written != (ssize_t)ocre_mini_sample_image_len || rename(temporary, path)) {
-		perror("Failed to write to sample file");
-		unlink(temporary);
-		goto finish;
-	}
-
-	rc = 0;
-
-finish:
-	free(path);
-	free(temporary);
-
-	return rc;
-}
-
-static int run_sample(struct ocre_context *ocre)
-{
 	const char *workdir = ocre_context_get_working_directory(ocre);
 	if (!workdir) {
 		fprintf(stderr, "Failed to get working directory\n");
 		return -1;
 	}
 
-	if (create_sample_file(workdir)) {
-		fprintf(stderr, "Failed to create sample file\n");
+	const size_t size = strlen(workdir) + sizeof(name);
+	char *path = malloc(size);
+	if (!path) {
+		fprintf(stderr, "Not enough memory\n");
+		return -1;
+	}
+
+	snprintf(path, size, "%s%s", workdir, name);
+
+	int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0644);
+	if (fd < 0) {
+		perror("Failed to create the file of the image");
+		free(path);
+		return -1;
+	}
+
+	if (write(fd, ocre_mini_sample_image, ocre_mini_sample_image_len) != (ssize_t)ocre_mini_sample_image_len ||
+	    lseek(fd, 0, SEEK_SET)) {
+		perror("Failed to write the file of the image");
+	} else if (ocre_context_load_image(ocre, fd, "sample", NULL, &error)) {
+		fprintf(stderr, "Failed to load the image: %s\n", error.text);
+		ocre_error_clear(&error);
+	} else {
+		rc = 0;
+	}
+
+	close(fd);
+	unlink(path);
+	free(path);
+
+	return rc;
+}
+
+static int run_sample(struct ocre_context *ocre)
+{
+	if (load_sample_image(ocre)) {
 		return -1;
 	}
 
 	struct ocre_error error;
-	struct ocre_container *container =
-		ocre_context_create_container(ocre, "sample.wasm", NULL, false, NULL, &error);
+	struct ocre_container *container = ocre_context_create_container(ocre, "sample", NULL, false, NULL, &error);
 	if (!container) {
 		fprintf(stderr, "Failed to create container: %s\n", error.text);
 		ocre_error_clear(&error);

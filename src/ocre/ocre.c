@@ -23,9 +23,11 @@
 #include <ocre/runtime/wamr/wasip1.h>
 
 #include "context.h"
+#include "oci/document.h"
 #include "ocre.h"
 #include "util/directory.h"
 #include "util/rm_rf.h"
+#include "util/string_array.h"
 
 LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
 
@@ -420,20 +422,98 @@ error:
 	return -1;
 }
 
+/* The programs for Linux load and show images in a process that never starts the runtime engine, because only the
+ * processes of the containers need it. So before ocre_initialize(), there is already the included one. */
+static const struct runtime_node *get_runtimes(void)
+{
+	static const struct runtime_node included = {.runtime = &ocre_wamr_vtable};
+
+	return runtimes ? runtimes : &included;
+}
+
 const struct ocre_runtime_vtable *ocre_get_runtime(const char *name)
 {
 	if (!name) {
 		return NULL;
 	}
 
-	struct runtime_node *elt;
+	const struct runtime_node *const first = get_runtimes();
+	const struct runtime_node *elt;
 
-	LL_FOREACH(runtimes, elt)
+	LL_FOREACH(first, elt)
 	{
 		if (!strcmp(elt->runtime->runtime_name, name)) {
 			return elt->runtime;
 		}
 	}
+
+	return NULL;
+}
+
+int ocre_get_platforms(char ***platforms, char ***formats)
+{
+	const struct runtime_node *const first = get_runtimes();
+	const struct runtime_node *elt;
+
+	/* So that they exist, also if they are empty */
+
+	*platforms = calloc(1, sizeof(char *));
+	*formats = calloc(1, sizeof(char *));
+
+	if (!*platforms || !*formats) {
+		return -1;
+	}
+
+	LL_FOREACH(first, elt)
+	{
+		for (const char *const *platform = elt->runtime->platforms; platform && *platform; platform++) {
+			if (ocre_util_string_array_append(platforms, *platform)) {
+				return -1;
+			}
+		}
+
+		if (elt->runtime->aot && ocre_util_string_array_append(formats, elt->runtime->aot)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+static void explain_choice(const char *platform, const char *aot, struct ocre_error *error)
+{
+	char **platforms = NULL;
+	char **formats = NULL;
+
+	if (ocre_get_platforms(&platforms, &formats)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	} else if (!ocre_oci_platform_check(platform, (const char *const *)platforms, error)) {
+		/* So it is the format */
+
+		ocre_oci_format_check(aot, (const char *const *)formats, error);
+	}
+
+	ocre_util_string_array_free(platforms);
+	ocre_util_string_array_free(formats);
+}
+
+const struct ocre_runtime_vtable *ocre_choose_runtime(const char *platform, const char *aot, struct ocre_error *error)
+{
+	const struct runtime_node *const first = get_runtimes();
+	const struct runtime_node *elt;
+	const bool is_compiled = ocre_oci_is_compiled(platform);
+
+	LL_FOREACH(first, elt)
+	{
+		const struct ocre_runtime_vtable *runtime = elt->runtime;
+
+		if (runtime->platforms && !ocre_oci_platform_check(platform, runtime->platforms, NULL) &&
+		    (!is_compiled || (aot && runtime->aot && !strcmp(aot, runtime->aot)))) {
+			return runtime;
+		}
+	}
+
+	explain_choice(platform, aot, error);
 
 	return NULL;
 }

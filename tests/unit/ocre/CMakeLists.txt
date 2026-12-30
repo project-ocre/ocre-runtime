@@ -36,6 +36,10 @@ ocre_add_unit_test(library
     WRAP ocre_platform_lock_directory
 )
 
+target_include_directories(test_library PRIVATE
+    ../../../src/ocre
+)
+
 ocre_add_unit_test(context
     SOURCES context.c
     LIBRARIES OcreTestLibrary

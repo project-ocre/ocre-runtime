@@ -10,7 +10,8 @@
 #
 # BOARD is the name of a file in the boards directory. With -c, it can be any other board of NuttX.
 #
-#   -i IMAGE  Put an image in the firmware: the name of one of ocre-sdk, such as hello-world, or the path of a file
+#   -i IMAGE  Put an image in the firmware: the name of an example of ocre-sdk, such as hello-world, or the path of a
+#             .tar file, which ocre-image makes
 #   -c FILE   Add options of NuttX. If one is there more than once, the last one is used
 #   -t FILE   Trust the certificates in a file, for downloads with https. Without this, a board trusts none, and the
 #             simulator and QEMU trust the ones of ../certificates.conf that this computer has
@@ -29,6 +30,7 @@ NUTTX_APPS_COMMIT=60f23844dd763f4d5507932cc2f21899a03d0789
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 JOBS="${JOBS:-$(nproc)}"
+IMAGE_TOOL="${OCRE_IMAGE_TOOL:-$ROOT/ocre-sdk/tools/ocre-image}"
 
 usage() {
     echo "Usage: $0 [-i IMAGE]... [-c FILE]... [-t FILE]... [-a DIR]... BOARD [BUILD_DIR]"
@@ -156,18 +158,32 @@ while getopts "i:c:t:a:" OPTION; do
     case "$OPTION" in
         i)
             FILE="$OPTARG"
+            case "$FILE" in
+                *.wasm)
+                    NAME="$(basename "$FILE" .wasm)"
+                    echo "'$FILE' is not an image. For an example of ocre-sdk, use only its name: $NAME. For a file," \
+                        "make an image and use that: $IMAGE_TOOL build -t $NAME -o $NAME.tar $FILE"
+                    exit 1
+                    ;;
+            esac
             if [ ! -f "$FILE" ]; then
-                FILE="$BUILD_DIR/images/dist/$OPTARG.wasm"
+                FILE="$BUILD_DIR/images/$OPTARG.tar"
                 [ -d "$BUILD_DIR/images" ] || cmake -S "$ROOT/ocre-sdk" -B "$BUILD_DIR/images" \
                     -DWAMR_ROOT="$ROOT/wasm-micro-runtime" > "$BUILD_DIR/images.log"
                 cmake --build "$BUILD_DIR/images" --target "$OPTARG" -- -j "$JOBS" >> "$BUILD_DIR/images.log"
+                "$IMAGE_TOOL" build -t "$OPTARG" -o "$FILE" "$BUILD_DIR/images/dist/$OPTARG.wasm"
             fi
+            # This also finds out if the file is valid, and which name the image has
+            rm -rf "$BUILD_DIR/stored"
+            "$IMAGE_TOOL" store "$BUILD_DIR/stored" "$FILE"
+            NAME="$(sed -n '1s/=.*//p' "$BUILD_DIR/stored/names")"
+            rm -rf "$BUILD_DIR/stored"
             {
                 echo "static const unsigned char image${COUNT}[] = {"
                 xxd -i < "$FILE"
                 echo "};"
             } >> "$IMAGES"
-            NAMES="$NAMES	{\"$(basename "$FILE")\", image$COUNT, sizeof(image$COUNT)},
+            NAMES="$NAMES	{\"$NAME\", image$COUNT, sizeof(image$COUNT)},
 "
             COUNT=$((COUNT + 1))
             ;;
@@ -245,6 +261,8 @@ cd "$BUILD_DIR"
 # The ones of the tests are links. NuttX writes others next to them, which are not there before the first configuration.
 {
     cat extra.conf apps/system/ocre/Kconfig apps/examples/ocre_firmware/Kconfig
+    # The version of NuttX and the patches. They can have new options too.
+    cat nuttx.patched apps.patched
     find apps/testing -mindepth 2 -maxdepth 2 -name Kconfig -type l -exec cat {} +
 } > configured.new
 

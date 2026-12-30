@@ -6,8 +6,8 @@
 if(OCRE_INPUT_FILE)
     message(STATUS "Using user input file: ${OCRE_INPUT_FILE}")
 else()
-    message(STATUS "Using default input file: hello-world.wasm")
-    set(OCRE_INPUT_FILE "${CMAKE_CURRENT_LIST_DIR}/hello-world.wasm")
+    message(STATUS "Using default input file: hello-world.tar")
+    set(OCRE_INPUT_FILE "${CMAKE_CURRENT_LIST_DIR}/hello-world.tar")
 endif()
 
 add_custom_command(

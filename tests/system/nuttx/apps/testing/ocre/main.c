@@ -43,13 +43,17 @@ static void start_daemon(void)
 /* The first program that NuttX starts. Everything is in a tmpfs, that the board mounts at /tmp. */
 int main(void)
 {
-	if (ocre_firmware_preload(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY)) {
+	if (ocre_firmware_create_directories(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY)) {
 		return 1;
 	}
 
 #ifdef OCRE_TEST_CLIENT
 	start_daemon();
 #endif
+
+	if (ocre_firmware_preload()) {
+		return 1;
+	}
 
 	int rc = ocre_test_suite();
 

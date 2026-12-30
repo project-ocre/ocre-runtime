@@ -589,6 +589,10 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	own.devices = additions ? all_devices : config->devices;
 
+	/* It keeps its runtime engine, also if another version of the program has more of them */
+
+	own.runtime = (char *)ocre_container_get_runtime(container);
+
 	/* From now on, the container is there again after a reset */
 
 	if (kept && !load && ocre_container_store_write_config(container_workdir, &own)) {

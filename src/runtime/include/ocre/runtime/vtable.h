@@ -22,8 +22,8 @@ struct ocre_vfs;
  * @headerfile vtable.h <ocre/runtime/vtable.h>
  *
  * Ocre sets all the members. Who calls the runtime engine without Ocre, for example another runtime engine, only needs
- * img_path: zero is a good default for all the others. A later version of Ocre can have more members, and zero then
- * means the same as before.
+ * the place of the program, which are the members that begin with img_: zero is a good default for all the others. A
+ * later version of Ocre can have more members, and zero then means the same as before.
  */
 struct ocre_runtime_create_args {
 	/** @brief Name of the container
@@ -150,6 +150,22 @@ struct ocre_runtime_vtable {
 	 * docs/building/application/CustomRuntime.md for the list of assigned runtime engine names.
 	 */
 	const char *const runtime_name;
+
+	/**
+	 * @brief The platforms of the images that it runs, such as wasip1/wasm
+	 *
+	 * The best one first, and NULL at the end. Ocre uses the first runtime engine that has the platform of an
+	 * image. If this is NULL, it never chooses this one by itself, and the image or the user has to give its name.
+	 * Please refer to docs/containers/ImageFormat.md for the names.
+	 */
+	const char *const *platforms;
+
+	/**
+	 * @brief The format of the compiled programs (AOT) that it runs, such as wamr-6
+	 *
+	 * It has to be the same as in the label org.project-ocre.aot of the image. NULL if it runs none.
+	 */
+	const char *aot;
 
 	/**
 	 * @brief Initialize the runtime engine

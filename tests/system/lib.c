@@ -236,7 +236,7 @@ static struct ocre_container *fake_setup(void)
 	TEST_ASSERT_NOT_NULL(fake_context);
 
 	struct ocre_container *container = ocre_context_create_container(
-		fake_context, "image", "id", true, &(const struct ocre_container_args){.runtime = "fake"}, NULL);
+		fake_context, "return0", "id", true, &(const struct ocre_container_args){.runtime = "fake"}, NULL);
 	TEST_ASSERT_NOT_NULL(container);
 
 	return container;
@@ -424,10 +424,14 @@ void test_ocre_initialize_vtable_init_err_no_deinit(void)
 
 extern const struct ocre_runtime_vtable ocre_wamr_vtable;
 
-/* A runtime engine that uses the built-in one, and only knows the image */
+/* A runtime engine that uses the built-in one, and only knows the program */
 static void *create_with_image(const struct ocre_runtime_create_args *args)
 {
-	return ocre_wamr_vtable.create(&(const struct ocre_runtime_create_args){.img_path = args->img_path});
+	return ocre_wamr_vtable.create(&(const struct ocre_runtime_create_args){
+		.img_path = args->img_path,
+		.img_offset = args->img_offset,
+		.img_size = args->img_size,
+	});
 }
 
 void test_runtime_engine_defaults(void)

@@ -25,6 +25,15 @@ target_link_libraries(OcreRuntimeWamr
 )
 
 # Virtual files. On Zephyr they are optional.
+get_target_property(WAMR_SOURCE_DIR vmlib SOURCE_DIR)
+get_property(WAMR_DEFINITIONS DIRECTORY ${WAMR_SOURCE_DIR} PROPERTY COMPILE_DEFINITIONS)
+
+# It has to know if there are compiled programs
+
+set(WAMR_AOT_DEFINITIONS ${WAMR_DEFINITIONS})
+list(FILTER WAMR_AOT_DEFINITIONS INCLUDE REGEX "^WASM_ENABLE_AOT=")
+set_source_files_properties(wamr.c PROPERTIES COMPILE_DEFINITIONS "${WAMR_AOT_DEFINITIONS}")
+
 if(TARGET OcreVfs)
     target_sources(OcreRuntimeWamr
         PRIVATE
@@ -37,9 +46,6 @@ if(TARGET OcreVfs)
     )
 
     # It uses internal parts of WAMR, so it needs the same options
-
-    get_target_property(WAMR_SOURCE_DIR vmlib SOURCE_DIR)
-    get_property(WAMR_DEFINITIONS DIRECTORY ${WAMR_SOURCE_DIR} PROPERTY COMPILE_DEFINITIONS)
 
     set_source_files_properties(wasi_vfs.c PROPERTIES
         COMPILE_DEFINITIONS "${WAMR_DEFINITIONS}"

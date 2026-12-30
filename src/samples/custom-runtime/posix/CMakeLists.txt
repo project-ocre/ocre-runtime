@@ -12,6 +12,11 @@ add_executable(ocre_custom_runtime
     ../script_runtime.c
 )
 
+target_compile_definitions(ocre_custom_runtime
+    PRIVATE
+    IMAGES_DIRECTORY="${CMAKE_CURRENT_LIST_DIR}/../images"
+)
+
 target_link_libraries(ocre_custom_runtime
     PUBLIC
     OcreCore

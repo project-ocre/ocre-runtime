@@ -503,6 +503,52 @@ int ocre_oci_platform_check(const char *platform, const char *const *platforms, 
 	return -1;
 }
 
+bool ocre_oci_is_compiled(const char *platform)
+{
+	static const char system[] = "wasip1/";
+	static const char portable[] = "wasm";
+
+	if (strncmp(platform, system, strlen(system))) {
+		/* The programs of another runtime engine. Only this one knows what they are. */
+
+		return false;
+	}
+
+	platform += strlen(system);
+
+	return strncmp(platform, portable, strlen(portable)) ||
+	       (platform[strlen(portable)] != '\0' && platform[strlen(portable)] != '/');
+}
+
+int ocre_oci_format_check(const char *format, const char *const *formats, struct ocre_error *error)
+{
+	char list[128] = "";
+
+	for (const char *const *other = formats; *other; other++) {
+		if (format && !strcmp(*other, format)) {
+			return 0;
+		}
+
+		add_to_list(list, sizeof(list), ", ", *other);
+	}
+
+	if (!format) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The program is compiled, but the image has no label 'org.project-ocre.aot' with its "
+			       "format");
+	} else if (!*list) {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The program is compiled, and this Ocre runs only WebAssembly");
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED,
+			       "The program is compiled for '%s', and this Ocre runs '%s'. Compile it again with the "
+			       "compiler of this version",
+			       format, list);
+	}
+
+	return -1;
+}
+
 /* Manifest */
 
 static int check_layer(const struct document *document, const struct ocre_oci_manifest *manifest, size_t index,

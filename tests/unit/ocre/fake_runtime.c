@@ -329,8 +329,11 @@ static int fake_unpause(void *runtime_context)
 
 /* This replaces the one of WAMR, which is always registered by ocre_initialize() */
 
+static const char *const platforms[] = {"wasip1/wasm/lime1", "wasip1/wasm", NULL};
+
 const struct ocre_runtime_vtable ocre_wamr_vtable = {
 	.runtime_name = "wamr/wasip1",
+	.platforms = platforms,
 	.init = fake_init,
 	.deinit = fake_deinit,
 	.create = fake_create,

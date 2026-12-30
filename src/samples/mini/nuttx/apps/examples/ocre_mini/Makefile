@@ -22,7 +22,7 @@ CSRCS = image.c
 # Always do this, because the file can change. Only touch the result if it is new. This is not a part of "context", because
 # the application of Ocre can download its sources there, and this one comes first.
 
-OCRE_INPUT_FILE ?= $(OCRE)/src/samples/mini/hello-world.wasm
+OCRE_INPUT_FILE ?= $(OCRE)/src/samples/mini/hello-world.tar
 
 image.c: FORCE
 	$(Q) echo "#include <stddef.h>" > $@.new

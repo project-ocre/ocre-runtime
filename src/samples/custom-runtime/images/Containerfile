@@ -1,0 +1,13 @@
+# The images of this sample. docs/building/application/CustomRuntime.md explains them. To make them again, in this
+# directory:
+#
+#   for name in hello forever; do
+#       SOURCE_DATE_EPOCH=0 docker buildx build --platform sample/script --provenance=false --build-arg NAME=$name \
+#           -f Containerfile --output type=oci,dest=$name.tar,compression=uncompressed,rewrite-timestamp=true .
+#   done
+
+FROM scratch
+ARG NAME
+COPY ${NAME}.script /program.script
+ENTRYPOINT ["/program.script"]
+LABEL org.project-ocre.runtime="sample/script"

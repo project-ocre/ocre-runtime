@@ -7,69 +7,130 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <ocre/ocre.h>
+
 #include "preload.h"
 
-static int create_directory(const char *path)
+/* With ocred, the names of these functions are the ones of its client. Check the makefile. */
+
+int ocre_firmware_create_directories(const char *working_directory)
 {
-	if (mkdir(path, 0755) && errno != EEXIST) {
-		printf("Failed to create '%s': %s\n", path, strerror(errno));
+	/* Ocre creates the other ones */
+
+	if (mkdir(working_directory, 0755) && errno != EEXIST) {
+		printf("Failed to create '%s': %s\n", working_directory, strerror(errno));
 		return -1;
 	}
 
 	return 0;
 }
 
-static int write_file(const char *path, const struct ocre_firmware_image *image)
+struct writer {
+	const struct ocre_firmware_image *image;
+	int fd;
+};
+
+static void *write_image(void *arg)
 {
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	if (fd < 0) {
-		return -1;
+	const struct writer *writer = arg;
+	size_t done = 0;
+
+	/* If the image is refused, nobody reads the rest */
+
+	while (done < writer->image->size) {
+		const ssize_t count = write(writer->fd, writer->image->data + done, writer->image->size - done);
+
+		if (count > 0) {
+			done += count;
+		} else if (count == 0 || errno != EINTR) {
+			break;
+		}
 	}
 
-	ssize_t written = write(fd, image->data, image->size);
+	close(writer->fd);
 
-	/* This writes what is still in the buffers, so it can fail too */
-
-	return close(fd) || written != (ssize_t)image->size ? -1 : 0;
+	return NULL;
 }
 
-int ocre_firmware_preload(const char *working_directory)
+/* Ocre reads an image from a file descriptor, and this one is in the memory of the program. A pipe needs no space. */
+static int load_image(struct ocre_context *context, const struct ocre_firmware_image *image)
 {
-	char path[PATH_MAX];
-	char temporary[PATH_MAX];
-	struct stat st;
+	int fds[2];
+	pthread_t thread;
+	struct ocre_error error;
 
-	snprintf(path, sizeof(path), "%s/images", working_directory);
-
-	if (create_directory(working_directory) || create_directory(path)) {
+	if (pipe2(fds, O_CLOEXEC)) {
+		printf("Failed to create a pipe: %s\n", strerror(errno));
 		return -1;
 	}
 
-	/* The device can lose its power at any time, so the final name only exists when the file is complete. The name
-	 * of an image cannot begin with a dot.
-	 */
+	struct writer writer = {.image = image, .fd = fds[1]};
 
-	snprintf(temporary, sizeof(temporary), "%s/images/.preload", working_directory);
+	const int rc = pthread_create(&thread, NULL, write_image, &writer);
+	if (rc) {
+		printf("Failed to create a thread: %s\n", strerror(rc));
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
+
+	const int ret = ocre_context_load_image(context, fds[0], NULL, NULL, &error);
+	if (ret) {
+		printf("Failed to load the image '%s': %s\n", image->name, error.text);
+		ocre_error_clear(&error);
+	}
+
+	close(fds[0]);
+	pthread_join(thread, NULL);
+
+	return ret;
+}
+
+static void ignore_image(void *arg, const struct ocre_image *image)
+{
+	(void)arg;
+	(void)image;
+}
+
+int ocre_firmware_preload(void)
+{
+	int ret = 0;
+	struct ocre_error error;
+
+	if (!ocre_firmware_images[0].name) {
+		return 0;
+	}
+
+	if (ocre_initialize(NULL)) {
+		printf("Failed to initialize the runtime engine\n");
+		return -1;
+	}
+
+	struct ocre_context *context = ocre_create_context(NULL, &error);
+	if (!context) {
+		printf("Failed to load the images of the firmware: %s\n", error.text);
+		ocre_error_clear(&error);
+		ocre_deinitialize();
+		return -1;
+	}
 
 	for (const struct ocre_firmware_image *image = ocre_firmware_images; image->name; image++) {
-		snprintf(path, sizeof(path), "%s/images/%s", working_directory, image->name);
+		/* The user can have replaced it, so the one with this name stays */
 
-		if (!stat(path, &st)) {
-			continue;
-		}
-
-		if (write_file(temporary, image) || rename(temporary, path)) {
-			printf("Failed to write '%s': %s\n", path, strerror(errno));
-			unlink(temporary);
-			return -1;
+		if (ocre_context_get_images(context, image->name, ignore_image, NULL, NULL) &&
+		    load_image(context, image)) {
+			ret = -1;
 		}
 	}
 
-	return 0;
+	ocre_destroy_context(context);
+	ocre_deinitialize();
+
+	return ret;
 }

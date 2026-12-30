@@ -52,7 +52,7 @@ if [ "$SUITE" = cli ]; then
             [ "$BOARD" != sim ] || HTTPS="$HTTPS -c $HERE/configs/remote-sim.conf"
             ;;
         *)
-            IMAGES="$BUILD_DIR/cli.wasm"
+            IMAGES="$BUILD_DIR/cli.tar"
             "$HERE/../cli/test_cli.py" image "$IMAGES"
             ;;
     esac

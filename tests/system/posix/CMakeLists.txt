@@ -66,6 +66,8 @@ foreach(test ${OCRE_TESTS})
     target_link_libraries(test_${test}
         OcreCommon
         OcreCore
+        # The hash, for the images that the tests make
+        OcreOci
         OcreVfs
         Unity
     )

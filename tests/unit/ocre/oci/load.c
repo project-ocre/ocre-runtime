@@ -265,6 +265,46 @@ static void test_other_platform(void)
 	TEST_ASSERT_EQUAL_STRING("wamr-6", info.aot);
 }
 
+/* The compiler of the program and the runtime engine have to be of the same version */
+static void test_compiled_format(void)
+{
+	static const char *const right[] = {"other-1", "wamr-6", NULL};
+	static const char *const wrong[] = {"wamr-7", NULL};
+	static const char *const arm_only[] = {"wasip1/arm/v8m", NULL};
+
+	tar = read_archive("ocre-image-platforms.tar.gz");
+	options.platforms = arm_first;
+	options.formats = right;
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, true, "\0aot\6\0\0\0");
+	ocre_oci_info_clear(&info);
+
+	/* After an update of Ocre, the one that is here is not right anymore */
+
+	options.formats = wrong;
+	ASSERT_FAILS("This image is already here, with the program for 'wasip1/arm/v8m'. Remove it first", load(4096));
+	tearDown();
+	setUp();
+
+	/* Then the portable one is taken */
+
+	tar = read_archive("ocre-image-platforms.tar.gz");
+	options.platforms = arm_first;
+	options.formats = wrong;
+	ASSERT_WORKS(load(4096));
+	check_stored(NAME, true, "\0asm\1\0\0\0");
+	tearDown();
+	setUp();
+
+	/* Without one, the user has to know the reason */
+
+	tar = read_archive("ocre-image-platforms.tar.gz");
+	options.platforms = arm_only;
+	options.formats = wrong;
+	ASSERT_FAILS("The program is compiled for 'wamr-6', and this Ocre runs 'wamr-7'.", load(4096));
+	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+}
+
 static void test_no_platform(void)
 {
 	static const char *const riscv[] = {"wasip1/riscv64", NULL};
@@ -739,6 +779,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_programs);
 	RUN_TEST(test_other_platform);
+	RUN_TEST(test_compiled_format);
 	RUN_TEST(test_no_platform);
 	RUN_TEST(test_artifact);
 	RUN_TEST(test_zstd);

@@ -22,6 +22,8 @@
 /* One for each container, from create() to destroy() */
 struct script {
 	FILE *image;
+	long start; /* Where the script is in the file, and where it ends */
+	long end;
 	int stdout_fd;
 	int stderr_fd;
 	pthread_mutex_t mutex; /* Protects what is below, because kill() is called from another thread */
@@ -66,9 +68,12 @@ static int run(struct script *script)
 
 	/* It can be started more than once */
 
-	rewind(script->image);
+	if (fseek(script->image, script->start, SEEK_SET)) {
+		return OCRE_W_EXITCODE(0, OCRE_SIGNAL_ABORT);
+	}
 
-	while (!killed_within(script, 0) && fgets(line, sizeof(line), script->image)) {
+	while (!killed_within(script, 0) && ftell(script->image) < script->end &&
+	       fgets(line, sizeof(line), script->image)) {
 		bool too_long = !strchr(line, '\n') && !feof(script->image);
 
 		if (!too_long && !strncmp(line, "echo ", strlen("echo "))) {
@@ -182,8 +187,10 @@ static void *script_create(const struct ocre_runtime_create_args *args)
 	script->stdout_fd = args->stdout_fd ? args->stdout_fd : STDOUT_FILENO;
 	script->stderr_fd = args->stderr_fd ? args->stderr_fd : STDERR_FILENO;
 
-	/* Ocre does not check if the image exists, and the path is not valid after we return */
+	/* The file has more than the script. The path is not valid after we return. */
 
+	script->start = args->img_offset;
+	script->end = args->img_offset + args->img_size;
 	script->image = fopen(args->img_path, "r");
 	if (!script->image) {
 		ocre_error_set(args->error, errno == ENOENT ? OCRE_ERROR_NOT_FOUND : OCRE_ERROR_FAILED,
@@ -227,8 +234,11 @@ static int script_destroy(void *runtime_context)
 
 /* There is nothing to do in init() and deinit(), and the scripts cannot be stopped or paused */
 
+static const char *const platforms[] = {"sample/script", NULL};
+
 const struct ocre_runtime_vtable ocre_sample_script_vtable = {
 	.runtime_name = "sample/script",
+	.platforms = platforms,
 	.create = script_create,
 	.destroy = script_destroy,
 	.thread_execute = script_thread_execute,

@@ -273,8 +273,9 @@ int main(int argc, char *argv[])
 
 	/* If something fails, the user can still find out more in the shell */
 
-	if (!mount_storage() && !ocre_firmware_preload(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY)) {
+	if (!mount_storage() && !ocre_firmware_create_directories(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY)) {
 		start_daemon();
+		(void)ocre_firmware_preload();
 	}
 
 	return nsh_main(argc, argv);
