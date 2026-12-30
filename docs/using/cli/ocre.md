@@ -53,7 +53,7 @@ ocre [-v] COMMAND [ARG...]
 
 ## Description
 
-`ocre` runs WebAssembly containers. The commands and the format of the images are the ones of Docker and Podman, but there are fewer options, and the program in an image is WebAssembly. [Differences from Podman and Docker](../DifferencesFromPodman.md) has the complete list.
+`ocre` runs WebAssembly containers. The commands and the format of the images are the ones of Docker and Podman, but there are fewer options, and the program in an image is WebAssembly. [Differences from Docker and Podman](../DifferencesFromDocker.md) has the complete list.
 
 ## Commands
 

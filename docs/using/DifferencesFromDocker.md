@@ -3,11 +3,11 @@ which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
 
-# Differences from Podman and Docker
+# Differences from Docker and Podman
 
-This page is for anyone who knows Podman or Docker. It has everything that is different in Ocre: the images, the files, the commands, and the reason if it is not clear. Everything that is not here works as you know it.
+This page is for anyone who knows Docker or Podman. It has everything that is different in Ocre: the images, the files, the commands, and the reason if it is not clear. Everything that is not here works as you know it.
 
-The tables say `Podman` for both, except where Docker does something else.
+Where the two are different from each other, the tables say which one is meant.
 
 ## In short
 
@@ -19,7 +19,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## What an image can contain
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | Platform | `linux/amd64`, `linux/arm64` and others | `wasip1/wasm`, `wasip1/wasm/lime1`, and [compiled programs](../containers/ImageFormat.md#aot) for the processor. `linux/...` is refused before the download | Build the program for `wasip1/wasm` |
 | A component (WASI preview 2) | `crun` decides | Refused | Build a module, with the target `wasm32-wasip1` |
@@ -34,7 +34,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## Settings of an image
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | `CMD` and arguments of `run` | The arguments replace `CMD`. Without `ENTRYPOINT`, the first one is the program | The same | |
 | `ENTRYPOINT` | `--entrypoint` replaces it, and `CMD` is then ignored | The same | |
@@ -52,16 +52,17 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## Files and volumes
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | Files of the image | The container can change them. The changes are lost with the container | Read-only. A write fails with `EROFS` | `VOLUME`, with `-v` or `-k filesystem` |
 | Files that are not in the image | The container can write everywhere | Nothing can be written | `-v`, or `-k filesystem` for its own directory |
 | Links in the image | Yes | Yes, at most 8 one after the other | |
 | Devices and named pipes in the image | Yes | Refused | [Drivers](vfs/README.md) |
 | `-v NAME:/data`, with or without `VOLUME /data` | A new or empty volume gets a copy of the files of the image | The same | |
-| `VOLUME /data` without `-v` | Creates a volume without a name | Creates nothing. There is a warning, and `/data` is read-only | `-v NAME:/data` |
+| `VOLUME /data` without `-v` | Creates a volume with a random name, which often stays when nobody needs it anymore | Creates nothing, so that forgotten volumes do not fill the flash of a device. There is a warning, and `/data` is read-only | `-v NAME:/data`, or `-k filesystem` |
+| `-v /data`, without a name | Creates a volume with a random name | An error, because nobody finds such a volume again | `-v NAME:/data`, or `-k filesystem` |
 | `VOLUME /data` with `-k filesystem` | There is no such option | Its own copy for the container, which is deleted with it | |
-| `-v NAME:/web:ro`, and the volume is empty | It gets a copy of the files of the image | Nothing is copied. The container reads the files directly from the image | |
+| `-v NAME:/web:ro`, and the volume is empty | It gets a copy of the files of the image | Nothing is copied, to save space. The container reads the files [directly from the image](cli/ocre.md#volumes) | |
 | `-v` on `/` | Not allowed | The same | [`-D /=bind,src=...`](vfs/drivers/bind.md) |
 | `-v /srv/data:/data`, and `/srv/data` does not exist | Podman: an error. Docker: creates it | An error | Create it first |
 | Options of `-v` | `ro`, `rw`, `z`, `Z`, `U` and others | Only `ro` | |
@@ -72,7 +73,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## Network
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | Network without any option | Its own network | None | The [drivers](vfs/README.md#the-drivers) for one server or one port, or `-k networking` |
 | `-p 8080:80` | Gives a port of the host to the container | There is no such option. The container uses the ports of the device directly | `-D /net/web=tcp_server,port=8080`. In the program, open this path |
@@ -80,7 +81,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## What only Ocre has
 
-| | Ocre | The same image in Podman |
+| | Ocre | The same image in Docker or Podman |
 |---|---|---|
 | Needs, in the labels `org.project-ocre.need.*` | Checked when the container is created. If something required is missing, or [does not fit](Images.md#if-the-driver-does-not-fit), it is not created | They are only labels, so nothing is checked |
 | `--no-need NAME` | Switches a need off | An error, because the option does not exist |
@@ -90,7 +91,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 ## Names
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | `pull hello` | Docker: `docker.io/library/hello`. Podman: asks, or looks in a list of registries | An error, with an explanation | Write the full name |
 | `docker.io/hello` | The same as `docker.io/library/hello` | Refused, and the message has the right name | `docker.io/library/hello` |
@@ -104,7 +105,7 @@ The tables say `Podman` for both, except where Docker does something else.
 
 These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `ps`, `rm`, `logs`, `attach`, `images`, `pull`, `load`, `save`, `volume ls` and `volume rm`.
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | `run --name NAME` | The name of the container | `-n NAME` | |
 | `run -it` | A terminal in the container | There is no `-t`. Without `-d`, a container always has the input of the command | |
@@ -127,7 +128,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 
 ### Pull, load and save
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | `pull` for another platform | `--platform` | The same. There is only one platform of an image at a time | |
 | `--pull` of `run` and `create` | `missing`, `always`, `never`. Podman also has `newer` | `missing`, `always`, `never` | |
@@ -144,7 +145,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 
 ## Registries and signatures
 
-| | Podman | Ocre | What to do |
+| | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
 | `login` | `-u`, `-p`, `--password-stdin` | `-u` and `--password-stdin`. There is no `-p`, because others can see it | |
 | Where the login is saved | Podman: `$XDG_RUNTIME_DIR/containers/auth.json`. Docker: `~/.docker/config.json` | `auth.json` in the working directory, in the same format. On Linux, the two others are read too | |

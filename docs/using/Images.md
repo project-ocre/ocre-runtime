@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This page is for anyone who runs containers. It explains how to get images, what their names mean, and what to do if one is refused. The commands have all their options in the page of [`ocre`](cli/ocre.md#images).
 
-If you know Docker or Podman, also check [what is different](DifferencesFromPodman.md). To make an image, check [Building images](../containers/BuildingImages.md).
+If you know Docker or Podman, also check [what is different](DifferencesFromDocker.md). To make an image, check [Building images](../containers/BuildingImages.md).
 
 ## What an image is
 

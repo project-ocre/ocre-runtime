@@ -130,5 +130,5 @@ Ctrl-C ends the simulator. Its flash is the file `build/flash.bin`. So the image
 - To use it on a board, flash the [firmware of a release](../building/samples/firmware.md#the-firmware-of-a-release), or [build the firmware](../building/samples/firmware.md) for [NuttX](../building/samples/firmware.md#nuttx) or [Zephyr](../building/samples/firmware.md#zephyr).
 - Read about [all the commands](cli/ocre.md).
 - [Create and run containers](CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it.
-- [Images](Images.md): their names, how to get them, and what they need. If you know Docker or Podman, check [what is different](DifferencesFromPodman.md).
+- [Images](Images.md): their names, how to get them, and what they need. If you know Docker or Podman, check [what is different](DifferencesFromDocker.md).
 - [Write your own container](../containers/WritingContainers.md).
