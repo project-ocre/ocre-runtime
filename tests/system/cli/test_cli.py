@@ -1363,6 +1363,7 @@ class Registries(TestCase):
         self.ok("ocre rm c")
         self.ok("ocre image prune")
         self.assertNotIn(self.digest, [digest for digest, _ in self.images().values()])
+        self.assertDownloaded(newer, f"ocre image pull --plain-http --platform wasip1/wasm {self.name}")
 
     def test_digest(self):
         name = f"{self.registry.host}/user/cli@{self.digest}"
@@ -1381,7 +1382,9 @@ class Registries(TestCase):
             self.assertEqual("hello\n", re.sub(r"^( *\d+%)+\n", "", output, flags=re.MULTILINE))
         self.assertEqual(1, self.registry.requests.count("user/cli:1.0"))
         self.assertEqual("hello\n", self.ok(f"ocre run --rm --pull always {self.name} out hello"))
-        self.assertEqual(2, self.registry.requests.count("user/cli:1.0"))
+        self.ok(f"ocre create -n c --pull always {self.name}", timeout=60)
+        self.ok("ocre rm c")
+        self.assertEqual(3, self.registry.requests.count("user/cli:1.0"))
         # With "always", the registry has to answer
         self.registry.status = 500
         self.refuses(f"ocre create --pull always {self.name}",
@@ -1416,7 +1419,7 @@ class Registries(TestCase):
         self.registry.login = ("user", "changed")
         self.assertRefused(f"'{host}' does not accept this user and password")
         if target.has_redirection:
-            self.assertEqual("", self.ok(f"echo changed | ocre login {host} -u user --password-stdin"))
+            self.assertEqual("", self.ok(f"echo changed | ocre login -u user --password-stdin {host}"))
             self.assertDownloaded(self.digest, f"ocre pull {self.name}")
         self.assertEqual("", self.ok(f"ocre logout {host}"))
         self.assertRefused(f"'{self.name}' does not exist, or it is private")
@@ -6098,6 +6101,7 @@ NOT_EVERYWHERE = {
                         "-D gpio,edge=rising", "-D gpio,edge=falling", "-D gpio,edge=both"],
     "has_mmio": ["-D mmio", "-D mmio,addr=ADDRESS", "-D mmio,size=BYTES", "-D mmio,width=N", "-D mmio,ro"],
     "remote_key": ["ocre -K KEY_FILE"],
+    "has_redirection": ["ocre login --password-stdin"],
 }
 
 
