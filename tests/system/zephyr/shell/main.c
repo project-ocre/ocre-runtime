@@ -243,7 +243,7 @@ static void test_errors(void)
 	assert_contains("Usage: ocre", run("ocre", 1));
 	assert_contains("Invalid command: 'ocre nothing'", run("ocre nothing", 1));
 	assert_contains("Failed to get container: Container 'nothing' does not exist", run("ocre kill nothing", 1));
-	assert_contains("The URL is not valid", run("ocre pull nothing/image.wasm", 1));
+	assert_contains("The URL is not valid", run("ocre load http:///image.tar", 1));
 }
 
 /* Longer than the buffers in the way */
@@ -274,8 +274,8 @@ static void test_container(void)
 /* Nobody can type or press Ctrl-C there, so this waits until the container has ended */
 static void test_foreground_without_user(void)
 {
-	assert_contains("argv[1]=one\r\n", run("ocre run --rm print_args.wasm one", 0));
-	TEST_ASSERT_NULL(strstr(run("ocre ps", 0), "print_args.wasm"));
+	assert_contains("argv[1]=one\r\n", run("ocre run --rm print_args one", 0));
+	TEST_ASSERT_NULL(strstr(run("ocre ps", 0), "print_args"));
 }
 
 static void test_attach(void)

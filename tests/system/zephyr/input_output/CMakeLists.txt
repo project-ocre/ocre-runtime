@@ -31,5 +31,8 @@ target_sources(app
 target_link_libraries(app
     PUBLIC
     OcreCore
+    # The hash, for the images that the tests make
+    OcreOci
+    OcrePlatform
     Unity
 )

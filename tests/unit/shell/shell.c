@@ -1138,20 +1138,11 @@ static void test_image_prune(void)
 	TEST_ASSERT_EQUAL_STRING("Failed to remove images: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
-/* Run a command with this file as its input. NULL is a terminal. */
+/* Run a command with this file as its input */
 static int run_with_input(const char *command, const char *path)
 {
-	int master = -1;
 	const int saved = dup(STDIN_FILENO);
-	int fd = path ? open(path, O_RDONLY) : -1;
-
-	if (!path) {
-		master = posix_openpt(O_RDWR | O_NOCTTY);
-		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, master);
-		TEST_ASSERT_EQUAL_INT(0, grantpt(master));
-		TEST_ASSERT_EQUAL_INT(0, unlockpt(master));
-		fd = open(ptsname(master), O_RDWR | O_NOCTTY);
-	}
+	const int fd = open(path, O_RDONLY);
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, dup2(fd, STDIN_FILENO));
@@ -1162,11 +1153,26 @@ static int run_with_input(const char *command, const char *path)
 	dup2(saved, STDIN_FILENO);
 	close(saved);
 
-	if (master >= 0) {
-		close(master);
-	}
-
 	return result;
+}
+
+static const struct ocre_shell_io terminal_io = {
+	.in = STDIN_FILENO, .cancel = -1, .prints = true, .terminal = true, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+
+/* The command has to be refused there */
+static void refuse_in_terminal(const char *command, const char *argument, const char *message)
+{
+	fake.calls[0] = '\0';
+	optind = 0;
+	capture_start();
+
+	const int rc = ocre_shell(fake_context, &terminal_io, argument ? 3 : 2,
+				  (char *[]){"ocre", (char *)command, (char *)argument, NULL});
+
+	capture_stop();
+	TEST_ASSERT_EQUAL_INT(1, rc);
+	TEST_ASSERT_EQUAL_STRING("", fake.calls);
+	TEST_ASSERT_EQUAL_STRING_LEN(message, captured_stderr, strlen(message));
 }
 
 static void test_image_load(void)
@@ -1187,9 +1193,7 @@ static void test_image_load(void)
 
 	TEST_ASSERT_EQUAL_INT(0, run_with_input("load", tmp_path("a.tar")));
 	TEST_ASSERT_EQUAL_STRING("load(stdin contentname=- platform=-) ", fake.calls);
-	TEST_ASSERT_EQUAL_INT(1, run_with_input("load", NULL));
-	TEST_ASSERT_EQUAL_STRING("", fake.calls);
-	TEST_ASSERT_EQUAL_STRING_LEN("'ocre image load' needs a file or a URL here\n", captured_stderr, 45);
+	refuse_in_terminal("load", NULL, "'ocre image load' needs a file or a URL here\n");
 
 	ASSERT_ACCEPTED("load HTTP://host/a", "download(HTTP://host/a fd=2 name=- platform=-) ");
 	ASSERT_ACCEPTED("load -t c https://host/a", "download(https://host/a fd=2 name=c platform=-) ");
@@ -1245,6 +1249,7 @@ static void test_image_save(void)
 
 	ASSERT_ACCEPTED("save a", "save(stdout names=[a]) ");
 	TEST_ASSERT_EQUAL_STRING("content", captured_stdout);
+	refuse_in_terminal("save", "a", "'ocre image save' does not write to a terminal. Use '-o FILE'\n");
 
 	/* A device is not replaced by a file */
 
@@ -1322,9 +1327,6 @@ static void test_attach(void)
 
 	/* Only if it is possible, the user has to know how to leave */
 
-	const struct ocre_shell_io terminal = {
-		.in = STDIN_FILENO, .cancel = -1, .terminal = true, .out = STDOUT_FILENO, .err = STDERR_FILENO};
-
 	for (int status = 0; status < 7; status++) {
 		const bool active = status == OCRE_CONTAINER_STATUS_RUNNING || status == OCRE_CONTAINER_STATUS_PAUSED;
 
@@ -1332,8 +1334,8 @@ static void test_attach(void)
 		fake.containers[0].status = status;
 		optind = 0;
 		capture_start();
-		TEST_ASSERT_EQUAL_INT(active ? 0 : 1,
-				      ocre_shell(fake_context, &terminal, 3, (char *[]){"ocre", "attach", "c", NULL}));
+		TEST_ASSERT_EQUAL_INT(active ? 0 : 1, ocre_shell(fake_context, &terminal_io, 3,
+								 (char *[]){"ocre", "attach", "c", NULL}));
 		capture_stop();
 		TEST_ASSERT_EQUAL_STRING(active ? "Attached to 'c'. To leave it running, type Ctrl-X, then D. "
 						  "Ctrl-C kills it.\n"

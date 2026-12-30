@@ -55,7 +55,7 @@ static void get_digest(const uint8_t *digest, char *text)
 	text[strlen("sha256")] = ':';
 }
 
-static void set_errno(struct ocre_error *error, const char *what)
+static void report_errno(struct ocre_error *error, const char *what)
 {
 	const int saved_errno = errno;
 
@@ -163,11 +163,11 @@ int ocre_image_list(const char *workdir, const char *name, void (*callback)(void
 		ret = ocre_oci_store_list(images_dir, list_image, &listing);
 
 		if (ret) {
-			set_errno(error, "Failed to read the images");
+			report_errno(error, "Failed to read the images");
 		}
 
 		if (!name && list_old_files(images_dir, callback, arg)) {
-			set_errno(error, "Failed to read the images");
+			report_errno(error, "Failed to read the images");
 			ret = -1;
 		}
 	}
@@ -269,7 +269,7 @@ int ocre_image_inspect(const char *workdir, const char *name,
 
 	if (ocre_oci_store_read_info(images_dir, dir, &info) ||
 	    ocre_oci_names_list(images_dir, show_name, (void *)&inspection)) {
-		set_errno(error, "Failed to read the image");
+		report_errno(error, "Failed to read the image");
 		goto finish;
 	}
 
@@ -327,7 +327,7 @@ int ocre_image_tag(const char *workdir, const char *name, const char *new_name, 
 		ret = ocre_oci_names_set(images_dir, complete_name, digest);
 
 		if (ret) {
-			set_errno(error, "Failed to save the name");
+			report_errno(error, "Failed to save the name");
 		}
 	}
 
@@ -378,7 +378,7 @@ static int remove_old_file(const char *images_dir, const char *name, struct ocre
 		ret = unlink(path);
 
 		if (ret) {
-			set_errno(error, "Failed to remove the file");
+			report_errno(error, "Failed to remove the file");
 		}
 	}
 
@@ -418,7 +418,7 @@ int ocre_image_remove(const char *workdir, const char *name, const struct ocre_i
 	ret = has_other ? 0 : check_unused(digest, name, users, error);
 
 	if (has_other < 0 || (!ret && ocre_oci_store_remove(images_dir, digest, complete_name))) {
-		set_errno(error, "Failed to remove the image");
+		report_errno(error, "Failed to remove the image");
 		ret = -1;
 	}
 
@@ -497,7 +497,7 @@ int ocre_image_prune(const char *workdir, bool all, bool dry_run, const struct o
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
 		ret = -1;
 	} else if (rc) {
-		set_errno(error, "Failed to read all the images");
+		report_errno(error, "Failed to read all the images");
 	}
 
 	for (size_t i = 0; i < candidates.count && !ret; i++) {
@@ -517,7 +517,7 @@ int ocre_image_prune(const char *workdir, bool all, bool dry_run, const struct o
 		if (ret) {
 			ocre_error_set(error, used.code, "%s", used.text);
 		} else if (!dry_run && ocre_oci_store_remove(images_dir, item->digest, NULL)) {
-			set_errno(error, "Failed to remove an image");
+			report_errno(error, "Failed to remove an image");
 			ret = -1;
 		} else {
 			const struct ocre_image image = {.name = item->name, .digest = digest, .size = item->size};
@@ -601,7 +601,7 @@ int ocre_image_load_read(struct ocre_oci_load *load, int fd, struct ocre_error *
 		}
 
 		if (len < 0) {
-			set_errno(error, "Failed to read the file");
+			report_errno(error, "Failed to read the file");
 		} else if (!len) {
 			ret = 0;
 		}

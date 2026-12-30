@@ -24,6 +24,7 @@ struct ocre_shell_io {
 	 * It must not block. -1 if there is no such thing, for example because Ctrl-C ends the whole program. */
 	int cancel;
 
+	bool prints;   /**< The standard output is a terminal, so only text can go there */
 	bool terminal; /**< The user sees the messages and types, so tell them what they can do */
 	int out;       /**< The result of the commands */
 	int err;       /**< Messages for the user */

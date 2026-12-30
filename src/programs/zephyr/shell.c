@@ -194,6 +194,8 @@ int ocre_shell_zephyr(const struct shell *sh, size_t argc, char **argv)
 	const struct ocre_shell_io io = {
 		.in = has_user ? fd : -1,
 		.cancel = cancel_fd,
+		/* Also with MCUmgr, which sends text */
+		.prints = true,
 		.terminal = has_user,
 		.out = fd,
 		.err = fd,

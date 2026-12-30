@@ -74,9 +74,7 @@ if(NOT CONFIG_OCRE OR CONFIG_OCRE_DOWNLOAD)
     )
 endif()
 
-if(NOT CONFIG_OCRE)
-    add_subdirectory(oci)
-endif()
+add_subdirectory(oci)
 
 include (../../cmake/state_information.cmake)
 

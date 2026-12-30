@@ -25,9 +25,13 @@ target_sources(OcreOci
     store.c
     tar.c
     text.c
-    ../../miniz/miniz_tinfl.c
     ../../platform/common/sha256.c
 )
+
+# On Zephyr, this is an option
+if(NOT CONFIG_OCRE OR CONFIG_OCRE_IMAGE_GZIP)
+    target_sources(OcreOci PRIVATE ../../miniz/miniz_tinfl.c)
+endif()
 
 target_link_libraries(OcreOci
     PUBLIC
@@ -35,8 +39,8 @@ target_link_libraries(OcreOci
     OcrePlatform
     # Paths, files and lists, and the errors
     OcreUtil
-    # Which driver serves a protocol
-    OcreVfs
+    # Which driver serves a protocol. A firmware can be without virtual files.
+    $<TARGET_NAME_IF_EXISTS:OcreVfs>
 )
 
 target_include_directories(OcreOci

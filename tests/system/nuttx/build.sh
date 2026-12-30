@@ -62,7 +62,11 @@ else
     IMAGES="return0 return1 sleep5_return0 print_args cat hello-world filesystem"
 
     OCRE_TEST_CLIENT=
-    [ "$SUITE" = "${SUITE#client_}" ] || OCRE_TEST_CLIENT=1
+    OCRE_PRELOAD_WITHOUT_DAEMON=1
+    if [ "$SUITE" != "${SUITE#client_}" ]; then
+        OCRE_TEST_CLIENT=1
+        OCRE_PRELOAD_WITHOUT_DAEMON=
+    fi
     SUITE="${SUITE#client_}"
 
     OCRE_TEST_SOURCE="$SUITE.c"
@@ -72,10 +76,11 @@ else
         exit 2
     fi
 
-    # The makefile of the test uses them. The objects of the previous suite have the same names.
-    export OCRE_TEST_SOURCE OCRE_TEST_CLIENT
+    # The makefiles of the test and of the firmware use them. The objects of the previous suite have the same names.
+    export OCRE_TEST_SOURCE OCRE_TEST_CLIENT OCRE_PRELOAD_WITHOUT_DAEMON
     rm -f "$BUILD_DIR/apps/testing/ocre/.built" "$BUILD_DIR"/apps/testing/ocre/suite.c*.o \
-        "$BUILD_DIR"/apps/testing/ocre/main.c*.o
+        "$BUILD_DIR"/apps/testing/ocre/main.c*.o "$BUILD_DIR/apps/examples/ocre_firmware/.built" \
+        "$BUILD_DIR"/apps/examples/ocre_firmware/preload.c*.o
 
     # The suite of the virtual files has its own programs, and tests the driver of the documentation
     if [ "$SUITE" = vfs ]; then

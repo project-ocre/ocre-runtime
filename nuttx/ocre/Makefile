@@ -53,9 +53,19 @@ endif
 SRC = ocre/src
 
 CSRCS += $(SRC)/common/common.c $(SRC)/common/error.c
-CSRCS += $(filter-out %pull.c,$(wildcard $(SRC)/ocre/*.c $(SRC)/ocre/util/*.c))
+CSRCS += $(filter-out %/pull.c %/image_download.c,$(wildcard $(SRC)/ocre/*.c $(SRC)/ocre/util/*.c))
 CSRCS += $(SRC)/ocre/sha256/sha256.c
 CSRCS += $(SRC)/runtime/wamr-wasip1/wamr.c
+
+# Images
+
+CSRCS += $(wildcard $(SRC)/ocre/oci/*.c) $(SRC)/platform/common/sha256.c
+CFLAGS += ${INCDIR_PREFIX}$(SRC)/core_json/include
+
+ifeq ($(CONFIG_OCRE_IMAGE_GZIP),y)
+CFLAGS += $(foreach dir,ocre/oci/miniz miniz/include,${INCDIR_PREFIX}$(SRC)/$(dir))
+CSRCS += $(SRC)/miniz/miniz_tinfl.c
+endif
 
 # Most of the platform code for POSIX systems also works on NuttX
 

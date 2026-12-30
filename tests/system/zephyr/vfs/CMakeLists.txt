@@ -41,6 +41,9 @@ target_include_directories(app
 target_link_libraries(app
     PUBLIC
     OcreCore
+    # The hash, for the images that the tests make
+    OcreOci
+    OcrePlatform
     OcreVfs
     Unity
 )

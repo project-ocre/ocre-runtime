@@ -21,6 +21,11 @@
 
 #include "command.h"
 
+#ifndef O_CLOEXEC
+/* On Zephyr, no other program can get the files */
+#define O_CLOEXEC 0
+#endif
+
 static void print_loaded(void *arg, const char *name)
 {
 	ocre_shell_print(arg, "Loaded %s\n", name);
@@ -81,7 +86,7 @@ int ocre_shell_cmd_image_load(const struct ocre_shell_session *session, int argc
 			       : 0;
 	}
 
-	if (!file && (session->io->in < 0 || isatty(session->io->in))) {
+	if (!file && (session->io->in < 0 || session->io->terminal)) {
 		ocre_shell_message(session, "'%s image load' needs a file or a URL here\n\n", session->name);
 		return usage_load(session);
 	}
@@ -184,7 +189,7 @@ int ocre_shell_cmd_image_save(const struct ocre_shell_session *session, int argc
 		return save_to_file(session, names, file);
 	}
 
-	if (isatty(session->io->out)) {
+	if (session->io->prints) {
 		ocre_shell_message(session, "'%s image save' does not write to a terminal. Use '-o FILE'\n\n",
 				   session->name);
 		return usage_save(session);
