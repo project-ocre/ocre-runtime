@@ -10,6 +10,7 @@ This page is for anyone who writes a tool that makes or reads images for Ocre, o
 An image for Ocre is a normal OCI image, as Docker and Podman build, push and pull. Ocre follows these specifications:
 
 - [OCI image format](https://github.com/opencontainers/image-spec) 1.1, with its image layout for files
+- [OCI distribution](https://github.com/opencontainers/distribution-spec) 1.1, for registries
 - [Wasm OCI Artifact](https://tag-runtime.cncf.io/wgs/wasm/deliverables/wasm-oci-artifact/) v0 of the CNCF, as a second format
 
 What Ocre adds is only in [labels](#labels-of-ocre), so other tools can read these images too.
@@ -73,7 +74,7 @@ An [AOT program](WritingContainers.md#aot-images) is compiled for one processor.
 | `wasip1/arm/v8m` | Arm Cortex-M33 | Pico Plus 2 W, B-U585I-IOT02A |
 | `wasip1/xtensa/esp32s3` | The one of the ESP32-S3 | ESP32-S3-DevKitC-1 |
 
-The config must also have the label `org.project-ocre.aot`, with the format of the compiled file: the name of the engine, `-`, and the version of its format, such as `wamr-6`. An update of the runtime engine can change this version. Ocre compares the label before it uses the program.
+The config must also have the label `org.project-ocre.aot`, with the format of the compiled file: the name of the engine, `-`, and the version of its format, such as `wamr-6`. An update of the runtime engine can change this version. Ocre reads the label before it downloads the program.
 
 The platform does not say everything about a processor, for example if the program uses its floating point unit. If the program does not fit, the runtime engine refuses it when the container is created.
 
@@ -101,7 +102,7 @@ For each engine, in the order from above, Ocre takes the first of these that the
 
 The entries with the platform `unknown/unknown` are ignored. Some tools add them for signatures and records about the build.
 
-The option `--platform` of `ocre load` chooses another entry, for example to [save the image](../using/Images.md#save-an-image) for another device.
+The option `--platform` of `ocre pull` and `ocre load` chooses another entry, for example to [save the image](../using/Images.md#save-an-image) for another device.
 
 ## Settings
 
@@ -124,7 +125,7 @@ These are the fields of the config. In a Containerfile, they are the words in th
 
 ### ENTRYPOINT and CMD
 
-Use `ENTRYPOINT` for the program, and `CMD` for the arguments that a user can replace:
+They work as in Docker. Use `ENTRYPOINT` for the program, and `CMD` for the arguments that a user can replace:
 
 ```dockerfile
 ENTRYPOINT ["/hello.wasm"]
@@ -135,12 +136,21 @@ CMD ["--port", "80"]
 |---|---|
 | `ocre run IMAGE` | `/hello.wasm --port 80` |
 | `ocre run IMAGE --port 90` | `/hello.wasm --port 90` |
+| `ocre run --entrypoint /other.wasm IMAGE` | `/other.wasm`. `CMD` is not used, because it is for the other program |
+| `ocre run --entrypoint /other.wasm IMAGE -v` | `/other.wasm -v` |
 
-An image can also have only `CMD ["/hello.wasm", "--port", "80"]`. Then `ocre run IMAGE` runs `/hello.wasm --port 80`. In Docker, the arguments of the user replace all of this, also the program. Ocre always runs the same program of an image, so it does not create the container if there are arguments: `The image has no ENTRYPOINT, so '--port' would be the program, and this Ocre cannot choose another program of an image. Add to the Containerfile: ENTRYPOINT ["/hello.wasm"]`.
+An image can also have only `CMD ["/hello.wasm", "--port", "80"]`. Then the arguments of the user replace all of it, also the program:
 
-- The program must be a file in the image, for the platform of the image. Ocre checks this when the image is loaded.
+| Command | What runs |
+|---|---|
+| `ocre run IMAGE` | `/hello.wasm --port 80` |
+| `ocre run IMAGE /other.wasm -v` | `/other.wasm -v` |
+| `ocre run IMAGE --port 90` | Nothing: the image has no file `/--port`. With `ENTRYPOINT`, this works |
+
+- `--entrypoint ""` removes the `ENTRYPOINT` of the image. Then the first argument is the program.
+- The program must be a file in the image, for the platform of the image. Ocre checks the one of the image when the image is loaded, and another one when the container is created.
 - A relative path begins at `WORKDIR`. Ocre does not look into the directories of `PATH`.
-- A Wasm OCI Artifact has only its program. All the arguments of the user go to it.
+- A Wasm OCI Artifact has only one program, so `--entrypoint` is an error. All the arguments of the user go to this program.
 
 ### Volumes
 
@@ -306,6 +316,19 @@ Some files give a container nothing from outside. So nobody has to allow them. I
 - It is the same for optional needs.
 - It costs memory and an open file, as every virtual file. To prevent it, use [`--no-need NAME`](../using/Images.md#switch-off-a-need).
 - If it is not possible, for example because the driver is not in the firmware or the system has no good random numbers, this counts as not given.
+
+## Signatures
+
+A signature says that the owner of a key has accepted exactly this image. [Images](../using/Images.md#only-run-signed-images) explains how a user chooses the keys, and [Building images](BuildingImages.md#sign-an-image) how to sign. This is the format, which is the one of [cosign](https://github.com/sigstore/cosign) 3 with a key pair:
+
+- The signature is a small image of its own. Its manifest has the field `subject`, with the digest of the signed image. If there is an index, this is the digest of the index.
+- It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA P-256 signature of the text.
+- In a registry, Ocre finds it with the referrers API. If the registry does not have this, it reads the tag `sha256-HEX`, as the specification of OCI says. `HEX` are the digits of the digest.
+- In a file, it is one more entry of `index.json`.
+
+Ocre checks that one of the trusted keys has made the signature, and that the digest in the text is the one of the image. It ignores everything else, such as certificates, annotations and the time.
+
+**A signature does not contain the name or the version of the image.** Somebody who controls the registry can give an older signed image for a tag, or another one that was signed with the same key.
 
 ## Labels of Ocre
 

@@ -12,7 +12,7 @@ This page is about the inside of the Ocre Library, for developers who use or cha
 | Component | Directory | What it has |
 |-----------|-----------|-------------|
 | **Ocre Core** | `src/ocre` | The library itself: contexts, containers, volumes, and the logs in RAM. Its API is in `<ocre/ocre.h>` |
-| **Images** | `src/ocre/oci` | A part of Ocre Core. It checks the names, reads the [format](../containers/ImageFormat.md) from a file, compares the digests, stores the layers, and compares what an image needs with what is given. The download from a web server is in its own library, `OcrePull`, because not all the programs need it |
+| **Images** | `src/ocre/oci` | A part of Ocre Core. It checks the names, reads the [format](../containers/ImageFormat.md) from a registry or a file, compares the digests, stores the layers, and compares what an image needs with what is given. The registry is in its own library, `OcrePull`, because not all the programs download |
 | **Ocre Runtime** | `src/runtime` | The interface of the [runtime engines](../building/application/CustomRuntime.md), and the built-in one, `wamr/wasip1`. It uses [WAMR](https://github.com/bytecodealliance/wasm-micro-runtime) to run WebAssembly with WASI preview 1 |
 | **Ocre VFS** | `src/vfs` | The [virtual files](../using/vfs/README.md): which driver serves each path, and the drivers. Their interface is in `<ocre/vfs.h>`. The drivers know nothing about the runtime engine |
 | **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done on [Linux](Platform.md#linux), [NuttX](Platform.md#nuttx) and [Zephyr](Platform.md#zephyr) |
@@ -40,7 +40,7 @@ The library has **contexts**, and each context has **containers**:
 
 - `ocre_initialize()` comes first. It prepares the built-in runtime engine, and the ones that your application adds. `ocre_deinitialize()` is the opposite, and also destroys the contexts that are left.
 - `ocre_create_context()` creates a context. It belongs to a [working directory](StateInformation.md), with the images, the volumes and the files of the containers. Two contexts cannot use the same directory at the same time.
-- `ocre_context_load_image()` and `ocre_context_download_image()` add an image to a context.
+- `ocre_context_pull_image()`, `ocre_context_load_image()` and `ocre_context_download_image()` add an image to a context.
 - `ocre_context_create_container()` creates a container in a context, from an image and more settings: arguments, environment variables, [capabilities](../containers/WritingContainers.md#capabilities), mounts and [virtual files](../using/vfs/README.md).
 
 When a context is destroyed, its containers are killed and removed. If one of them is still running 5 seconds after that, `ocre_destroy_context()` fails. The context can still be used, but its other containers do not run anymore. The images and the volumes stay. With the [option to keep them](../building/application/ContainerLifetime.md#containers-after-a-restart), the containers also stay in the working directory, except for the ones with `auto_remove`, and the next context has them again.
@@ -68,6 +68,8 @@ This is the order when an image is loaded:
 3. The manifest and the config. Ocre checks the platform, the runtime engine, and if the labels are valid.
 4. The layers. Ocre reads the list of their files, and checks the program.
 5. The files with the settings, and at the end the name. Only then the image exists.
+
+From a registry, it is the same, but Ocre asks for each part when it needs it. So everything that can fail comes before the layers, which are large: the platform, the runtime engine, the signature if there are trusted keys, and the space. What is already here is not downloaded again.
 
 ## Life of a container
 

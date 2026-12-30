@@ -21,12 +21,12 @@ With Ocre, the firmware has the drivers and Ocre, and each application is a cont
 
 ![Without Ocre, everything is one program. With Ocre, each application is a container that can be replaced alone.](images/firmware.svg)
 
-- **Change one application at a time.** Load a new image and start it, without flashing the device.
+- **Change one application at a time.** Pull a new image from a registry and start it, without flashing the device.
 - **Separate them.** A container only has its own memory. It cannot open files or use the network, unless you [allow it](containers/WritingContainers.md#capabilities).
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
 - **Develop on your computer.** The container that you tested on Linux is the one that runs on the device.
 
-On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are the same, such as `ocre run`, `ocre ps` and `ocre load`. The images have the same format, but the program in them is WebAssembly, and not one for Linux. [Differences from Podman and Docker](using/DifferencesFromPodman.md) has all the details.
+On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are the same, such as `ocre run`, `ocre ps` and `ocre pull`. The images have the same format and come from the same registries, but the program in them is WebAssembly, and not one for Linux. [Differences from Podman and Docker](using/DifferencesFromPodman.md) has all the details.
 
 ## Using Ocre
 
@@ -37,7 +37,7 @@ For users: install Ocre, configure it, and run containers.
 - [Ocre in Docker and Podman](using/OciImage.md): Ocre itself in a container, to try it or for a server
 - [Firmware of a release](building/samples/firmware.md#the-firmware-of-a-release): ready to flash, for the boards with NuttX or Zephyr
 - [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
-- [Images](using/Images.md): their names, how to get them, what they need, and what to do if one is refused
+- [Images](using/Images.md): their names, how to get them, what they need, who has signed them, and what to do if one is refused
 - [Differences from Podman and Docker](using/DifferencesFromPodman.md): for anyone who knows one of them
 - [Shell over the network](using/RemoteShell.md): SSH, for a device with NuttX or Zephyr
 - [Remote control](using/RemoteControl.md): the `ocre` command on your computer, for the containers of another system

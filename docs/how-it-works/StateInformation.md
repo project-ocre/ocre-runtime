@@ -24,7 +24,13 @@ The structure of this directory is described below. Currently it holds these dir
 - `images`
 - `containers`
 - `volumes`, once there is a volume
+- `trust`, on NuttX and Zephyr, if you create it: the [public keys](../using/Images.md#only-run-signed-images) that sign images. On Linux, this is `/etc/ocre/trust`
 - `buses`, on Linux, once a container used the driver [`messages`](../using/vfs/drivers/messages.md), was a server with [`stream`](../using/vfs/drivers/stream.md), or used [`pipe`](../using/vfs/drivers/pipe.md)
+
+There can also be these files:
+
+- `auth.json`: what [`ocre login`](../using/cli/ocre.md#ocre-login) has saved, in the format of Docker and Podman. The passwords are not encrypted. On Linux, only the user of Ocre can read it
+- `registries`, on NuttX and Zephyr, if you create it: [what is special about a registry](../using/Images.md#certificates-mirrors-and-http). On Linux, this is `/etc/ocre/registries`
 
 On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context()` fails in the others, with the code `OCRE_ERROR_IN_USE`. The lock is released when the context is destroyed or the process exits.
 
@@ -41,6 +47,7 @@ images/
     index
     manifest
     config
+    signature
     info
   layers/
     7d59d4245d3a...
@@ -51,12 +58,13 @@ images/
 | `names` | A line `NAME=DIGEST` for each name, such as `ghcr.io/user/hello:1.0=sha256:4f1d...`. Two names can have the same digest |
 | `sha256-HEX` | A directory for each image. `HEX` are the 64 digits of its digest |
 | `index`, `manifest`, `config` | The JSON files of the image, exactly as they came. `index` is only there if the image has one |
+| `signature` | The [signatures](../containers/ImageFormat.md#signatures), as they came, up to 8. Each one is a JSON text with a zero byte after it. Only if the image has one |
 | `info` | What Ocre needs from them, as a list of `name=value` in the format of the [settings of a container](#settings-of-a-container). It is written last. A directory without it is not an image |
 | `layers/HEX` | A layer, as a tar file without compression. `HEX` is its digest. If two images have the same layer, it is only here once |
 | `layers/HEX.gz` | On Linux, a layer as it came, if it was compressed. Here, `HEX` is the digest of the compressed file, because the same layer can be compressed in several ways. `ocre save` needs it |
 
 - The images are managed by Ocre. Do not write here yourself: use [`ocre load`](../using/cli/ocre.md#ocre-image-load), or [`ocre-image store`](../using/cli/ocre-image.md#ocre-image-store) for a new directory that no Ocre uses yet.
-- While an image is loaded, its files are in a directory whose name begins with a `.`. If the power is lost, it is removed at the next start.
+- While an image is downloaded or loaded, its files are in a directory whose name begins with a `.`. If the power is lost, it is removed at the next start.
 - An image without a name stays as long as a container uses it.
 - To back up an image, use [`ocre save`](../using/cli/ocre.md#ocre-image-save).
 - **A `.wasm` file in this directory** comes from a version before 0.9.0. It is not an image anymore. `ocre images` ends with a line about it, and `ocre image rm NAME.wasm` removes it. The containers that used it have the status `ERROR`. [Convert it](../containers/BuildingImages.md#convert-a-compiled-wasm-file), and create the containers again:
@@ -118,6 +126,7 @@ tr '\0' '\n' < config
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
 | `interactive` | `1` if the input of a detached container is kept open       | No              |
 | `restart`     | Restart policy, as in the `--restart` option                | No              |
+| `entrypoint`  | The program, as in the option `--entrypoint`. Empty if the one of the image was removed | No |
 | `arg`         | Argument                                                    | Yes             |
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
 | `capability`  | [Capability](../containers/WritingContainers.md#capabilities)             | Yes             |

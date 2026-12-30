@@ -124,16 +124,16 @@ For this example, start a web server on your computer, in the directory of `hell
 python3 -m http.server 8000
 ```
 
-If Wi-Fi is lost during `ocre load`, the command fails immediately, and nothing is left of the image. Type it again when the board is connected. If the access point disappears, the board connects again when it is back.
+If Wi-Fi is lost during `ocre pull` or `ocre load`, the command fails immediately, and nothing is left of the image. Type it again when the board is connected. If the access point disappears, the board connects again when it is back.
 
 To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
-### Download from GitHub
+### Download from a registry
 
-GitHub only has [https](../../samples/firmware.md#https-with-zephyr). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for GitHub releases, and the Devcontainer already has their files:
+Almost all registries, such as `ghcr.io` of GitHub, only have [https](../../samples/firmware.md#https-with-zephyr). The firmware needs the certificates of the authorities that you trust, so choose them when you build it. The [firmware of a release](../../samples/firmware.md#the-firmware-of-a-release) already has them. These two are the ones for `ghcr.io`: the first one for the server with the programs, and the second one for the registry itself. They can change, and then the message has the name of the server. [This table](../../samples/firmware.md#the-firmware-of-a-release) has the ones of other registries. The Devcontainer already has the files of these two:
 
 ```sh
-west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem"
+west build -p always -b esp32s3_devkitc/esp32s3/procpu src/samples/firmware/zephyr -- "-DOCRE_HTTPS_CA_FILES=/etc/ssl/certs/ISRG_Root_X1.pem;/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem"
 ```
 
 After you flash it and connect to the network:

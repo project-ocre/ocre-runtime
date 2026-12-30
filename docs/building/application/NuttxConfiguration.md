@@ -70,7 +70,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. This was not tested | None | No |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/monolithic.md#on-nuttx), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
 | `CONFIG_SYSTEM_OCRE_CLI` | The [`ocre` command](#the-ocre-command). Without it, only applications can control `ocred` | None | Yes, with `ocred` |
-| `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_download_image()`, to download images with http. This is an option of the NuttX applications | None | No |
+| `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_pull_image()` and `ocre_context_download_image()`, to download images with http. This is an option of the NuttX applications | None | No |
 | `CONFIG_OCRE_IMAGE_GZIP` | [Images](#images) that are compressed with gzip | None | Yes |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None | No |
 
@@ -83,7 +83,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | Option | Why |
 |--------|-----|
 | `CONFIG_NET_LOCAL_SCM` | `ocre` gives its terminal to `ocred` |
-| `CONFIG_NETUTILS_WEBCLIENT` | `ocre load` with a URL |
+| `CONFIG_NETUTILS_WEBCLIENT` | `ocre pull`, and `ocre load` with a URL |
 
 And these ones make it work well. Our firmware has all of them:
 
@@ -224,21 +224,22 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
-| `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs about 4 KB of flash, and 41 KB of the heap while an image is loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
+| `CONFIG_OCRE_TRUST_FILES` | None | [Public keys](../../using/Images.md#only-run-signed-images) that are a part of the firmware: absolute paths of `.pem` files, separated by spaces. With one or more, only signed images are accepted |
+| `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs about 4 KB of flash, and 41 KB of the heap while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
-While an image is loaded, Ocre also needs about 5 KB of the heap, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB.
+While an image is pulled or loaded, Ocre also needs about 5 KB of the heap, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB.
 
 ### Downloads with https
 
-By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, they also support https. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware uses. The certificates come from the option `-t` of its script, and the check of the date is off:
+By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, they also support https, which almost all the registries need. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware uses. The certificates come from the option `-t` of its script, and the check of the date is off:
 
 | Option | What it is |
 |--------|------------|
 | `CONFIG_CRYPTO_MBEDTLS` | Mbed TLS, from the NuttX applications |
-| `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre load` |
+| `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre pull` and `ocre load` |
 | `CONFIG_OCRE_HTTPS_CA_FILES` | The [trusted certificates](#trusted-certificates) |
 | `CONFIG_MBEDTLS_HAVE_TIME_DATE` | Refuse [expired certificates](#expired-certificates), if the device knows the date |
-| `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` is enough for the requests, and saves memory |
+| `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` saves memory. A longer request, for example with the token of a registry, is sent in several parts |
 
 This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of static RAM. During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
 
@@ -250,15 +251,15 @@ This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of 
 
 The certificate of the server and its name are always verified. NuttX has no list of certificate authorities, so you have to choose the ones that you trust. Without any, every download with https fails.
 
-Give their files to the build with `CONFIG_OCRE_HTTPS_CA_FILES`: absolute paths, separated by spaces. Each one is in the PEM or DER format. For our firmware, the option `-t` of the script does it, and the simulator and QEMU have a [default](../samples/firmware.md#https-with-nuttx). For example, the Devcontainer already has the files of these two, which are the ones for GitHub releases:
+Give their files to the build with `CONFIG_OCRE_HTTPS_CA_FILES`: absolute paths, separated by spaces. Each one is in the PEM or DER format. For our firmware, the option `-t` of the script does it, and the simulator and QEMU have a [default](../samples/firmware.md#https-with-nuttx). For example, the Devcontainer already has the files of these two, which are the ones for `ghcr.io`:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem esp32s3-devkit
+src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem esp32s3-devkit
 ```
 
 They are part of the firmware, so to change them, the firmware has to be updated. Only choose the ones that your servers need, because each download reads all of them into RAM.
 
-If a server redirects to another one, you need the authorities of both. For example, the files of the releases of GitHub are not on `github.com`, but on `release-assets.githubusercontent.com`. If one is missing, the message has the name of the server.
+If a server redirects to another one, you need the authorities of both. Almost all the registries do this. For example, the programs of `ghcr.io` are on `pkg-containers.githubusercontent.com`. If one is missing, the message has the name of the server.
 
 #### Expired certificates
 
@@ -457,8 +458,8 @@ In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mo
 | Crash when the container is running | `CONFIG_OCRE_CONTAINER_STACK_SIZE` is too small. Enable `CONFIG_STACK_COLORATION`, and check it with `ps` |
 | While one container computes, the others do not run | Set `CONFIG_RR_INTERVAL` |
 | While one container computes, the shell does not answer | Its [priority](#threads) is lower than the one of `ocred` |
-| `ocre load` fails with `File name too long` | Increase [`CONFIG_NAME_MAX`](#storage), and the one of the file system |
-| `Failed to load image: ...` | The rest of the message is the reason. Check the [list](../../using/cli/ocre.md#if-a-download-fails) |
+| `ocre pull` and `ocre load` fail with `File name too long` | Increase [`CONFIG_NAME_MAX`](#storage), and the one of the file system |
+| `Failed to pull '...'`, `Failed to load image: ...` | The rest of the message is the reason. Check the [list](../../using/cli/ocre.md#if-a-download-fails) |
 | `The URL, or a line of the answer, is too long` | Increase the [lengths](#servers) |
 | `The TLS handshake with '...' failed` | The [server](#servers) does not support the algorithms, or there is not enough memory |
 | A long command does nothing, or its end is missing | It arrived faster than the shell reads, for example because you pasted it, or it is longer than the shell allows. Check the [options of the shell](#the-ocre-command) |

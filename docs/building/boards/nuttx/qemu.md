@@ -93,7 +93,9 @@ QEMU has its own network, where your computer is `10.0.2.2`. For example, this l
 nsh> ocre load http://10.0.2.2:8000/hello.tar
 ```
 
-It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre load` works with files from GitHub, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
+It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
+
+A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests), with `ocre pull --plain-http`.
 
 Nobody can connect to QEMU, unless you forward a port with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html). For example, for a second terminal with [SSH](../../../using/RemoteShell.md#nuttx), replace `-netdev user,id=net` with this:
 

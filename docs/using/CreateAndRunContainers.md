@@ -33,7 +33,7 @@ The examples use a [function for CMake](../containers/BuildingImages.md#with-cma
 
 ## Bring it to the device
 
-There are two ways: load the file [on the device](#load-it-on-the-device), or put the image there when you [build Ocre](#with-the-build). For an image in a registry, get [the file](Images.md#get-an-image-from-a-registry) first.
+There are three ways: load the file [on the device](#load-it-on-the-device), put the image there when you [build Ocre](#with-the-build), or push it to [a registry](#from-a-registry).
 
 ### Load it on the device
 
@@ -89,6 +89,16 @@ The image is in the storage partition, which is not a part of the firmware. In t
 ```sh
 west flash --hex-file=build/zephyr/merged.hex
 ```
+
+### From a registry
+
+This is the usual way for many devices, and for updates. The name of the image must begin with your registry. [Push it](../containers/BuildingImages.md#push-it-to-a-registry), and then each device can download it:
+
+```sh
+ocre pull ghcr.io/user/filesystem:1.0
+```
+
+To try this without an account, use your computer as [the registry](../containers/BuildingImages.md#a-registry-for-tests).
 
 ## Run it
 

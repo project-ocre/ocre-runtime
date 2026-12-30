@@ -117,6 +117,22 @@ The image is a new package on GitHub, which can be private. Open it in the **Pac
 docker pull ghcr.io/project-ocre/ocre-runtime/ocre
 ```
 
+Do the same for the [images of the samples](#the-images-of-the-samples) and of the tests. Each one is its own package.
+
+### The images of the samples
+
+`ghcr.io/project-ocre/samples/hello-world` and the others are the first images that a user runs. They come from the repository [ocre-sdk](https://github.com/project-ocre/ocre-sdk), and its workflow pushes them:
+
+| Tag | When it moves |
+|-----|---------------|
+| `0.9.0` | Never, after the release |
+| `0.9`, `latest` | With each release. The documentation uses `0.9` |
+| `edge` | With each change of the main branch |
+
+The programs for the tests are in `ghcr.io/project-ocre/testing`, with the same tags. None of these images is signed yet.
+
+So release `ocre-sdk` before Ocre, and then check the first command of the [quick start](../using/QuickStart.md#linux) on a computer that is not logged in.
+
 ## The files
 
 | File | Content |

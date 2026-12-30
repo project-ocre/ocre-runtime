@@ -52,7 +52,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 
 ## Environment
 
-The daemon downloads the images for `ocre load URL`. So these are the variables of the daemon, and not the ones of whoever types the command. For the service, set them with `sudo systemctl edit ocred.service`.
+The daemon downloads the images for `ocre pull`, `ocre load URL`, `ocre run` and `ocre create`. So these are the variables of the daemon, and not the ones of whoever types the command. For the service, set them with `sudo systemctl edit ocred.service`.
 
 | Variable | What it is |
 |----------|------------|
@@ -67,6 +67,8 @@ These are the defaults of the package:
 |------|------------|
 | `/var/lib/ocre` | The working directory. Only the user `ocre` and root can see it |
 | `/run/ocre/ocre.sock` | The control socket |
+| `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
+| `/etc/ocre/trust` | The [trusted keys](../Images.md#only-run-signed-images) for signed images. It does not have to exist |
 
 In a [build from the source](../modes/daemon.md#build-it-from-the-source), they are `./src/ocre/var/lib/ocre` and `/tmp/ocre.sock`.
 

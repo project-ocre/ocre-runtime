@@ -44,7 +44,7 @@ The commands are the same, and so is the code of the client. The main difference
 | Who can control the containers | Root, the user that runs the daemon, and the members of a group that you choose | Everybody who can use a shell, and every program of the device. There are no users, so nothing checks who can read the source of `-v` |
 | Options to choose a daemon or a working directory | [Several](../cli/ocred.md#options) | The `ocre` command has none, because there is only one set of containers. Most of the settings are options of the build |
 | `ocre -v` | Shows the requests and the answers | Shows nothing more. The messages are where `ocred` was started, or in the log of Zephyr |
-| Downloads with https | Yes | If it is enabled in the build. There are [more differences](../cli/ocre.md#differences-between-the-systems) |
+| Downloads with https, which most registries need | Yes | If it is enabled in the build. There are [more differences](../cli/ocre.md#differences-between-the-systems) |
 | After Ctrl-D in `ocre attach` | The container can read again | The container [cannot read more](../cli/ocre.md#ocre-container-attach) until its next start |
 | [AOT images](../../containers/WritingContainers.md#aot-images) | They can always be stopped, killed and paused | Not always, while such a container only calculates |
 | [Virtual files](../vfs/README.md) | | There are also drivers for the pins and the registers of the board |
@@ -142,7 +142,7 @@ With MCUmgr, there is no keyboard. So `ocre attach` and `ocre logs -f` are not p
 
 It ends the commands that wait for a container, [as on Linux](daemon.md#ctrl-c). To notice it, such a command reads all the keys after its first second. So the other keys that you type are lost, and do not go to the next command. If the command runs a container that is not detached, the container gets them.
 
-A download with `ocre load` cannot be interrupted.
+A download, with `ocre pull`, `ocre load` or `ocre run`, cannot be interrupted.
 
 ## See also
 

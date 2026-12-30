@@ -11,31 +11,33 @@ If you know Docker or Podman, also check [what is different](DifferencesFromPodm
 
 ## What an image is
 
-An image has a WebAssembly program and its settings: the arguments, the environment, and what the program needs. It is a normal [OCI image](../containers/ImageFormat.md), so every registry can store it, such as `ghcr.io` or Docker Hub. For Ocre, it is in a file:
+An image has a WebAssembly program and its settings: the arguments, the environment, and what the program needs. It is a normal [OCI image](../containers/ImageFormat.md), so every registry can store it, such as `ghcr.io` or Docker Hub.
 
 ```sh
-ocre load hello.tar
-ocre run --rm hello:1.0
+ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
-The first command [loads the image](#load-an-image-from-a-file), and the second one creates a container and runs it.
+This downloads the image if it is not here yet, creates a container, and runs it. The next time, it uses the image that is here. An image can also come [from a file](#load-an-image-from-a-file).
 
-Ocre only runs WebAssembly. An image with a program for Linux, as most of the ones on Docker Hub, is [refused](#if-an-image-is-refused).
+The name is long, but you can [give it a short one](#give-a-long-name-a-short-one).
+
+Ocre only runs WebAssembly. An image with a program for Linux, as most of the ones on Docker Hub, is [refused](#if-an-image-is-refused) before anything large is downloaded.
 
 ## Give a long name a short one
 
-`ocre image tag` gives an image that is here one more name:
+`ocre image tag` gives an image that is here one more name. For example, this is `hello` for a sample of Ocre:
 
 ```sh
-ocre image tag ghcr.io/user/hello:1.0 hello
+ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
+ocre image tag ghcr.io/project-ocre/samples/hello-world:0.9 hello
 ocre run hello
 ```
 
 Both names are the same image, and it is stored only once. `hello` is a [local name](#full-names-and-local-names). The new name can also be a full one.
 
-**The short name does not follow the long one.** It stays at this version. If you load a newer version with the long name, only the long name gets it. To move the short name too, type the command with `tag` again. Until then, both versions are here and need space.
+**The short name does not follow the long one.** It stays at this version. If you pull or load a newer version with the long name, only the long name gets it. To move the short name too, type the command with `tag` again. Until then, both versions are here and need space.
 
-The short name is only on this device. So in a script for several devices, use the long name.
+The short name is only on this device, and Ocre never downloads it. So in a script for several devices, use the long name.
 
 ## Names
 
@@ -67,13 +69,11 @@ A name is a *full name* if its first part, before the first `/`, has a `.` or a 
 | `user/hello:1.0` | A local name |
 | `localhost/hello:1.0` | A local name. Podman gives such names to the images that it builds |
 
-**Ocre never guesses a registry.** Docker completes `hello` to `docker.io/library/hello`, and Ocre does not:
+**Ocre never guesses a registry.** Docker completes `hello` to `docker.io/library/hello`, and Ocre does not. A local name is only for an image that you have [loaded](#load-an-image-from-a-file) or [named yourself](#give-a-long-name-a-short-one), so it is never downloaded:
 
 ```text
 Failed to create container: There is no local image 'hello:1.0'. To download one, give the full name, such as ghcr.io/user/hello:1.0
 ```
-
-This version of Ocre cannot download it, also not with the full name. [Get the image as a file](#get-an-image-from-a-registry), and load it.
 
 For an image of Docker Hub, write the full name, such as `docker.io/user/hello:1.0`. Images without a user are in `library`: `docker.io/hello` is refused: `There is no 'docker.io/hello'. Its name is 'docker.io/library/hello'`.
 
@@ -89,19 +89,96 @@ ocre image inspect sha256:4f1d6c1fb1a6
 
 So `sha256` cannot be a local name.
 
-## Get an image from a registry
+## Download an image
 
-This version of Ocre cannot download from a registry. Use a program that can write the image to a file, such as [skopeo](https://github.com/containers/skopeo), and then [load the file](#load-an-image-from-a-file):
+`ocre run` and `ocre create` download an image that is not here. To download it before, or to get the newest version of a tag, use `ocre pull`:
 
 ```sh
-skopeo copy --override-os wasip1 --override-arch wasm --preserve-digests \
-    docker://ghcr.io/user/hello:1.0 oci-archive:hello.tar:ghcr.io/user/hello:1.0
-ocre load hello.tar
+ocre pull ghcr.io/user/hello:1.0
 ```
 
-The two `--override` options choose the program for WebAssembly if the image has several [platforms](../containers/ImageFormat.md#platform). For a private image, log in with `skopeo login` first.
+It prints the digest of the image. If the image is already here, it asks the registry if the tag has moved, and only downloads what is new.
+
+With `--pull`, you choose what `ocre run` and `ocre create` do:
+
+| Option | What it does |
+|---|---|
+| `--pull missing` | Downloads the image if it is not here. This is the default |
+| `--pull always` | Asks the registry each time, as `ocre pull`. If the registry does not answer, the container is not created |
+| `--pull never` | Never downloads |
+
+A local name is never downloaded, also not with `always`.
+
+- A container that exists never downloads anything, also not when it starts again. Check [what happens](#a-new-version-of-an-image) if you download a new version of its image.
+- If the connection is lost, Ocre connects again and continues where it was, up to 5 times. If this does not help, the download fails, and the next one starts at the beginning.
+- If the download fails, the image that was here before stays.
+
+### A registry without https
+
+Ocre always uses https. It only uses http for `localhost`, for addresses that begin with `127.`, and with this option:
+
+```sh
+ocre pull --plain-http 192.168.1.10:5000/hello:1.0
+```
+
+Everybody in the network can then change the image. `ocre run` does not have this option, so pull the image first.
+
+To always use http for a registry, write it in the [file `registries`](#certificates-mirrors-and-http).
+
+[`ocre-image serve`](../containers/BuildingImages.md#a-registry-for-tests) is such a registry, for an image that you have just built.
+
+### A private registry
+
+Log in once. Then `ocre pull` and `ocre run` can read your private images:
+
+```sh
+ocre login ghcr.io -u USER
+```
+
+It asks for the password. In a script, give the password on the standard input, so that nobody sees it in the list of processes:
+
+```sh
+ocre login ghcr.io -u USER --password-stdin < password.txt
+```
+
+**Use a token that can only read,** and not your own password. For `ghcr.io`, it is a token of GitHub with the permission `read:packages`. Ocre saves it without encryption in the file `auth.json` of the [working directory](../how-it-works/StateInformation.md). On Linux, only the user that runs Ocre can read this file. On a board, everybody who can read the flash or use the shell can.
+
+`ocre logout ghcr.io` removes it.
+
+On Linux, Ocre also uses what `podman login` and `docker login` have saved: first its own file, then `$XDG_RUNTIME_DIR/containers/auth.json`, and then `~/.docker/config.json`. It cannot use a password that is in a program for passwords (`credHelpers` and `credsStore`), or a login for only a part of a registry, such as `ghcr.io/user`. The daemon runs as another user, so it only knows what was saved with `ocre login`.
+
+### Certificates, mirrors and http
+
+The file `registries` has what is special about a registry, with one line for each:
+
+```text
+registry.example.com=ca=/etc/ocre/example.pem
+docker.io=mirror=registry.example.com/hub
+192.168.1.10:5000=plain-http
+```
+
+| Option | What it does |
+|---|---|
+| `ca=FILE` | Also trust the certificates in this file, in the PEM format, but only for this registry. Ocre then uses https for it, also for `localhost` |
+| `mirror=NAME` | First ask this registry for the image. If it does not have it, or does not answer, ask the real one. With the example, `docker.io/user/hello` is looked for in `registry.example.com/hub/user/hello`. The image keeps its own name |
+| `plain-http` | Use http, as with the option `--plain-http`. This is the only way for `ocre run` |
+
+Several options are separated by a comma, and `,`, `=` and `\` in a value have a `\` before them, as in the option [`-D`](vfs/Mounting.md#the-option). A line that begins with `#` is a comment.
+
+| System | Where the file is |
+|---|---|
+| Linux | `/etc/ocre/registries` |
+| NuttX and Zephyr | `registries` in the working directory, such as `/data/ocre/registries` |
+
+Ocre reads the file for each download, so a change needs no restart. If a line is not valid, all the downloads fail, and the message has the number of the line: `Line 2 of '/etc/ocre/registries' is not valid: 'docker.io'`.
+
+On Linux, Ocre also trusts the certificate in `/etc/containers/certs.d/REGISTRY/ca.crt`, which Podman uses, and the ones of [`SSL_CERT_FILE`](cli/ocre.md#trust-other-certificates-on-linux). For a daemon, the user `ocre` must be able to read all these files.
+
+A mirror can give another image for a tag, so only use one that you trust.
 
 ## Load an image from a file
+
+An image can also be a file. For this, no registry is necessary:
 
 ```sh
 ocre load hello.tar
@@ -119,7 +196,7 @@ The file is a tar file with the image layout of OCI. These programs make one:
 | Ocre | `ocre save -o hello.tar NAME` |
 | Docker 25 and later | `docker save -o hello.tar NAME` |
 | Podman | `podman save --uncompressed --format oci-archive -o hello.tar NAME`. Without `--uncompressed`, Podman compresses the image, and it gets another digest |
-| skopeo | `skopeo copy --preserve-digests docker://NAME oci-archive:hello.tar:NAME`, for an image [in a registry](#get-an-image-from-a-registry) |
+| skopeo | `skopeo copy --preserve-digests docker://NAME oci-archive:hello.tar:NAME` |
 
 `ocre load` reads the standard input if there is no file. It also downloads a file, with http or https:
 
@@ -134,18 +211,6 @@ ocre load http://192.168.1.10:8000/hello.tar
 - If the image has several platforms, only the one that this Ocre runs is stored. `--platform` chooses another one.
 - A file of `ocre save` and `ocre-image` begins with the list of its content. So Ocre only stores what it needs, and knows immediately if [the space](#the-space) is not enough. The files of Docker have this list at the end. From the standard input or a URL, Ocre has to store everything first, and then removes what it does not need.
 
-### A new version of an image
-
-- **A container keeps its image.** If you load a new version, the containers that exist still have the old one, also after a restart. To update, remove the container and create it again.
-- The new version takes the name. The old one stays without a name, also if no container uses it, and needs space. To remove all of these, use [`ocre image prune`](#remove-an-image). To remove only one, use [its digest](#use-a-digest).
-- If it fails, the image that was here before stays, and nothing is left of the new one. If the file has several images, the ones before it are already stored.
-
-### The space
-
-If you update an image, there must be space for both versions, because the old one stays until the new one is complete. If the file begins with the list of its content, Ocre checks the space before it stores the large parts: `There is not enough space. The image needs 512 KB, and 300 KB are free`. If the space ends later, Ocre removes what it has written, and the message has the reason of the system: `The image cannot be stored: No space left on device`.
-
-On NuttX and Zephyr, the program must also fit in the memory. For each container, it needs a free block that is as large as the program.
-
 ### To a device
 
 | Way | NuttX | Zephyr |
@@ -155,6 +220,22 @@ On NuttX and Zephyr, the program must also fit in the memory. For each container
 | Copy the file with [`scp`](RemoteShell.md#nuttx), and then `ocre load /data/hello.tar`. This needs the space twice, until you remove the file | Yes | No |
 | `ocre load /SD:/hello.tar`, from an SD card or another disk that is mounted | Yes | Yes |
 | [In the firmware](../building/samples/firmware.md) | Yes | Yes |
+
+## A new version of an image
+
+- **A container keeps its image.** If you pull or load a new version, the containers that exist still have the old one, also after a restart. To update, remove the container and create it again.
+- The new version takes the name. The old one stays without a name, also if no container uses it, and needs space. To remove all of these, use [`ocre image prune`](#remove-an-image). To remove only one, use [its digest](#use-a-digest).
+- If it fails, the image that was here before stays, and nothing is left of the new one. If a file has several images, the ones before it are already stored.
+
+### The space
+
+If you update an image, there must be space for both versions, because the old one stays until the new one is complete.
+
+Ocre compares the space with what is free before it stores the large parts: `There is not enough space. The image needs 512 KB, and 300 KB are free`. For a file, this is only possible if it begins with the list of its content.
+
+On Linux, Ocre also reserves the space for each part before it writes it, so nothing else can take it. The file systems of NuttX and Zephyr cannot do this, and some of Linux neither. If the space ends later, Ocre removes what it has written, and the message has the reason of the system: `The image cannot be stored: No space left on device`. A compressed image needs more space than the registry says, so this can happen even if the first comparison was right.
+
+On NuttX and Zephyr, the program must also fit in the memory. Each container needs a free block that is as large as the program. If there is none now, `ocre pull` and `ocre load` only give a warning, because there can be one later: `The program has 312 KB, and no free block of memory is large enough`. `ocre create` and `ocre run` fail with the same text.
 
 ## Save an image
 
@@ -169,12 +250,12 @@ Without `-o`, it writes to the standard output, but not to a terminal.
 With the [remote control](RemoteControl.md#images), the file is on your computer, and the image comes from the device.
 
 - The digest stays the same.
-- If the image had several platforms, only the one that is here is in the file. The list in the file still has the others, so some tools refuse it. For these, use `podman pull oci-archive:hello.tar:1.0`, with the tag at the end.
+- If the image had several platforms, only the one that is here is in the file. The list in the file still has the others, so some tools refuse it. The same is true for the signatures of an image, which are also in the file. For Podman, use `podman pull oci-archive:hello.tar:1.0`, with the tag at the end, and not `podman load`.
 - If the image was compressed, Linux keeps the compressed file for this. A board has no space for it, and refuses: `The layers were compressed. Build the image with 'compression=uncompressed' to save it`.
 
 **Docker only finds an image whose name has a registry.** It loads one with the name `hello:1.0`, but `docker run hello:1.0` then does not find it. So use a full name if the file is for Docker. Podman finds both.
 
-To send it to a registry, use [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `skopeo copy oci-archive:hello.tar:1.0 docker://ghcr.io/user/hello:1.0`.
+To send it to a registry, use [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `skopeo copy oci-archive:hello.tar:1.0 docker://ghcr.io/user/hello:1.0`. Ocre itself has no `push`.
 
 ## See what is here
 
@@ -213,6 +294,7 @@ env: MODE=auto
 need: led=/dev/led=pin,out,optional
 need: server=/dev/server=connection,about=Where to send the values
 label: org.opencontainers.image.version=1.0
+signature: /etc/ocre/trust/my-company.pem
 warning: The protocol 'pin' is experimental
 ```
 
@@ -334,7 +416,7 @@ If the image already has files there, for example an empty database, a new volum
 
 ## If an image is refused
 
-An image that Ocre cannot run is refused when it is loaded. These are the messages. If a download fails because of the network or the server, check [this list](cli/ocre.md#if-a-download-fails) instead.
+An image that Ocre cannot run is refused when it is pulled or loaded. These are the messages. If a download fails because of the network or the registry, check [this list](cli/ocre.md#if-a-download-fails) instead.
 
 | Message | What to do |
 |---|---|
@@ -345,6 +427,8 @@ An image that Ocre cannot run is refused when it is loaded. These are the messag
 | `The image runs a shell, '/bin/sh -c'. Write the entrypoint as a list: ENTRYPOINT ["/hello.wasm"]` | The same. Without the brackets, Docker adds a shell, and there is none |
 | `The image has no file '/hello.wasm'. It has: '/app/hello.wasm'` | Correct the path in `ENTRYPOINT` or in `COPY` |
 | `The image has too many files. This Ocre can use 256` | Put fewer files in it, or build the firmware with a larger [limit](../building/application/NuttxConfiguration.md#images) |
+| `The image is not signed, and this Ocre only accepts signed images` | Ask the author for a signed image, or [sign it](../containers/BuildingImages.md#sign-an-image) with your own key |
+| `The image is signed with a key that this Ocre does not trust` | Check where the image comes from. If you trust the author, [add the key](#only-run-signed-images) |
 | `Layer 1 is compressed with zstd. Build the image with 'compression=gzip' or 'compression=uncompressed'` | Do this. It is an option of the [output](../containers/BuildingImages.md#with-a-containerfile). A firmware can also be [built without gzip](../building/application/NuttxConfiguration.md#images). The message is then nearly the same |
 | `Layer 1 has the type '...', which Ocre does not read` | The image is in another format. For example, a component (WASI preview 2) can have its own type. Look for another image, or [build it](../containers/BuildingImages.md) |
 | `This is not an image of a container, but '...'` | A registry can also store other things, such as signatures. Check the name |
@@ -355,11 +439,44 @@ An image that Ocre cannot run is refused when it is loaded. These are the messag
 | `The file is not valid: it has the old format of Docker. Save it with Docker 25 or later, or with 'podman save --format oci-archive'` | Do this |
 | `The image in the file has no name. Give it one with '-t NAME'` | Do this |
 | `The file is not valid: it is a WebAssembly file, and not an image. To make one: ocre-image build -t hello -o hello.tar FILE.wasm` | [Convert it](../containers/BuildingImages.md#convert-a-compiled-wasm-file), and load the file `hello.tar` |
+| `'https://example.com/hello.tar' is a URL, not the name of an image. To load a file from there: ocre load https://example.com/hello.tar` | `ocre pull` is only for registries |
 | `The image is not valid: ...` | It is damaged, or larger than the [limits](../containers/ImageFormat.md#limits) |
 | `Image 'sha256:...' is damaged. Load it again, or remove it` | An image that is here cannot be read. The others are not affected. Load the same file again, or [remove the image](#remove-an-image) with this digest |
 | `Somebody has removed the image in the meantime. Load it again` | The image was already here, so its parts were not stored again. But it was removed before the end of the file |
 
-If the program needs instructions that the runtime engine does not have, or functions that it does not know, the image can be loaded, but no container is created. The message then comes from the runtime engine.
+If the program needs instructions that the runtime engine does not have, or functions that it does not know, the image can be stored, but no container is created. The message then comes from the runtime engine.
+
+## Only run signed images
+
+A signature shows that an image comes from the owner of a key, and that nobody has changed it. Without any setting, Ocre accepts all images, also the ones without a signature. To change this, give Ocre the public keys that you trust:
+
+| System | Where the keys are |
+|---|---|
+| Linux | Files with the ending `.pem` in `/etc/ocre/trust` |
+| NuttX and Zephyr | The same in `trust` of the working directory, such as `/data/ocre/trust`. Or in the firmware, with an option of the build for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images) |
+
+For example, to only run what your company and a supplier have signed:
+
+```sh
+sudo install -d /etc/ocre/trust
+sudo cp my-company.pem supplier.pem /etc/ocre/trust/
+```
+
+The samples of the Ocre project are not signed yet.
+
+- **As soon as there is one key, an image without a valid signature is refused,** by `ocre pull`, `ocre load`, `ocre create` and `ocre run`. This is also so for images that were already here: pull or load them again to get their signature. There is no option to skip this.
+- It does not matter which key it was. All of them can sign every image.
+- To stop trusting a key, remove its file. Then no new container is created from its images. A container that exists still starts, because it was accepted when it was created.
+- A file can have several keys. A name that begins with `.` is ignored.
+- A file that is not a valid key is an error, and everything is refused until it is corrected: `'/etc/ocre/trust/a.pem' is not a public key of the type ECDSA P-256`. For the daemon, the user `ocre` must be able to read all of them.
+- `ocre image inspect` shows the file of the key that has signed the image, or `firmware` for a key in the firmware.
+- `ocre save` and `ocre load` keep the signature. `docker save` and `podman save` lose it. NuttX and Zephyr only ask a registry for the signature if they have a key, so without one it is also missing in the file of `ocre save`.
+
+**It does not protect against everything:**
+
+- The signature says nothing about the name and the version. Somebody who controls the registry can give you an older image with a valid signature. If this matters, use a [digest](#names).
+- Whoever can write in the directory of the keys can add one. On Linux, this is root. On a board, it is everybody who can use the shell. So for a product, put the keys in the firmware: these ones cannot be removed, but others can still be added.
+- With daemonless, a user can run WebAssembly programs without Ocre too. So the keys protect this user from wrong images, and not the computer from this user.
 
 ## Security
 
@@ -367,3 +484,4 @@ If the program needs instructions that the runtime engine does not have, or func
 - https protects the download. Ocre compares each file with its digest before it is stored, so an error in the network does not go unnoticed. It does not read the image again for each start. If the storage gets damaged later, remove the image and load it again.
 - The files of an image cannot damage your system: Ocre reads them from the layer. It only copies files into a [volume](#volumes-of-an-image) or the directory of a container, and nothing of them can be outside of it.
 - To be sure that you always get the same image, use its [digest](#names).
+- To be sure who made it, use [signatures](#only-run-signed-images).

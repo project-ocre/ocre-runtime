@@ -157,10 +157,11 @@ ocre -H tcp://192.0.2.7:7376 -K ocre.key load hello.tar
 ocre -H tcp://192.0.2.7:7376 -K ocre.key save -o copy.tar hello:1.0
 ```
 
-With a URL, the device downloads the file. So it must be able to reach the server, and `127.0.0.1` is the device itself:
+With a URL, or with the name of an image in a registry, the device downloads it. So it must be able to reach the server, and `127.0.0.1` is the device itself:
 
 ```sh
 ocre -H tcp://192.0.2.7:7376 -K ocre.key load http://192.0.2.10:8000/hello.tar
+ocre -H tcp://192.0.2.7:7376 -K ocre.key pull ghcr.io/user/hello:1.0
 ```
 
 A board cannot save an image whose layers [were compressed](Images.md#save-an-image).
@@ -168,7 +169,7 @@ A board cannot save an image whose layers [were compressed](Images.md#save-an-im
 ## What is different
 
 - The paths of `-v` and the devices of `-D` are the ones of the system of the daemon, and not the ones of your computer.
-- `ocre load URL` downloads the image there. The files of `ocre load` and `ocre save` are [on your computer](#images).
+- `ocre pull` and `ocre load URL` download the image there. The files of `ocre load` and `ocre save` are [on your computer](#images).
 - With NuttX and Zephyr, everything that is [different in the monolithic mode](modes/monolithic.md#differences-to-the-daemon) stays different. For example, only the last 4 KB of the output are in the logs. On Zephyr, a container that is not detached has no input.
 - `ocre` reads its input before the container needs it. So in a script, the commands after `ocre run` could miss a part of their input. If the container does not need any, use `ocre run ... < /dev/null`.
 
@@ -192,7 +193,7 @@ After about 30 seconds without an answer, both sides give up. If a device with N
 |---------|--------------|
 | `ocre run` and `ocre start` | The container is killed, as with Ctrl-C. A detached one continues |
 | `ocre attach`, `ocre wait` and `ocre logs -f` | They end, and the container keeps running |
-| `ocre load URL` | The download is cancelled. NuttX and Zephyr finish it |
+| `ocre pull`, and `ocre load URL` | The download is cancelled. NuttX and Zephyr finish it |
 | `ocre load` with a file | Usually nothing is stored, but the device can already have a complete image. Check it with `ocre images` |
 | `ocre save` | The file is not complete, and `ocre` removes it |
 

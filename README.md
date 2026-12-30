@@ -20,14 +20,14 @@ Ocre runs your applications as containers on Linux, and on microcontrollers with
 If you know Docker, you already know the commands. They are the same on a server, on a Raspberry Pi, and in the shell of a microcontroller:
 
 ```sh
-ocre load https://example.com/app.tar
-ocre run -d -n app --restart always -v data:/data app:1.0
+ocre pull ghcr.io/user/app:1.0
+ocre run -d -n app --restart always -v data:/data ghcr.io/user/app:1.0
 ocre logs -f app
 ```
 
 ## Why Ocre
 
-- **Update one application, not the firmware.** Load a new image and start it. Nothing is flashed, and the other applications keep running.
+- **Update one application, not the firmware.** Pull a new image and start it. Nothing is flashed, and the other applications keep running.
 - **An error stays in its container.** A container only has its own memory. It has no files, no network and no devices, unless you allow them.
 - **Develop on your computer.** The image that you tested on Linux is the one that runs on the device.
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
@@ -85,7 +85,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **[Command line](docs/using/cli/ocre.md)** | | | |
 | `run`, `ps`, `attach`, `images` and more | ✅ | ✅ | ✅ |
 | Logs | In files (none with the library) | In RAM | In RAM |
-| [Images](docs/using/Images.md) from a file or a URL | ✅ | ✅ | ✅ |
+| [Images](docs/using/Images.md) from a registry, a file or a URL | ✅ | ✅ | ✅ |
 | Images can [say what they need](docs/using/Images.md#what-an-image-needs) | ✅ | ✅ | ✅ |
 | Pipes and files as input and output | ✅ | ✅ | No |
 | Ctrl-C and Ctrl-D | ✅ | ✅ | ✅ |
@@ -97,7 +97,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 
 [^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample does not enable.
 
-Images are built as for Docker and Podman, and have the same format, but the program in them must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromPodman.md) are on one page.
+Images are built, pushed and pulled as for Docker and Podman, but the program in them must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromPodman.md) are on one page.
 
 ## Try it
 

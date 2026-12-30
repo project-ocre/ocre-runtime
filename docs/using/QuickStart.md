@@ -36,7 +36,7 @@ ocre images
 
 ### Your own container
 
-Write the program in the file `hello.c`:
+This needs no registry and no account. Write the program in the file `hello.c`:
 
 ```c
 #include <stdio.h>

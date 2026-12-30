@@ -13,7 +13,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | Flash, depending on the [module](#modules) | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 512 KB of internal RAM | Used by NuttX |
 | 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the [containers](#memory) |
-| Wi-Fi | For `ocre load URL` and for the containers |
+| Wi-Fi | For `ocre pull` and for the containers |
 | Bluetooth | Not used |
 | LED with colors, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
 
@@ -67,7 +67,7 @@ nsh> ocre run hello-world
 
 ## Wi-Fi
 
-It is the same as on the [Pico Plus 2 W](pico_plus2_w.md#wi-fi), also for the [downloads from GitHub](pico_plus2_w.md#download-from-github). The chip only supports 2.4 GHz.
+It is the same as on the [Pico Plus 2 W](pico_plus2_w.md#wi-fi), also for the [downloads from a registry](pico_plus2_w.md#download-from-a-registry). The chip only supports 2.4 GHz.
 
 While it connects, the console can show many lines with `heap_caps_free: ... routing to free()`. They come from the libraries of Espressif, and are harmless.
 
