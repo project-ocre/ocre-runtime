@@ -89,11 +89,13 @@ ocre ps
 ## Use
 
 ```sh
-ocre pull https://example.com/hello.wasm
-ocre run -d -n hello --restart always hello.wasm
+ocre load hello.tar
+ocre run -d -n hello hello:1.0
 ocre ps
 ocre logs hello
 ```
+
+This loads the image `hello:1.0` from a file, and runs it. [Building images](../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes such a file from your program, and [Images](Images.md) explains where else images come from.
 
 Do not use `sudo` for this. With `ocre-daemonless`, `sudo ocre` shows the containers of root, and not yours.
 
@@ -143,7 +145,7 @@ With `ocre-daemonless`, this is your own user. With `ocre-daemon`, it is always 
 
   ```sh
   sudo install -d -o ocre -g ocre /srv/data
-  ocre run -v /srv/data:/data hello.wasm
+  ocre run -v /srv/data:/data my-image
   ```
 
 - Give `ocre` the permission for only this directory. It also needs to enter all the directories above it:
@@ -184,7 +186,7 @@ Then run `sudo systemctl restart ocred.service`. This is for all the containers 
 
 To control the daemon from another computer, use [SSH, or a key](RemoteControl.md).
 
-`ocre pull` downloads the image in the daemon. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#image-pull), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
+The daemon downloads the images of `ocre load URL`. If it needs a proxy, add it in the same way: `Environment=https_proxy=http://proxy.example.com:3128`. To [trust other certificates](cli/ocre.md#trust-other-certificates-on-linux), add `Environment=SSL_CERT_FILE=/etc/ocre/ca.pem`. The user `ocre` has to be able to read this file.
 
 ## Files
 
@@ -258,4 +260,4 @@ sudo systemctl enable --now ocred.service
 
 This does not install the manual pages, because the build of Ocre does not need the tools that make them. To have them, [make them first](../contributing/RenderDocs.md#manual-pages), and add `-DOCRE_MAN_DIR=$PWD/build/man` to the first command.
 
-The components are `daemon` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreRuntimeWamr -lOcreVfs -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread`. [Linux application](../building/application/CustomLinuxApplication.md) shows the other way, which builds the library together with the application.
+The components are `daemon` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread`. [Linux application](../building/application/CustomLinuxApplication.md) shows the other way, which builds the library together with the application.

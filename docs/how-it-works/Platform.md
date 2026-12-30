@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Platform
 
-This page is for who wants to run Ocre on another operating system, or to change how it uses the current ones. It lists what Ocre needs from the system, and the functions that each platform must provide. The code is in `src/platform`, and the headers of these functions in `src/platform/include/ocre/platform`.
+This page is for anyone who wants to run Ocre on another operating system, or to change how it uses the current ones. It lists what Ocre needs from the system, and the functions that each platform must provide. The code is in `src/platform`, and the headers of these functions in `src/platform/include/ocre/platform`.
 
 Ocre targets a POSIX-like operating system and makes heavy use of the POSIX API.
 
@@ -25,11 +25,11 @@ Check the [WAMR porting guide](https://github.com/bytecodealliance/wasm-micro-ru
 
 ## Container loading
 
-Each platform decides how an image is loaded into the memory.
+Each platform decides how the program of an image is loaded into the memory. It is a part of the layer, a tar file, so the runtime engine gets the file, the offset and the size.
 
 The following functions must be available in the platform:
 
-- `void *ocre_platform_load_file(const char *path, size_t *size)`: should make the contents of the file specified in `path` available in a linear memory. This is usually implemented as `mmap(2)` or `open(2)` then `malloc(3)` and `read(2)`
+- `void *ocre_platform_load_file(const char *path, uint64_t offset, size_t *size)`: should make a part of the file specified in `path` available in a linear memory: `*size` bytes after `offset`, or everything after it if `*size` is 0. A program is only a part of the file of its image. If the file does not have this part, it should fail. This is usually implemented as `mmap(2)` or `open(2)` then `malloc(3)` and `read(2)`
 - `int ocre_platform_unload_file(void *buffer, size_t size)`: should release whatever was acquired by `ocre_platform_load_file`. This is usually implemented as `munmap(2)` or `free(3)`
 
 Check `file_mmap.c`, `file_alloc_read.c` and `file_alloc_fread.c` in `src/platform/posix` for reference implementations.
@@ -45,6 +45,13 @@ The following functions must be available in the platform:
 - `void *ocre_platform_realloc(void *p, size_t size)`: should reallocate the memory allocated by `ocre_platform_malloc`. This is usually implemented as `realloc(3)`
 
 Check the files in `src/platform/*/memory.c` for reference implementations.
+
+## Images
+
+`src/ocre/oci` reads the images, and is the same on all the systems. It needs these functions:
+
+- `ocre_platform_sha256_*()`: the SHA-256 hash of data that arrives in parts, to compare it with the digests. For now, all the systems use the same small implementation in `src/ocre/sha256`. These functions exist so that a system can use its own library or hardware instead
+- `int ocre_platform_get_free_space(const char *path, uint64_t *size)`: how much can still be written to this file system. Ocre refuses an image that does not fit before it stores the large parts. If the system does not know it, the function returns a negative value, and the image is stored until the space ends
 
 ## Random numbers
 
@@ -65,17 +72,19 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | Header | Functions | What they are for |
 |--------|-----------|-------------------|
 | `lock.h` | `ocre_platform_lock_directory()`, `ocre_platform_unlock_directory()` | Only one process at a time can have a context in a [working directory](StateInformation.md). On Zephyr, which has a single program and no locks for files, they keep a list in memory |
+| `free_space.h` | `ocre_platform_get_free_space()` | How much can still be written to a file system, to refuse an image that does not fit. This is `statvfs(3)` on Linux, `statfs()` on NuttX and `fs_statvfs()` on Zephyr. If the file system does not say it, the image is stored until the space ends |
+| `rename.h` | `ocre_platform_rename_new()` | Gives a new name to a file or directory, but only if nothing has this name yet. On Linux, this is one step for all the processes |
 | `lstat.h` | `ocre_platform_lstat()` | As `lstat(2)`. On a system without symbolic links, it is `stat(2)` |
 | `path.h` | `ocre_platform_absolute_path()` | The absolute path of a file or directory. On a system without a current directory, it only copies the path |
 | `empty_input.h` | `ocre_platform_open_empty_input()`, `ocre_platform_close_empty_input()` | The input of a detached container, which is always at its end. This is usually implemented as `open(2)` of `/dev/null`. On Zephyr, it is the standard input, because it never has anything to read |
 | `access.h` | `ocre_platform_may_read_directory()` | Tells if the user of this process can read the source of a mount. On a system without users, it is always true |
-| `download.h` | `ocre_platform_download_file()` | Downloads an image, for `ocre_context_pull_image()`. It is in its own library, because not all the programs need it |
+| `download.h` | `ocre_platform_download()` | Downloads a file, for `ocre_context_download_image()`. It is in its own library, because not all the programs need it |
 | `stream.h` | `ocre_platform_open_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on NuttX and Zephyr |
 | `terminal.h` | `ocre_platform_terminal_open()`, `ocre_platform_terminal_close()`, `ocre_platform_is_terminal()`, `ocre_platform_read_available()` | The terminal of the user, while they are attached to a container: it gives every key at once, and is restored at the end. Each platform has its own header, as for `event.h` |
 | `local.h` | `ocre_platform_local_listen()`, `ocre_platform_local_connect()`, `ocre_platform_wait()` and others | The connection between the client and the [server](ControlProtocol.md), and the files that the client sends along. It is a local socket on Linux and NuttX. On Zephyr, it is an object in memory, because a socket cannot carry files there |
 | `peer.h` | `ocre_platform_check_peer()`, `ocre_platform_explain_access()` | Tells if the client can trust who listens. On a system without users, there is nothing to check |
 | `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [core of the virtual files](VirtualFiles.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
-| `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of who controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
+| `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of whoever controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
 | `socket.h` | `ocre_platform_bind_to_interface()`, `ocre_platform_keep_alive()` | For the drivers of the virtual files for the network |
 | `gpio.h` | `ocre_platform_gpio_open()` and others | The pins of the board, for the driver [`gpio`](../using/vfs/drivers/gpio.md). On Linux, there is also `ocre_platform_gpio_conflict()`, because nobody [holds the pin](VirtualFiles.md#a-container-that-does-not-run) of a container that does not run |
 | `mmio.h` | `ocre_platform_mmio_open()`, `ocre_platform_mmio_close()` | The registers of a device, for the driver [`mmio`](../using/vfs/drivers/mmio.md). Only on Linux, in `src/platform/linux`, because there a program has to map them first |
@@ -168,7 +177,7 @@ Only the flat build of NuttX is supported (`CONFIG_BUILD_FLAT`), where the appli
 
 The runtime engine stops a container that is blocked with the signal `SIGUSR1`. It installs the handler only once after the boot, but NuttX removes it when the program exits. `blocking_op.c` installs it each time that Ocre is initialized. Without it, the next program could not stop its containers.
 
-**Stack of the containers.** The simulator needs 64 KB, because the system also uses this stack for the functions of the computer. A container that waits to start again because of its [restart policy](../using/cli/ocre.md#container-create) keeps its stack, and uses the same one for the next run.
+**Stack of the containers.** The simulator needs 64 KB, because the system also uses this stack for the functions of the computer. A container that waits to start again because of its [restart policy](../using/cli/ocre.md#ocre-container-create) keeps its stack, and uses the same one for the next run.
 
 **User memory.** If the board has external RAM, NuttX can add it to the heap. Check [Adding a NuttX board](../building/boards/AddNuttxBoard.md#memory).
 
@@ -176,7 +185,7 @@ The runtime engine stops a container that is blocked with the signal `SIGUSR1`. 
 
 **Logs of the containers.** `stream.c` makes the file descriptor that the container writes to, in the same way as NuttX does for `eventfd()`. `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log. With 0, there are no logs, and the containers write directly to the console.
 
-**Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_pull_image()` also supports [https](../building/application/NuttxConfiguration.md#downloads-with-https), with Mbed TLS. The name of the host, the path, and each line of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHTTPLINE`. Their defaults are small, so set them if your server redirects to another one.
+**Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_download_image()` also supports [https](../building/application/NuttxConfiguration.md#downloads-with-https), with Mbed TLS. The name of the host, the path, and each line of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHOSTNAME`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHTTPLINE`. Their defaults are small, so set them if your server redirects to another one.
 
 **Virtual files.** The driver [`gpio`](../using/vfs/drivers/gpio.md) uses the pins that the board registers as devices in `/dev` (`gpio.c`).
 
@@ -194,7 +203,7 @@ For the options of an application, check [Configuration for Zephyr](../building/
 
 **Logs of the containers.** They work as on NuttX: `stream.c` makes the file descriptor, and `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log.
 
-**Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_pull_image()` also supports [https](../building/application/ZephyrConfiguration.md#downloads-with-https), with Mbed TLS.
+**Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_download_image()` also supports [https](../building/application/ZephyrConfiguration.md#downloads-with-https), with Mbed TLS.
 
 **Working directory.** Zephyr has no locks for files. There is only one program, so `lock.c` keeps a list of the directories that are in use. It compares them without `.`, `..` and repeated `/`: Zephyr has no links and no current directory, so this finds a directory under any of its names. Only on FAT, a name with other capital letters is not found.
 

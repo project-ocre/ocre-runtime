@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # State information
 
-This page describes the files that Ocre keeps, and where. It is for who uses the Ocre Library, or wants to know what the `ocre` command writes.
+This page describes the files that Ocre keeps, and where. It is for anyone who uses the Ocre Library, or wants to know what the `ocre` command writes.
 
 The state information directory holds the data that an Ocre context keeps: the images, the volumes and the files of the containers. The other pages call it the **working directory**. It is the same directory.
 
@@ -32,9 +32,39 @@ The [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonles
 
 ### `images`
 
-This directory holds the images available for local execution.
+This directory holds the [images](../using/Images.md) that are here:
 
-With the [`ocre` command](../using/cli/ocre.md), `ocre pull` and `ocre image rm` manage it. The user can add or remove files in this directory but they must be careful to avoid race conditions.
+```text
+images/
+  names
+  sha256-4f1d6c1fb1a6.../
+    index
+    manifest
+    config
+    info
+  layers/
+    7d59d4245d3a...
+```
+
+| File | What it is |
+|------|------------|
+| `names` | A line `NAME=DIGEST` for each name, such as `ghcr.io/user/hello:1.0=sha256:4f1d...`. Two names can have the same digest |
+| `sha256-HEX` | A directory for each image. `HEX` are the 64 digits of its digest |
+| `index`, `manifest`, `config` | The JSON files of the image, exactly as they came. `index` is only there if the image has one |
+| `info` | What Ocre needs from them, as a list of `name=value` in the format of the [settings of a container](#settings-of-a-container). It is written last. A directory without it is not an image |
+| `layers/HEX` | A layer, as a tar file without compression. `HEX` is its digest. If two images have the same layer, it is only here once |
+| `layers/HEX.gz` | On Linux, the same layer as it came, if it was compressed. `ocre save` needs it |
+
+- The images are managed by Ocre. Do not write here yourself: use [`ocre load`](../using/cli/ocre.md#ocre-image-load), or [`ocre-image store`](../using/cli/ocre-image.md#ocre-image-store) for a new directory that no Ocre uses yet.
+- While an image is loaded, its files are in a directory whose name begins with a `.`. If the power is lost, it is removed at the next start.
+- An image without a name stays as long as a container uses it.
+- To back up an image, use [`ocre save`](../using/cli/ocre.md#ocre-image-save).
+- **A `.wasm` file in this directory** comes from a version before 0.9.0. It is not an image anymore. `ocre images` ends with a line about it, and `ocre image rm NAME.wasm` removes it. The containers that used it have the status `ERROR`. [Convert it](../containers/BuildingImages.md#convert-a-compiled-wasm-file), and create the containers again:
+
+  ```text
+  Images of older versions, which cannot be used anymore: hello.wasm
+  To remove one: ocre image rm NAME
+  ```
 
 ### `containers`
 
@@ -63,8 +93,8 @@ In the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemon
 - `config`: The settings of the container. Check their [format](#settings-of-a-container). The supervisor of the container locks this file for as long as it exists.
 - `status`: Exit status of the last run, in the same format as `ocre_container_wait()`. If the container was stopped or killed, the word `stopped` follows after a space. It is -1 while the container runs, so this is also what is left if its supervisor is killed, or if the system restarts. `ocre wait` then says that the container was killed. This file does not exist if the container was never started.
 - `ctl`: Control socket, only while the container runs.
-- `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](../using/cli/ocre.md#container-logs) to read them.
-- `restart`: Only if the container has a [restart policy](../using/cli/ocre.md#container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](../using/cli/ocre.md#start-at-boot).
+- `log` and `log.old`: Output of the container since the user last started it. If it starts again because of its restart policy, the new output is added. When `log` is full, it replaces `log.old`. These are not text files: use [`ocre logs`](../using/cli/ocre.md#ocre-container-logs) to read them.
+- `restart`: Only if the container has a [restart policy](../using/cli/ocre.md#ocre-container-create), and the user wants it to be running. It is empty. `ocre kill` removes it. It is still there if the system restarts, or if the daemon is stopped, so it is known which containers with the policy `unless-stopped` should [start at boot](../using/cli/ocre.md#start-at-boot).
 - `rootfs`: Root filesystem, only for the containers with the `filesystem` capability.
 
 The container can only access `rootfs`.
@@ -79,8 +109,9 @@ tr '\0' '\n' < config
 
 | Name          | Value                                                       | Can be repeated |
 | ------------- | ----------------------------------------------------------- | --------------- |
-| `image`       | Name of the image                                           | No              |
-| `runtime`     | Runtime engine. If missing, it is `wamr/wasip1`.           | No              |
+| `image`       | Name of the image, as the user wrote it                     | No              |
+| `image_digest` | Digest of the image. The container always uses this one, also if the name moves to another image | No |
+| `runtime`     | The runtime engine that was chosen. If missing, it is `wamr/wasip1` | No      |
 | `detached`    | `1` if the container runs in the background                 | No              |
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
 | `interactive` | `1` if the input of a detached container is kept open       | No              |
@@ -89,15 +120,16 @@ tr '\0' '\n' < config
 | `env`         | Environment variable, as `NAME=VALUE`                       | Yes             |
 | `capability`  | [Capability](../containers/WritingContainers.md#capabilities)             | Yes             |
 | `mount`       | Mount, as `SOURCE:DESTINATION[:ro]`                         | Yes             |
-| `device`      | [Virtual file](../using/vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...` | Yes   |
+| `device`      | [Virtual file](../using/vfs/Mounting.md), as `PATH=DRIVER[,OPTION[=VALUE]]...`. Also the ones that Ocre has [mounted by itself](../containers/ImageFormat.md#automatic-mounts) | Yes   |
+| `no_need`     | A need of the image that was switched off with `--no-need`  | Yes             |
 
-All of them are optional, except `image`. The ID of the container is the name of its directory. The environment variables can have secrets, so only the user that created the container can read this file.
+All of them are optional, except `image` and `image_digest`. What comes from the image, such as its environment variables, is not here: Ocre reads it from the image at each start. The ID of the container is the name of its directory. The environment variables can have secrets, so only the user that created the container can read this file.
 
 A new version of Ocre must be able to load the containers that an old one saved. So a new setting gets a new name, and it has its default value if it is missing. The meaning of the existing names never changes. The names that Ocre does not know are ignored.
 
 ### `volumes`
 
-Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. More than one container can use the same volume, also at the same time.
+Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. If the image has a [volume](../containers/ImageFormat.md#volumes) at this path, its files are copied then. They are first in a hidden directory, so after a power loss the volume is complete or not there. More than one container can use the same volume, also at the same time.
 
 Ocre never removes a volume by itself. Use `ocre volume rm`, which refuses to remove a volume that a container uses.
 

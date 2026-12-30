@@ -13,7 +13,7 @@ The [Discovery Kit for IoT Node with STM32U5 Series](https://www.st.com/en/evalu
 | 64 MB of external flash | 16 MB are the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition) of the `demo` and `firmware` samples. The `mini` sample has it in the internal flash |
 | 8 MB of external RAM (PSRAM) | Used for the images and the [memory of the containers](#memory), but on this board only by the `firmware` sample. The `demo` and `mini` samples do not enable it here |
 | Wi-Fi module, an EMW3080 | Not supported by Zephyr |
-| Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre pull` and for the containers |
+| Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre load URL` and for the containers |
 | Two LEDs, and the user button | Used by the containers, as [`led0`, `led1`](#leds-and-button) and `sw0` |
 | Random numbers from the hardware | Used for the downloads with https |
 
@@ -38,7 +38,7 @@ For the W5500 Ethernet shield of WIZnet, replace `enc28j60` with `wiznet_w5500`.
 These commands do not preload any image. Add the ones that you need, for example:
 
 ```sh
-west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
+west build -p always -b b_u585i_iot02a src/samples/firmware/zephyr/ -- "-DOCRE_SDK_PRELOADED_IMAGES=hello-world;cat"
 ```
 
 The firmware can download images with https, if you choose the [certificates to trust](../../samples/firmware.md#https-with-zephyr). The random numbers for this come from the hardware.
@@ -86,7 +86,7 @@ To exit, press Ctrl-A, and then Ctrl-X.
 With the `firmware` sample, press Enter to see the prompt, and run a container:
 
 ```text
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
 The commands are in the page of [`ocre`](../../../using/cli/ocre.md), and [Monolithic](../../../using/modes/monolithic.md#on-zephyr) has what is different from Linux.
@@ -179,7 +179,7 @@ IPv4 unicast addresses (max 1):
 
 The device of this interface is `ethernet@0` with the ENC28J60, and `eth-w5500@0` with the W5500.
 
-Then `ocre pull` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
+Then `ocre load` can download images, as the [firmware](../../samples/firmware.md) sample explains. To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
 
 ## Memory
 
@@ -209,17 +209,26 @@ For a container, the two LEDs and the button of the board are [pins](../../../us
 Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```text
-ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 There is also an example for [a button](../../../using/vfs/drivers/gpio.md#a-button).
 
 ## AOT
 
-An image can be compiled to native code before it is used, as [AOT images](../../../containers/WritingContainers.md#aot-images) explains. For this board, use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler), the compiler of the runtime engine, with these options. Run it in the directory of the image:
+A program can be compiled to native code before it is used, as [AOT images](../../../containers/WritingContainers.md#aot-images) explains. For this board, use [wamrc](https://github.com/bytecodealliance/wasm-micro-runtime/tree/main/wamr-compiler), the compiler of the runtime engine, with these options. Run it in the directory of the `.wasm` file:
 
 ```sh
-wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello-world.aot hello-world.wasm
+wamrc --cpu=cortex-m33 --target=thumbv8m.main --target-abi=eabihf -o hello.aot hello.wasm
+```
+
+Then make an image of both, and [load it](../../../using/Images.md#to-a-device). This board takes the compiled program, and the others the normal one:
+
+```sh
+ocre-image build -t hello:1.0 -o hello.tar \
+    --platform wasip1/wasm \
+    --platform wasip1/arm/v8m=hello.aot \
+    hello.wasm
 ```
 
 Build `wamrc` in the `wasm-micro-runtime` submodule of the repository, and not in a separate clone, so that the versions match.

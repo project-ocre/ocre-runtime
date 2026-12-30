@@ -33,7 +33,7 @@ CONFIG_DEV_URANDOM=y
 # Milliseconds. With 0, a container that only computes never lets another container run
 CONFIG_RR_INTERVAL=10
 
-# The name of an image can be long. The default is 32 characters
+# The files of an image have names of 71 characters. The default is only 32
 CONFIG_NAME_MAX=128
 ```
 
@@ -70,7 +70,8 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. This was not tested | None | No |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/monolithic.md#on-nuttx), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
 | `CONFIG_SYSTEM_OCRE_CLI` | The [`ocre` command](#the-ocre-command). Without it, only applications can control `ocred` | None | Yes, with `ocred` |
-| `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_pull_image()`, to download images with http. This is an option of the NuttX applications | None | No |
+| `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_download_image()`, to download images with http. This is an option of the NuttX applications | None | No |
+| `CONFIG_OCRE_IMAGE_GZIP` | [Images](#images) that are compressed with gzip | None | Yes |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None | No |
 
 [Writing containers](../../containers/WritingContainers.md#capabilities) explains what each capability gives.
@@ -82,7 +83,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | Option | Why |
 |--------|-----|
 | `CONFIG_NET_LOCAL_SCM` | `ocre` gives its terminal to `ocred` |
-| `CONFIG_NETUTILS_WEBCLIENT` | `ocre pull` |
+| `CONFIG_NETUTILS_WEBCLIENT` | `ocre load` with a URL |
 
 And these ones make it work well. Our firmware has all of them:
 
@@ -216,14 +217,25 @@ The third one is for clients that connect to the device. NuttX also needs their 
 
 The last one is for `renew`, which asks the router for an address. After a restart of the device, some routers only answer a later request. `renew` first asks for an offer, and then for the address. By default, it gives up after 3 requests without an answer in one of these two steps, which are 9 seconds. With 10, one step can take 30 seconds, and both together almost a minute.
 
+### Images
+
+The code that reads an [image](../../using/Images.md) is always in the firmware. These parts are options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
+| `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs about 4 KB of flash, and 41 KB of the heap while an image is loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
+
+While an image is loaded, Ocre also needs about 5 KB of the heap, and the size of its largest JSON file. This is usually 2 KB, and never more than 64 KB.
+
 ### Downloads with https
 
-By default, `ocre pull` only supports http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, it also supports https. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware uses. The certificates come from the option `-t` of its script, and the check of the date is off:
+By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`, they also support https. NuttX needs these options, and a source of random numbers in the hardware. Most of them are in `src/samples/firmware/nuttx/https.conf`, which our firmware uses. The certificates come from the option `-t` of its script, and the check of the date is off:
 
 | Option | What it is |
 |--------|------------|
 | `CONFIG_CRYPTO_MBEDTLS` | Mbed TLS, from the NuttX applications |
-| `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre pull` |
+| `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre load` |
 | `CONFIG_OCRE_HTTPS_CA_FILES` | The [trusted certificates](#trusted-certificates) |
 | `CONFIG_MBEDTLS_HAVE_TIME_DATE` | Refuse [expired certificates](#expired-certificates), if the device knows the date |
 | `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` is enough for the requests, and saves memory |
@@ -330,16 +342,16 @@ These numbers were measured with [our example](../boards/AddNuttxBoard.md#board-
 | What | Memory |
 |------|--------|
 | `ocred`, without containers | 15 KB. 8 KB of this are its stack |
-| Each container that was created | About 3 to 4 times the size of the image file. For example, 56 KB for an image of 17 KB, and 39 KB for one of 10 KB |
+| Each container that was created | About 3 to 4 times the size of the program. For example, 56 KB for a program of 17 KB, and 39 KB for one of 10 KB. `ocre image inspect` shows the size |
 | Each container that is running, in addition | The memory of the container, plus about 11 KB |
 | Each container that was started, in addition | `CONFIG_OCRE_CONTAINER_LOG_SIZE` |
 | Each thread of a container that is running, in addition | `CONFIG_OCRE_CONTAINER_STACK_SIZE` |
 | Each `ocre` command that is running, in addition | `CONFIG_SYSTEM_OCRE_STACKSIZE` and `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
 | The largest number of `ocre` commands that ran at the same time, for each one | `CONFIG_OCRE_COMMAND_STACK_SIZE` |
 
-A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack.
+A container that waits to start again because of its [restart policy](../../using/cli/ocre.md#ocre-container-create) keeps its stack, but not the rest of what a running container needs. The next run uses the same stack.
 
-The image is in RAM until the container is removed, not only while it runs. If the same image is used by two containers, it is there twice.
+The program is in RAM until the container is removed, not only while it runs. If two containers use the same image, it is there twice.
 
 To reduce the memory of a container, check [Writing containers](../../containers/WritingContainers.md#memory).
 
@@ -417,7 +429,7 @@ The file system needs directories. **We test it with littlefs, and recommend it,
 | Option | Default | Why |
 |--------|---------|-----|
 | `CONFIG_FS_LITTLEFS` | No | The file system |
-| `CONFIG_NAME_MAX`, `CONFIG_FS_LITTLEFS_NAME_MAX` | 32 | The longest name of a file, and so of an image. Our firmware has 128 |
+| `CONFIG_NAME_MAX`, `CONFIG_FS_LITTLEFS_NAME_MAX` | 32 | The longest name of a file. The files of an image have 71 characters, so the default is not enough. Our firmware has 128 |
 
 In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mount it. The sample also [copies the preloaded images](../../contributing/BuildSystemNuttx.md#storage) there.
 
@@ -445,8 +457,8 @@ In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mo
 | Crash when the container is running | `CONFIG_OCRE_CONTAINER_STACK_SIZE` is too small. Enable `CONFIG_STACK_COLORATION`, and check it with `ps` |
 | While one container computes, the others do not run | Set `CONFIG_RR_INTERVAL` |
 | While one container computes, the shell does not answer | Its [priority](#threads) is lower than the one of `ocred` |
-| An image with a long name cannot be stored | Increase [`CONFIG_NAME_MAX`](#storage), and the one of the file system |
-| `Failed to download '...'` | The rest of the message is the reason. Check the [list](../../using/cli/ocre.md#if-a-download-fails) |
+| `ocre load` fails with `File name too long` | Increase [`CONFIG_NAME_MAX`](#storage), and the one of the file system |
+| `Failed to load image: ...` | The rest of the message is the reason. Check the [list](../../using/cli/ocre.md#if-a-download-fails) |
 | `The URL, or a line of the answer, is too long` | Increase the [lengths](#servers) |
 | `The TLS handshake with '...' failed` | The [server](#servers) does not support the algorithms, or there is not enough memory |
 | A long command does nothing, or its end is missing | It arrived faster than the shell reads, for example because you pasted it, or it is longer than the shell allows. Check the [options of the shell](#the-ocre-command) |

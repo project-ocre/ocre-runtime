@@ -29,7 +29,7 @@ We provide several points of integration with NuttX:
 1. It downloads the two repositories of NuttX, always at the commits that are at the top of the script: [nuttx](https://github.com/apache/nuttx) at `f9ce00c3ef591ce397af4d27e1663da659c3ebb3`, and [nuttx-apps](https://github.com/apache/nuttx-apps) at `60f23844dd763f4d5507932cc2f21899a03d0789`.
 2. It applies our [changes in NuttX](#changes-in-nuttx).
 3. It adds the Ocre application, and the program of the sample, as symbolic links to this repository. NuttX writes the objects next to them, so nothing is written to the repository.
-4. It builds the images of `ocre-sdk` that you have chosen, and puts them in the firmware.
+4. It builds the examples of `ocre-sdk` that you have chosen, makes images of them with [`ocre-image`](../containers/BuildingImages.md#with-ocre-image), and puts them in the firmware.
 5. It makes the [configuration](#kconfig), and fails if NuttX does not accept one of the options.
 6. It runs `make`, and copies the [result](#the-files-of-the-build) to the directory `firmware`.
 
@@ -152,7 +152,7 @@ If a file of `-c` disables https or SSH, the script also removes the options of 
 
 Some relevant build-time variables are described below. They are variables of the environment:
 
-- `OCRE_INPUT_FILE`: Absolute path to the container file to be executed by the mini sample application.
+- `OCRE_INPUT_FILE`: Absolute path of the image (`.tar`) that the mini sample runs.
 - `JOBS`: How many files are compiled at the same time. By default, it is the number of processors.
 
 The images and the certificates are not variables, but the options `-i` and `-t` of the script. The option `CONFIG_OCRE_HTTPS_CA_FILES` has the list of [certificates to trust](../building/application/NuttxConfiguration.md#trusted-certificates), also without the script.
@@ -163,7 +163,7 @@ In NuttX, the [state information](../how-it-works/StateInformation.md) is in the
 
 There is no partition that the build could write. NuttX formats the flash the first time that it is mounted, for example with the option `autoformat` of littlefs. The `firmware` sample mounts it, if the board does not do it. [Storage](../building/application/NuttxConfiguration.md#storage) has the options.
 
-So the images that you preload are a part of the program: the script writes them to `images.c`, and the firmware copies them to the flash when it starts, if there is none with the same name.
+So the images that you preload are a part of the program: the script writes the files that `ocre load` would write to `images.c`, and the firmware copies them to the flash when it starts, if there is none with the same name.
 
 ### The files of the build
 

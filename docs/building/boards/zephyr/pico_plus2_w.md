@@ -14,7 +14,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | 16 MB of flash | 4160 KB for the firmware, and 8 MB for the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition) |
 | 520 KB of internal RAM | Used by the firmware, and for the stacks of the [containers](#memory) |
 | 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers |
-| Wi-Fi | In the `firmware` sample, for `ocre pull` and for the containers |
+| Wi-Fi | In the `firmware` sample, for `ocre load URL` and for the containers |
 | Bluetooth | Not used |
 | LED, and the BOOT button | Used by the containers, as [`led0`](#led) and `sw0` |
 
@@ -36,7 +36,7 @@ The firmware of the Wi-Fi chip is binary code of Infineon, with [its own license
 Build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with the images that you need:
 
 ```sh
-west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm;cat.wasm"
+west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_MERGE_HEX=y "-DOCRE_SDK_PRELOADED_IMAGES=hello-world;cat"
 ```
 
 `CONFIG_OCRE_MERGE_HEX` puts the images in `build/zephyr/merged.hex`, together with the firmware. The samples do not enable it for this board. You can also start without images, and download them with Wi-Fi.
@@ -96,7 +96,7 @@ picocom -b 115200 /dev/ttyACM0
 The name of the device can be different on your computer. With the `firmware` sample, press Enter to see the prompt, and run a container:
 
 ```
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
 ## Wi-Fi
@@ -112,14 +112,14 @@ ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
 
 The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. If there is none after 20 seconds, type `wifi disconnect`, and connect again: after a restart of the board, the router can still have the old connection.
 
-Then download an image, and run it:
+Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
 
 ```
-ocre:~$ ocre pull http://192.168.1.2:8000/hello-world.wasm
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre load http://192.168.1.2:8000/hello.tar
+ocre:~$ ocre run hello:1.0
 ```
 
-For this example, start a web server on your computer, in a directory with the image:
+For this example, start a web server on your computer, in the directory of `hello.tar`:
 
 ```sh
 python3 -m http.server 8000
@@ -140,7 +140,7 @@ west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -
 After you flash it and connect to the network:
 
 ```
-ocre:~$ ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
+ocre:~$ ocre load https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.tar
 ```
 
 It takes less than a second to connect to each server, and there are two for GitHub releases. An image of 150 KB needs about 9 seconds in total. The [memory](#memory) for it is in the internal RAM.
@@ -188,7 +188,7 @@ About 190 KB of the internal RAM are left for everything else. A download with h
 The LED of the board is on a pin of the Wi-Fi chip, and not of the microcontroller. For a container, it is a [pin](../../../using/vfs/drivers/gpio.md) like others, with the name `led0`. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```
-ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+ocre:~$ ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 This needs Wi-Fi in the firmware, but no connection to a network. It is only an output.

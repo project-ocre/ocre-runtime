@@ -11,7 +11,7 @@ This page is for developers of an application that uses the [Ocre Library](OcreL
 
 With these two options, your application does not have to take care of a container after it has started it:
 
-- With `restart` in `struct ocre_container_args`, the container starts again after it exits. This needs a detached container. The policies are the ones of [`ocre run --restart`](../../using/cli/ocre.md#container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
+- With `restart` in `struct ocre_container_args`, the container starts again after it exits. This needs a detached container. The policies are the ones of [`ocre run --restart`](../../using/cli/ocre.md#ocre-container-create). `ocre_container_stop()` and `ocre_container_kill()` end this.
 - With `auto_remove` in the same structure, the container is removed when it exits.
 
 Only use one of them. With both, `ocre_context_create_container()` fails.
@@ -55,7 +55,7 @@ By default, the containers are only in memory. After a restart of the device, or
 
 Then they are saved in the working directory, except for the ones with `auto_remove`:
 
-- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this build does not have its runtime engine, it is in the state **Error**, and it can only be removed.
+- `ocre_create_context()` loads them. They are not running yet, and all of them are **Created**. If one of them cannot be used, for example because this build does not have its runtime engine, it is in the state **Error**, and it can only be removed. A container always keeps the version of the image and the runtime engine with which it was created. So if a tag moves, only a new container uses the new version.
 - `ocre_context_start_at_boot()` starts the ones that have to run, according to their [restart policy](../../using/cli/ocre.md#start-at-boot). Call it once, when your drivers and the network are ready.
 - `ocre_destroy_context()` kills the containers, but does not remove the ones that are saved.
 
@@ -70,7 +70,7 @@ if (!ocre_context_get_container_by_id(context, "sensor", NULL)) {
     const struct ocre_container_args args = {.restart = "always"};
     struct ocre_error error;
     struct ocre_container *container =
-        ocre_context_create_container(context, "sensor.wasm", "sensor", true, &args, &error);
+        ocre_context_create_container(context, "ghcr.io/user/sensor:1.0", "sensor", true, &args, &error);
 
     if (!container) {
         printf("Failed to create container: %s\n", error.text);
@@ -157,4 +157,4 @@ The exit codes and the logs are not saved, because this would be a write each ti
 
 If the flash is full, `ocre_context_create_container()` fails and nothing is left. If the power is lost in the middle, the container is there completely or not at all.
 
-**The settings are not encrypted.** The environment variables are a part of them. NuttX and Zephyr have no users, so who can read the flash can also read the passwords and keys that are there. On Linux, only the user of your application can read these files.
+**The settings are not encrypted.** The environment variables are a part of them. NuttX and Zephyr have no users, so whoever can read the flash can also read the passwords and keys that are there. On Linux, only the user of your application can read these files.

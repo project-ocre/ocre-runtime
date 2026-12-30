@@ -133,7 +133,7 @@ Now install the Python packages and the toolchains, as described in [Tools for U
 Build a sample. This is the [firmware](samples/firmware.md#build-it-for-zephyr) sample for the simulator, with an image. The command is for the directory of the workspace, which is the parent of the `ocre-runtime` directory. So from the root of the repository, do `cd ..` first:
 
 ```sh
-west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world
 ```
 
 Make sure you are in a directory inside the Zephyr workspace and the path to the Ocre sample is correct. The other pages run `west build` from the root of the repository, so there the path is only `src/samples/firmware/zephyr`.
@@ -151,7 +151,7 @@ west build -t run
 This is the shell of Zephyr, with the `ocre` command:
 
 ```
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ocre:~$ ocre ps
 ```
 

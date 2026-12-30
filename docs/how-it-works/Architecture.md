@@ -5,11 +5,11 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Architecture
 
-This page is for who wants to understand Ocre before using or changing it. It explains how the parts work together while containers run, on a microcontroller with NuttX or Zephyr, and on Linux. [Design](Design.md) is about the inside of the Ocre Library, and the life of a container in it.
+This page is for anyone who wants to understand Ocre before using or changing it. It explains how the parts work together while containers run, on a microcontroller with NuttX or Zephyr, and on Linux. [Design](Design.md) is about the inside of the Ocre Library, and the life of a container in it.
 
 ## The idea
 
-An **image** is a WebAssembly file. A **container** is an image with its settings, such as its arguments and what it can access. A **runtime engine** executes it. All of this is in the **Ocre Library**, which is the same everywhere:
+An **image** is a WebAssembly program with its default settings, in the [format of OCI](../containers/ImageFormat.md). A **container** is created from an image, with the choices of the user, such as its arguments and what it can access. A **runtime engine** executes it. All of this is in the **Ocre Library**, which is the same everywhere:
 
 ```mermaid
 flowchart TB
@@ -58,7 +58,7 @@ flowchart LR
 
 The first two are short forms of a driver too, [`bind`](../using/vfs/drivers/bind.md).
 
-Virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
+Virtual files are how a container gets something that WASI does not have. It does not need functions of Ocre, and does not know what is behind the path. The same image can get something else there on another device, as long as it serves the [protocol](../using/vfs/protocols/README.md) that the image asks for. This works in the same way on a microcontroller and on Linux, where the driver runs in the process of the container.
 
 ## On a microcontroller
 
@@ -79,8 +79,8 @@ flowchart LR
 
 - The images, the volumes and the files of the containers are in a file system in the flash. They are still there after a restart.
 - The settings of the containers are there too, so the same containers are there after a [restart](../building/samples/firmware.md#after-a-restart-of-the-device). They are only written when somebody creates, removes, starts or stops a container, and never when a container exits or starts again by itself, because this would wear out the flash. For your own application, this is an [option](../building/application/ContainerLifetime.md#containers-after-a-restart).
-- If a container has a [restart policy](../using/cli/ocre.md#container-create), it starts again by itself. There is no other thread that watches the containers.
-- The [logs](../using/cli/ocre.md#container-logs) are only in RAM, because writing all the output to the flash would wear it out.
+- If a container has a [restart policy](../using/cli/ocre.md#ocre-container-create), it starts again by itself. There is no other thread that watches the containers.
+- The [logs](../using/cli/ocre.md#ocre-container-logs) are only in RAM, because writing all the output to the flash would wear it out.
 - All the shells share the same context, which is in the server. The `ocre` command only sends [requests](ControlProtocol.md) to it, as on Linux. So a container that was started in the console can be stopped in the one over the network, with SSH.
 - The containers have a lower [priority](../using/modes/monolithic.md#priority) than the server. So one that computes all the time does not block it. On NuttX, this is also true for the shell. On Zephyr, the shell and the containers have the same priority, and share the processor.
 - `ocre stop`, `ocre kill` and `ocre pause` need the runtime engine, because there is no process that the system could end or suspend. There is [one type of container](../containers/WritingContainers.md#aot-images) for which they do not work.
@@ -130,7 +130,7 @@ sequenceDiagram
     participant S as Supervisor
     participant C as Process of the container
     U->>H: create
-    H->>H: check the image, and save the settings
+    H->>H: check the image and its needs, and save the settings
     U->>H: start
     H->>S: start the supervisor
     S->>C: start the process
@@ -141,6 +141,8 @@ sequenceDiagram
     S->>S: save the exit status
     S-->>U: it has exited
 ```
+
+If the image is not here, `ocre` first asks for its download, with a separate request before `create`.
 
 ### Why there are so many processes
 
@@ -156,7 +158,7 @@ A container is not a virtual machine, and it is not like a container of Docker, 
 
 - It can only read and write its own memory. The runtime engine checks each access.
 - It cannot call the operating system. It only has the functions of WASI, and Ocre decides what they give access to.
-- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by who creates it.
+- It starts with nothing: no files, no network. Each [capability](../containers/WritingContainers.md#capabilities), mount and [virtual file](../using/vfs/README.md) is given when it is created, by whoever creates it. The image can only [ask](../containers/ImageFormat.md#needs) for them.
 
 What this does not do:
 

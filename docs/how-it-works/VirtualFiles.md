@@ -49,6 +49,18 @@ Each new function first asks if the container has virtual files. If not, it call
 - **Functions that run early.** A module can have functions that run while the runtime engine creates the instance, before Ocre gets it. So the first WASI function that is called prepares the virtual files, if this was not done yet. The instance of a new thread also has such functions. There, the container has no files yet, also not usual ones, and the functions of the runtime engine return an error.
 - **Memory.** All the pointers are checked before a driver gets them. Several buffers of `readv()` or `writev()` are put together in one, of up to 64 KB and 64 bytes, so that each call of the container is one call of the driver. The 64 bytes are for the address of the largest datagram. A datagram that does not fit is refused, and never cut.
 
+## Protocols and needs
+
+An image [says](../containers/ImageFormat.md#needs) which protocol it needs at a path. This is checked when the container is created:
+
+1. `create()` of the context reads the needs from the image. They are compared with the devices, the mounts, the capabilities and the environment. A mount and `filesystem` are already devices with the driver `bind` at this point.
+2. For each need without a device, the core looks for the first driver that serves the protocol and has the flag `OCRE_VFS_REACHES_NOTHING`. If there is one, it is added to the devices of the container.
+3. The runtime engine creates the container, and mounts everything. After `mount()`, the core asks each driver with [`protocol()`](../building/application/WritingDrivers.md#say-which-protocol-it-serves) what it serves with these options, and compares it with the need.
+
+Only the core knows the rules, in one function for all the protocols. It knows two drivers by their name, `bind` and `null`, because they only give a [warning](../containers/ImageFormat.md#when-a-protocol-fits).
+
+If a need is not given, the message lists the drivers that fit. For this, the core uses the list `protocols` of each driver, without mounting anything. The options in the example, such as `dst=HOST,port=PORT`, come from a small table for the drivers of Ocre.
+
 ## Waiting
 
 The core has a counter for each container, the *generation*. Everything that could end a wait increments it, and wakes up all the threads that wait: `ocre_vfs_notify()`, the end of the container, a signal, and a file that is closed.
@@ -93,6 +105,18 @@ Each container has these. They are always taken in this order:
 
 A file has a counter of its users. A function that is using it keeps it alive, also if another thread closes it. The driver is told with `close()` when nobody uses it anymore.
 
+## The files of an image
+
+The driver `image`, in `src/vfs/drivers/image.c`, serves the [files of an image](../containers/ImageFormat.md#files-of-an-image) from its layers. It cannot be chosen with `-D`: Ocre mounts it by itself, once for each entry at the top of the image.
+
+- When the container is created, and again when it is loaded or started in its own process, `src/ocre/container_files.c` reads the headers of all the layers. It makes a table with the path, the layer, the position and the size of each file. A later layer replaces the entries of the ones before. If the image only has its program, `others` in its [`info`](StateInformation.md#images) is 0, and nothing is read or mounted.
+- The driver has the flag `OCRE_VFS_READ_ONLY`, so everything that would change something fails with `EROFS`.
+- `read()` reads from the position in the tar file. So nothing is stored twice, and littlefs and FAT do not limit the names: `A` and `a` are two files.
+- A symbolic link is followed in the table. So it cannot lead out of the image, and `..` stops at the top.
+- A [volume](../containers/ImageFormat.md#volumes) gets its copy from the same table. The copy is made in a directory of `volumes` with the name `.ID`, where `ID` is the container. When it is complete, it gets the name of the volume, but only if nobody else has created it in the meantime. So a container never sees a part of the files.
+- A path in the image cannot have `..`, so a copy never leaves its directory. Links are copied as the files to which they lead, and links that lead around in a circle end at the limit for the number of files.
+- With `-k filesystem`, the copy is in the root directory of the container. If the image has other files around the volume, as in `/var/lib/app`, the directory is mounted again on top of them.
+
 ## Between containers
 
 Some drivers connect containers, such as [`messages`](../using/vfs/drivers/messages.md), [`stream`](../using/vfs/drivers/stream.md) and [`pipe`](../using/vfs/drivers/pipe.md). For this, containers meet on a *bus*, which is a group of names. The option `bus` chooses it, and only containers of the same context can be on the same one. This part does not depend on what they send.
@@ -113,7 +137,7 @@ The driver gets the working directory of the context in `mount()`, [from the run
 
 On NuttX and Zephyr, all the containers are in one process. The text is only a name. Each driver has one list in memory with everybody who is on any bus, and one mutex for it.
 
-- **`messages`:** a message is there once, and counts how many readers still need it. Who sends calls `ocre_vfs_notify()` for each reader.
+- **`messages`:** a message is there once, and counts how many readers still need it. Whoever sends calls `ocre_vfs_notify()` for each reader.
 - **`stream`:** the list has the servers, and the clients that wait because a queue is full. A connection is not in it. It is one block of memory with two ring buffers, and the last side that closes it frees it. Each side calls `ocre_vfs_notify()` for the other one when there is data or room, or when a direction ends.
 - **`pipe`:** this is the same block of memory, but the first side creates it, and the second one comes later. The sides are in the list too, to find a pipe that waits for its second side.
 
@@ -161,14 +185,14 @@ buses/default/.0011223344556677.back
 
 - **Keeping the data.** The kernel keeps the data of a FIFO while somebody has it open. So the first side also opens the end for reading of the FIFO that it writes to. When the second side is there, it closes this end. From then on, it gets `EPIPE` if the second side leaves.
 - **Who is there.** The first side has the lock of a member. The second one has another type of lock (`F_OFD_SETLK`) on the same file, and sets a permission bit of it as a mark. The mark stays if the second side crashes. So a pipe with the mark and without both locks is an old one, and nobody joins it anymore.
-- **Both at the same time.** The two sides have to find each other, and not create two pipes. So who opens a pipe has a lock on the directory of the bus while it looks for the other side. This only takes a moment. If somebody else has the lock, `open()` tries again, as with the full queue of `stream`. A container that is paused in this moment keeps the others waiting until it continues or ends.
+- **Both at the same time.** The two sides have to find each other, and not create two pipes. So whoever opens a pipe has a lock on the directory of the bus while it looks for the other side. This only takes a moment. If somebody else has the lock, `open()` tries again, as with the full queue of `stream`. A container that is paused in this moment keeps the others waiting until it continues or ends.
 - **The end.** A FIFO only tells that nobody writes to it anymore if there was somebody since it was opened for reading. So the second side opens each direction for writing once, also if it never writes.
 - **Packets.** The size and the packet are written together, and are smaller than `PIPE_BUF`. So the kernel never splits them.
 - **Waiting.** `ocre_vfs_watch()` can only watch one descriptor for each file. If a pipe waits for both FIFOs, this is an `epoll` descriptor with both of them.
 
 ## The network
 
-`src/vfs/drivers/net.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths. What an open file is, such as a connection, a server or a text, follows from its path.
+`src/vfs/drivers/net.c` has the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md), [`tcp_server`](../using/vfs/drivers/tcp_server.md) and [`net`](../using/vfs/drivers/net.md). They only have different options and paths, and serve the protocols `connection`, `server` and `network`. What an open file is, such as a connection, a server or a text, follows from its path.
 
 - **Names.** `getaddrinfo()` waits, and it cannot be interrupted. So threads call it. There are up to `CONFIG_OCRE_VFS_NET_LOOKUPS` for each mount, and they only exist while there are names to look up. If they are slow and the container closes the files, they go on alone, and the last one frees the mount if the container is removed. All the files that wait for the same name get its answer, so no two threads look for the same one.
 - **Addresses.** If a name has several, the driver tries one after the other, without waiting for any of them.
@@ -197,11 +221,11 @@ If a process crashes, the kernel gives everything back.
 
 ### A container that does not run
 
-A container that is stopped has no process, so nothing holds its pin. Only its [settings](StateInformation.md#settings-of-a-container) are there. So who creates a container compares its devices with the settings of all the others, in `create_container()` of `src/programs/common/local.c`. There is no other list, so nothing has to be cleaned up when a container is removed, or after a crash.
+A container that is stopped has no process, so nothing holds its pin. Only its [settings](StateInformation.md#settings-of-a-container) are there. So whoever creates a container compares its devices with the settings of all the others, in `create_container()` of `src/programs/common/local.c`. There is no other list, so nothing has to be cleaned up when a container is removed, or after a crash.
 
 - **The driver compares,** with its function `conflict()`. Only `gpio` knows that `name=GPIO17` and `port=gpiochip0,pin=17` can be the same pin. It looks for both at this moment, because the kernel can change the numbers. `ocre_vfs_conflict()` calls it, and the programs do not know the options.
 - **What cannot be found is not compared,** for example the pin of a USB adapter that is not there. Otherwise, one old container would prevent all the new ones. If the adapter comes back, the kernel decides which container gets the pin.
-- **Two at the same time.** Who creates a container has a shared lock on the directory of the containers. With one of these drivers, it is an exclusive one, until the settings are saved. Otherwise, two of them would not find each other. So the others that create a container wait for this, as they do while an image is removed.
+- **Two at the same time.** Whoever creates a container has a shared lock on the directory of the containers. With one of these drivers, it is an exclusive one, until the settings are saved. Otherwise, two of them would not find each other. So the others that create a container wait for this, as they do while an image is removed.
 - **Only one working directory.** Nobody knows the settings in another one, so there the kernel decides when the container starts.
 
 ## Add a driver to Ocre
@@ -209,5 +233,6 @@ A container that is stopped has no process, so nothing holds its pin. Only its [
 1. Write it in `src/vfs/drivers`. What is different for each system goes behind an interface in `src/platform/include/ocre/platform`, as for `gpio`. Follow the [rules](../building/application/WritingDrivers.md#the-rules).
 2. Add it to `src/vfs/drivers.h`, and to the list `builtin_drivers` in `src/vfs/vfs.c`. Also add it to `src/vfs/CMakeLists.txt` for Linux and Zephyr, and to `nuttx/ocre/Makefile` for NuttX.
 3. Add its option `CONFIG_OCRE_VFS_...` for each system where it works: `src/platform/posix/include/ocre/platform/config.h` for Linux, or `src/vfs/CMakeLists.txt` if only Linux has it, `nuttx/ocre/Kconfig` for NuttX, and `zephyr/Kconfig` for Zephyr.
-4. Write its page in `docs/using/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](../using/vfs/README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.
-5. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../contributing/tests/SystemTests.md#examples-of-the-documentation).
+4. If it serves a [protocol](../using/vfs/protocols/README.md) that exists, add it to the page of the protocol. For a new one, write a page in `docs/using/vfs/protocols`: it is a promise to all the images that use it.
+5. Write the page of the driver in `docs/using/vfs/drivers`, with the same parts as the others, and add it to the [list of drivers](../using/vfs/README.md#the-drivers) and to `docs/README.md`. If the list says that it works on Linux, the page is also a manual page of the packages.
+6. Add its tests: `tests/unit/vfs` for what is hard to cause, `tests/system/vfs.c` for what the container sees, and `tests/system/cli/test_cli.py` for the options. The examples of its page are [tested automatically](../contributing/tests/SystemTests.md#examples-of-the-documentation). Each protocol has one test program, which runs with every driver that serves it.

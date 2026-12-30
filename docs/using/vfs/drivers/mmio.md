@@ -13,6 +13,8 @@ Read about its [security](#security) before.
 
 **Experimental:** this driver can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`registers`](../protocols/registers.md).
+
 ## Options
 
 ```
@@ -79,12 +81,12 @@ The container is not created if the options are wrong, if the addresses are not 
 
 **Only choose addresses from the manual of the processor.** The driver cannot know if there is something at an address. If there is nothing, or if the clock of the device is not enabled:
 
-- On Linux, this depends on the processor. On Arm, the container hangs, and uses one processor completely. End it with `ocre kill`. The other containers continue.
+- On Linux, this depends on the processor. On Arm, the process of the container ends with the [exit code](../../cli/ocre.md#exit-status) 134. The other containers continue.
 - On NuttX and Zephyr, the processor stops with a fault, and with it the whole device. <!-- only: nuttx, zephyr -->
 
 ## Security
 
-Who can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So on Linux, use a UIO device, and give it to the user of Ocre. Do not run Ocre as root only for this. The permission of `/dev/mem` alone is not enough for another user: the kernel also wants the capability `CAP_SYS_RAWIO`, and who has it can change the whole system.
+Whoever can use this driver can control the whole system. For example, a DMA controller can copy all the memory. So on Linux, use a UIO device, and give it to the user of Ocre. Do not run Ocre as root only for this. The permission of `/dev/mem` alone is not enough for another user: the kernel also wants the capability `CAP_SYS_RAWIO`, and who has it can change the whole system.
 
 <!-- only: nuttx, zephyr -->
 
@@ -149,14 +151,17 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o counter.wasm counter.c
+ocre-image build -t counter:1.0 -o counter.tar counter.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 On Linux, this would be a device whose UIO device has the address `0x50302000`:
 
 <!-- not run: it needs this device -->
 
 ```sh
-ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter.wasm
+ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter:1.0
 ```
 
 <!-- only: nuttx, zephyr -->
@@ -166,7 +171,7 @@ The device is in the board MPS2 AN521, which QEMU simulates.
 With NuttX, add `CONFIG_OCRE_VFS_MMIO=y` to the file `my-board.conf` of [this example](../../../building/boards/AddNuttxBoard.md#board-specific-configuration). From the root of the repository, build the firmware with the image, because this board has no network, and start it:
 
 ```sh
-src/samples/firmware/nuttx/build.sh -c my-board.conf -i "$PWD/counter.wasm" mps2-an521
+src/samples/firmware/nuttx/build.sh -c my-board.conf -i "$PWD/counter.tar" mps2-an521
 qemu-system-arm -M mps2-an521 -nographic -kernel build/firmware/nuttx
 ```
 
@@ -177,14 +182,14 @@ west build -p always -b mps2/an521/cpu0 ocre-runtime/src/samples/firmware/zephyr
 west build -t run
 ```
 
-This firmware does not have the image, so download it. Inside of QEMU, the address of your computer is `10.0.2.2`: `ocre pull http://10.0.2.2:8000/counter.wasm`.
+This firmware does not have the image, so load it from a web server. Inside of QEMU, the address of your computer is `10.0.2.2`: `ocre load http://10.0.2.2:8000/counter.tar`.
 
 Then run the image. This is the same with NuttX and Zephyr:
 
 <!-- run: qemu -->
 
 ```sh
-ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter.wasm
+ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter:1.0
 ```
 
 ```

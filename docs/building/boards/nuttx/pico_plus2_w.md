@@ -14,7 +14,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 | 16 MB of flash | 4 MB for the firmware, and 12 MB for the images, volumes and containers, with littlefs in `/data` |
 | 520 KB of internal RAM | Used by NuttX |
 | 8 MB of external RAM (PSRAM) | Used by the programs of NuttX, and by the [containers](#memory) |
-| Wi-Fi | For `ocre pull` and for the containers |
+| Wi-Fi | For `ocre load URL` and for the containers |
 | Bluetooth | Not supported by NuttX |
 | LED, and the BOOT button | Used by the containers, as [`led0` and `sw0`](#led-and-button) |
 
@@ -79,7 +79,7 @@ picocom -b 115200 /dev/ttyACM0
 The name of the device can be different on your computer. Press Enter to see the prompt, and run a container. `ocred` is already running:
 
 ```
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 ```
 
 ## Wi-Fi
@@ -95,14 +95,14 @@ nsh> renew wlan0
 
 `3 2` is WPA2 with CCMP. `wapi help` shows the other values, and `wapi scan wlan0` the networks. The last command gets an address with DHCP, and `ifconfig` shows it. If it fails, the board is not connected yet: repeat the last two commands. The password is visible in the console. It is not saved, so connect again after each reset.
 
-Then download an image, and run it:
+Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
 
 ```
-nsh> ocre pull http://192.168.1.2:8000/hello-world.wasm
-nsh> ocre run hello-world.wasm
+nsh> ocre load http://192.168.1.2:8000/hello.tar
+nsh> ocre run hello:1.0
 ```
 
-For this example, start a web server on your computer, in a directory with the image:
+For this example, start a web server on your computer, in the directory of `hello.tar`:
 
 ```sh
 python3 -m http.server 8000
@@ -121,7 +121,7 @@ src/samples/firmware/nuttx/build.sh -t /etc/ssl/certs/ISRG_Root_X1.pem -t /etc/s
 After you flash it and connect to the network:
 
 ```
-nsh> ocre pull https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.wasm
+nsh> ocre load https://github.com/OWNER/REPOSITORY/releases/download/v1.0.0/image.tar
 ```
 
 ## Memory
@@ -144,7 +144,7 @@ How much a container needs depends on its image. To reduce it, check [Writing co
 For a container, they are [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:
 
 ```
-nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run --rm -D /dev/led=gpio,name=led0,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 The LED is on a pin of the Wi-Fi chip, and not of the microcontroller. It does not need a network, but the chip needs its firmware. If `wlan0` was not up before, `ocre run` waits for this the first time, about half a second. After that, the chip keeps running, also after `ifdown wlan0`. While the shell looks for networks with `wapi scan`, the LED can only change at the end.
@@ -154,7 +154,7 @@ The LED is on a pin of the Wi-Fi chip, and not of the microcontroller. It does n
 A container can also use the pins of the headers that nothing else on the board needs: 2 to 22, 26 to 28, 30 to 44, and 46. They have no [name](../../../using/vfs/drivers/gpio.md#names), so use the number. For example, with another LED on the pin 4:
 
 ```
-nsh> ocre run --rm -D /dev/led=gpio,port=gpio0,pin=4,out -D /dev/tick=timer,every=500 blink.wasm
+nsh> ocre run --rm -D /dev/led=gpio,port=gpio0,pin=4,out -D /dev/tick=timer,every=500 blink:1.0
 ```
 
 On the first versions of the microcontroller, `pull=down` does not work: after the pin was high once, it does not become low again. This is an [error of the chip](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf), RP2350-E9. Use `pull=up`, and connect a button to the ground with `low`. Or connect a resistor of 8.2 kΩ or less between the pin and the ground.

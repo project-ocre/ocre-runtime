@@ -11,6 +11,8 @@ The container cannot notice on which system it runs: the functions, the results 
 
 **Experimental:** its options and its limits can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`random`](../protocols/random.md). If an image needs it, Ocre mounts this driver by itself, without the option `nowait`.
+
 ## Options
 
 ```
@@ -56,7 +58,7 @@ The container is not created if:
 | `The system cannot give random numbers: ...` | The generator of the system does not work |
 | `The only option is nowait, which has no value` | Write only `nowait` |
 
-## For who knows /dev/random
+## For anyone who knows /dev/random
 
 - Linux accepts what is written, and mixes it into its numbers. Here it is discarded, because a container must not influence the numbers of the others. A program that saves a seed and writes it back still works.
 - Linux returns more than 256 bytes for one read, and it accepts `lseek()` and `pread()`, which have no use for random numbers.
@@ -125,12 +127,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o key.wasm key.c
+ocre-image build -t key:1.0 -o key.tar key.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux -->
 
 ```sh
-ocre run --rm -D /dev/random=random key.wasm
+ocre run --rm -D /dev/random=random key:1.0
 ```
 
 ```
@@ -144,7 +149,7 @@ It is the same on a board with a generator, and in QEMU with NuttX. The simulato
 <!-- run: firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/random=random,nowait key.wasm
+ocre run --rm -D /dev/random=random,nowait key:1.0
 ```
 
 ```

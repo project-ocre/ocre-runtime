@@ -11,6 +11,8 @@ It works on Linux, NuttX and Zephyr. With the default options, an image does not
 
 **Experimental:** the format of this file can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) is [`topic`](../protocols/topic.md) with the option `topic`, and [`topics`](../protocols/topics.md) without it.
+
 ## Options
 
 ```
@@ -45,7 +47,7 @@ The same topic or bus can be mounted many times, also in one container. It is th
 | `close()` | Messages that were not read are lost |
 
 - Several buffers of `writev()` are one message. With the functions of `stdio.h`, call `fflush()` after each message.
-- If nobody has the topic open for reading, the message is lost, and this is not an error. Nothing is saved for who opens it later.
+- If nobody has the topic open for reading, the message is lost, and this is not an error. Nothing is saved for anyone who opens it later.
 - A container that has the topic open for reading also gets what it sends itself. To talk in both directions, use two topics.
 - What a container sends to one topic arrives in the same order. There is no order between the messages of different containers.
 
@@ -53,7 +55,7 @@ The same topic or bus can be mounted many times, also in one container. It is th
 
 **Each open file has its own queue of 16 messages. If it is full, the oldest one is lost.** So a container that is slow, or paused, only loses its own messages. The others, and who sends, do not notice it.
 
-If a message must never be lost, a topic is not the right thing. Use the driver [`stream`](stream.md): there, who writes waits for who reads.
+If a message must never be lost, a topic is not the right thing. Use the driver [`stream`](stream.md): there, the program that writes waits for the one that reads.
 
 ### Lost messages
 
@@ -198,15 +200,19 @@ int main(void)
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o sensor.wasm sensor.c
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o display.wasm display.c
+ocre-image build -t sensor:1.0 -o sensor.tar sensor.wasm
+ocre-image build -t display:1.0 -o display.tar display.wasm
 ```
+
+Then [load the images](../README.md#the-first-example).
 
 The display starts first, in the background. It is only allowed to read, and the sensor only to write:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n display -D /dev/temperature=messages,topic=temperature,ro display.wasm
-ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor.wasm
+ocre run -d -n display -D /dev/temperature=messages,topic=temperature,ro display:1.0
+ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor:1.0
 ocre logs display
 ```
 
@@ -259,13 +265,16 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o log.wasm log.c
+ocre-image build -t log:1.0 -o log.tar log.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n log -D /dev/bus=messages,ro,lost log.wasm
-ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor.wasm
+ocre run -d -n log -D /dev/bus=messages,ro,lost log:1.0
+ocre run --rm -D /dev/temperature=messages,topic=temperature,wo sensor:1.0
 ocre logs log
 ```
 

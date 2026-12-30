@@ -20,19 +20,44 @@ docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-ru
 Build Ocre, together with an image for a first container:
 
 ```sh
-cmake -B build -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm
+cmake -B build -DOCRE_SDK_PRELOADED_IMAGES=hello-world
 make -C build -j4
 cd build
 alias ocre=./src/programs/daemonless/ocre
 ```
 
-And run it:
+And run a first container. Its [image](Images.md) is already there, because the build has made it:
 
 ```sh
-ocre run hello-world.wasm
+ocre run hello-world
 ocre ps
 ocre images
 ```
+
+### Your own container
+
+Write the program in the file `hello.c`:
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+	printf("Hello from Ocre!\n");
+	return 0;
+}
+```
+
+Compile it, make an image of it, and run it:
+
+```sh
+/opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -o hello.wasm hello.c
+../ocre-sdk/tools/ocre-image build -t hello:1.0 -o hello.tar hello.wasm
+ocre load hello.tar
+ocre run --rm hello:1.0
+```
+
+The compiler makes `hello.wasm`, `ocre-image` makes the image `hello.tar` with the name `hello:1.0`, and `ocre load` gives it to Ocre. [Building images](../containers/BuildingImages.md) explains what else can be in it.
 
 ## NuttX
 
@@ -55,11 +80,11 @@ firmware/nuttx
 In the shell that appears:
 
 ```
-nsh> ocre run hello-world.wasm
+nsh> ocre run hello-world
 nsh> poweroff
 ```
 
-`ocre pull` can also download images with http and https, for example from GitHub. The simulator uses the network of your computer. But [https is not secure](../building/boards/nuttx/simulator.md#limitations) there, so only use it for tests.
+`ocre load` can also download [images](Images.md#load-an-image-from-a-file) with http and https. The simulator uses the network of your computer. But [https is not secure](../building/boards/nuttx/simulator.md#limitations) there, so only use it for tests.
 
 The flash of the simulator is the file `flash.bin` in this directory. So the images and the containers are still there when you start it again.
 
@@ -84,24 +109,25 @@ west update
 Build the firmware, together with an image for a first container, and start it:
 
 ```sh
-west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world.wasm -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
 west build -t run
 ```
 
 In the shell that appears:
 
 ```
-ocre:~$ ocre run hello-world.wasm
+ocre:~$ ocre run hello-world
 ```
 
-`ocre pull` can also download images with http and https, for example from GitHub. The last option of the build is for this: the simulator then uses the [network of your computer](../building/boards/zephyr/simulator.md#network). But [https is not secure](../building/boards/zephyr/simulator.md#limitations) there, so only use it for tests.
+`ocre load` can also download [images](Images.md#load-an-image-from-a-file) with http and https. The last option of the build is for this: the simulator then uses the [network of your computer](../building/boards/zephyr/simulator.md#network). But [https is not secure](../building/boards/zephyr/simulator.md#limitations) there, so only use it for tests.
 
 Ctrl-C ends the simulator. Its flash is the file `build/flash.bin`. So the images and the containers are still there when you start it again.
 
 ## What is next
 
-- To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, install a [package](Packages.md) for Debian, Ubuntu, Raspberry Pi OS or Fedora. There is also an [OCI image](OciImage.md) with Ocre inside, for Docker and Podman.
+- To use Ocre on a computer or a Raspberry Pi, with a service that starts the containers together with the system, install a [package](Packages.md) for Debian, Ubuntu, Raspberry Pi OS or Fedora. You can also run [Ocre in Docker and Podman](OciImage.md).
 - To use it on a board, flash the [firmware of a release](../building/samples/firmware.md#the-firmware-of-a-release), or [build the firmware](../building/samples/firmware.md) for [NuttX](../building/samples/firmware.md#nuttx) or [Zephyr](../building/samples/firmware.md#zephyr).
 - Read about [all the commands](cli/ocre.md).
 - [Create and run containers](CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it.
+- [Images](Images.md): their names, how to get them, and what they need. If you know Docker or Podman, check [what is different](DifferencesFromPodman.md).
 - [Write your own container](../containers/WritingContainers.md).

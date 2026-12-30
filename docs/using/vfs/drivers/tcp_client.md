@@ -7,11 +7,13 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is a connection to a server. The container can talk to this server, and to nothing else. It does not need the capability `networking`, the library for sockets, or the address of the server.
 
-If the container has to choose the servers, use the driver [`net`](net.md) with the option `connect`.
+If the container has to choose its servers, use the driver [`net`](net.md) with the option `connect`.
 
 It works on Linux, NuttX and Zephyr, with some [differences](#differences-between-the-systems). <!-- only: nuttx, zephyr -->
 
 **Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
+
+The [protocol](../protocols/README.md) of this file is [`connection`](../protocols/connection.md).
 
 ## Options
 
@@ -214,14 +216,17 @@ int main(int argc, char *argv[])
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o get.wasm get.c
+ocre-image build -t get:1.0 -o get.tar get.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 To try it, use the web server of the [first example](../README.md#the-first-example):
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8000 get.wasm /get.wasm
+ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=8000 get:1.0 /get.wasm
 ```
 
 ```
@@ -233,7 +238,7 @@ If nobody listens there:
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get.wasm
+ocre run --rm -D /net/server=tcp_client,dst=127.0.0.1,port=1 get:1.0
 ```
 
 ```

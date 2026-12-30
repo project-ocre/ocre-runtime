@@ -22,7 +22,7 @@ foreach(HEADER ${PUBLIC_HEADERS})
 endforeach()
 
 # The code of other projects
-list(FILTER INTERNAL_HEADERS EXCLUDE REGEX "/src/(uthash|ocre/sha256)/")
+list(FILTER INTERNAL_HEADERS EXCLUDE REGEX "/src/(uthash|core_json|miniz|ocre/oci/miniz|ocre/sha256)/")
 
 # Several headers can have the same name, and even the same functions, for example the ones of each system in
 # src/platform. Doxygen would mix them. So it runs more than once, and each time all the names are different.

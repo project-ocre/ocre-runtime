@@ -72,7 +72,7 @@ Two rules are special for NuttX:
 
 The `ocre` command line needs no code: enable `CONFIG_SYSTEM_OCRE_DAEMON`, and start [`ocred &`](../../using/modes/monolithic.md#ocred) in the shell, or in the startup script of NuttX, `/etc/init.d/rcS`.
 
-The images have to be in the `images` directory of the [working directory](../../how-it-works/StateInformation.md). Copy them there, or your application downloads them with `ocre_context_pull_image()`, which needs `CONFIG_NETUTILS_WEBCLIENT`.
+Your application gets its [images](OcreLibrary.md#images) from a file or its own memory, with `ocre_context_load_image()`, or from a web server, with `ocre_context_download_image()`. The second one needs `CONFIG_NETUTILS_WEBCLIENT`. For https, it also needs the [certificates](#certificates-for-https).
 
 ## Certificates for https
 

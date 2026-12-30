@@ -15,6 +15,8 @@ If one container has to talk to several others, use the driver [`stream`](stream
 
 **Stable:** what the container reads and writes here does not change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
+The [protocol](../protocols/README.md) of this file is [`connection`](../protocols/connection.md), or [`packets`](../protocols/packets.md) with the option `packet`.
+
 ## Options
 
 ```
@@ -170,15 +172,19 @@ int main(void)
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o multiply.wasm multiply.c
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o question.wasm question.c
+ocre-image build -t multiply:1.0 -o multiply.tar multiply.wasm
+ocre-image build -t question:1.0 -o question.tar question.wasm
 ```
+
+Then [load the images](../README.md#the-first-example).
 
 It does not matter which one starts first:
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n multiply -D /dev/link=pipe,name=link multiply.wasm
-ocre run --rm -D /dev/link=pipe,name=link question.wasm
+ocre run -d -n multiply -D /dev/link=pipe,name=link multiply:1.0
+ocre run --rm -D /dev/link=pipe,name=link question:1.0
 ```
 
 ```
@@ -188,8 +194,8 @@ ocre run --rm -D /dev/link=pipe,name=link question.wasm
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run -d -n question -D /dev/link=pipe,name=link question.wasm
-ocre run --rm -D /dev/link=pipe,name=link multiply.wasm
+ocre run -d -n question -D /dev/link=pipe,name=link question:1.0
+ocre run --rm -D /dev/link=pipe,name=link multiply:1.0
 ocre wait question
 ocre logs question
 ```

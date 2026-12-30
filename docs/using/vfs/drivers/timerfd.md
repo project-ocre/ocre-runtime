@@ -17,7 +17,7 @@ WASI has no `timerfd_create()`, so the C library does not have it either. The [O
 | `timerfd_settime()` | [Sets the timer](#set-the-timer) |
 | `timerfd_gettime()` | [`fstat()`](#get-the-time-that-is-left) |
 
-The rest is only for who writes such a library for another language, or uses the file without one.
+The rest is only for anyone who writes such a library for another language, or uses the file without one.
 
 The Ocre SDK also has the [POSIX timers](#posix-timers), such as `timer_create()`, which use the same file.
 
@@ -32,6 +32,8 @@ WASI has no `timer_create()` either. Another library of the [Ocre SDK](https://g
 - There can be 32 timers. Each one is an open file, and the thread needs one more. So they count for the limit of the virtual files of a container.<!-- only: nuttx, zephyr --> On NuttX and Zephyr, this is `CONFIG_OCRE_VFS_MAX_FILES`, which is 16 by default.<!-- end -->
 
 The page of the Ocre SDK has an example, and the details.
+
+The [protocol](../protocols/README.md) of this file is [`timerfd`](../protocols/timerfd.md). If an image needs it, Ocre mounts this driver by itself.
 
 ## Options
 
@@ -173,12 +175,15 @@ int main(void)
 
 ```sh
 /opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o late.wasm late.c
+ocre-image build -t late:1.0 -o late.tar late.wasm
 ```
+
+Then [load the image](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 
 ```sh
-ocre run --rm -D /dev/timerfd=timerfd late.wasm
+ocre run --rm -D /dev/timerfd=timerfd late:1.0
 ```
 
 ```
