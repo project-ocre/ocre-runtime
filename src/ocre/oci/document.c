@@ -821,6 +821,42 @@ static int read_environment(const struct document *document, const struct ocre_o
 	return 0;
 }
 
+/* They become directories of the host, so ".." must not be in one. Each one is only there once in the list. */
+
+static int read_volumes(const struct document *document, struct ocre_oci_config *config)
+{
+	size_t count = 0;
+
+	for (char **volume = config->volumes; *volume; volume++) {
+		bool found = false;
+		char *path = *volume;
+		const bool is_absolute = *path == '/';
+
+		if (!is_absolute || ocre_oci_clean_path(path) || !*path) {
+			ocre_error_set(document->error, OCRE_ERROR_FAILED,
+				       "The image is not valid: a volume is not the absolute path of a directory");
+			return -1;
+		}
+
+		/* There is room for the '/', because one was there before */
+
+		memmove(path + 1, path, strlen(path) + 1);
+		*path = '/';
+
+		for (size_t i = 0; i < count; i++) {
+			found = found || !strcmp(config->volumes[i], path);
+		}
+
+		if (!found) {
+			config->volumes[count++] = path;
+		}
+	}
+
+	config->volumes[count] = NULL;
+
+	return 0;
+}
+
 static int read_program(const struct document *document, struct ocre_oci_config *config)
 {
 	char *const *words = config->entrypoint[0] ? config->entrypoint : config->command;
@@ -946,8 +982,8 @@ static int read_config(struct document *document, const char *text, size_t size,
 		return 0;
 	}
 
-	return read_program(document, config) || read_environment(document, config) || read_labels(document, config) ||
-			       read_diff_ids(document, manifest->layers_count, config)
+	return read_program(document, config) || read_environment(document, config) || read_volumes(document, config) ||
+			       read_labels(document, config) || read_diff_ids(document, manifest->layers_count, config)
 		       ? -1
 		       : 0;
 }

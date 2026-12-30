@@ -28,6 +28,7 @@
 #include "util/directory.h"
 #include "util/rm_rf.h"
 #include "util/string_array.h"
+#include "volume.h"
 
 LOG_MODULE_REGISTER(ocre, CONFIG_OCRE_LOG_LEVEL);
 
@@ -294,6 +295,7 @@ struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error 
 
 #if CONFIG_OCRE_FILESYSTEM
 	ocre_delete_container_workdirs(workdir);
+	ocre_volume_clean(workdir);
 #endif
 
 	context = ocre_context_create(workdir, NULL, 0, true, error);

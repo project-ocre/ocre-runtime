@@ -30,8 +30,9 @@ struct ocre_oci_info {
 	char *program_layer;	 /**< The layer where it is: 64 hexadecimal digits */
 	uint64_t program_offset; /**< Where it begins in the tar file of the layer */
 	uint64_t program_size;
-	uint64_t size; /**< Bytes of all the layers, as they are stored */
-	char **layers; /**< 64 hexadecimal digits for each, from the lowest one */
+	uint64_t size;	 /**< Bytes of all the layers, as they are stored */
+	uint64_t others; /**< How many files, directories and links it has, without the program and what is above it */
+	char **layers;	 /**< 64 hexadecimal digits for each, from the lowest one */
 	char **entrypoint;
 	char **command;
 	char **environment;

@@ -35,10 +35,12 @@
 
 #include "ocre.h"
 #include "container.h"
+#include "container_files.h"
 #include "container_image.h"
 #include "container_store.h"
 #include "context.h"
 #include "log_buffer.h"
+#include "oci/files.h"
 #include "oci/needs.h"
 #include "oci/requirements.h"
 #include "restart.h"
@@ -103,6 +105,7 @@ struct ocre_container {
 	pthread_t thread;
 	char **argv;
 	char **envp;
+	struct ocre_image_files *image_files; /* NULL if the image has only a program */
 	int exit_code;
 	struct waiter *waiting;		  /* Threads that wait for it to exit */
 	int references;			  /* Who still uses this structure. The context is one of them. */
@@ -754,6 +757,16 @@ static char *put_escaped(char *out, const char *text, size_t len)
 	return out;
 }
 
+/* Find the first delimiter that has no '\\' before it, or the end */
+static const char *find_delimiter(const char *text, char delimiter)
+{
+	while (*text && *text != delimiter) {
+		text += text[0] == '\\' && text[1] ? 2 : 1;
+	}
+
+	return text;
+}
+
 /* Copy a path or a value of a device, up to the delimiter or the end. Returns what follows it. */
 static const char *get_unescaped(char *out, const char *text, char delimiter)
 {
@@ -894,6 +907,16 @@ finish:
 	return normalized;
 }
 
+/* Only Ocre uses this driver, because it knows what is in the image */
+static bool is_image_device(const char *device)
+{
+	static const char name[] = "=image";
+
+	device = find_delimiter(device, '=');
+
+	return !strncmp(device, name, strlen(name)) && (!device[strlen(name)] || device[strlen(name)] == ',');
+}
+
 /* Check the source of a directory or file of the host. The runtime engine only needs it when the container starts, but
  * the user has to know about a mistake now.
  */
@@ -956,6 +979,23 @@ static int add_device(char **devices, const char *device, bool later, struct ocr
 	*devices = normalized;
 
 	return 0;
+}
+
+/* The same for a list that has to become longer */
+static int append_device(char ***devices, const char *device, bool later, struct ocre_error *error)
+{
+	const size_t size = ocre_util_string_array_size((const char **)*devices);
+	char **larger = realloc(*devices, (size + 1) * sizeof(char *));
+
+	if (!larger) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	*devices = larger;
+	larger[size] = NULL;
+
+	return add_device(larger, device, later, error);
 }
 
 /* Add a directory or a file of the host, with the driver "bind" */
@@ -1070,7 +1110,9 @@ error:
 	return NULL;
 }
 
-/* Remove the volumes that were only created for a container that does not exist after all */
+/* Remove the volumes that were only created for a container that does not exist after all. If the image has files for
+ * one, it stays with them, because another container could already use it.
+ */
 static void remove_volumes(char **volumes)
 {
 	for (size_t i = 0; volumes && volumes[i]; i++) {
@@ -1080,10 +1122,43 @@ static void remove_volumes(char **volumes)
 	ocre_util_string_array_free(volumes);
 }
 
+/* Tell if the image says that its program writes in this directory */
+static bool is_image_volume(const struct ocre_container_image *image, const char *path)
+{
+	return ocre_util_string_array_lookup((const char **)image->info.volumes, path);
+}
+
+/* Create the volume of a mount. Returns 1 if it is new. */
+static int create_volume(const char *workdir, const char *mount, const struct ocre_container_image *image,
+			 const char *container_id, struct ocre_error *error)
+{
+	char *name = strdup(mount);
+
+	if (!name) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	char *path = strchr(name, ':');
+
+	*path++ = '\0';
+	path[strcspn(path, ":")] = '\0';
+
+	/* It gets the files of the image only where the image says that its program writes */
+
+	const bool copies = !normalize(path) && is_image_volume(image, path);
+	const int rc = ocre_volume_create(workdir, name, copies ? image->files : NULL, path, container_id, error);
+
+	free(name);
+
+	return rc;
+}
+
 /* Create the volumes of the mounts that do not exist yet. Returns the list of their directories, to be freed, or NULL
  * on failure.
  */
-static char **create_volumes(const char *workdir, char *const *mounts, struct ocre_error *error)
+static char **create_volumes(const char *workdir, char *const *mounts, const struct ocre_container_image *image,
+			     const char *container_id, struct ocre_error *error)
 {
 	size_t count = 0;
 	char **created = calloc(ocre_util_string_array_size((const char **)mounts) + 1, sizeof(char *));
@@ -1095,29 +1170,17 @@ static char **create_volumes(const char *workdir, char *const *mounts, struct oc
 	}
 
 	for (; mounts && *mounts; mounts++) {
-		struct stat st;
 		bool is_volume;
 		char *path = get_source(workdir, *mounts, &is_volume, error);
-		char *all = is_volume ? ocre_util_path("%s/" OCRE_VOLUMES_DIR, workdir) : NULL;
-		bool failed = !path;
+		const int rc = !path ? -1 : is_volume ? create_volume(workdir, *mounts, image, container_id, error) : 0;
 
-		if (is_volume && !failed) {
-			failed = !all || ocre_util_create_directory(all, error);
-		}
-
-		if (is_volume && !failed && stat(path, &st) && !mkdir(path, 0755)) {
+		if (rc > 0) {
 			created[count++] = path;
-			path = NULL;
-		} else if (is_volume && !failed) {
-			/* It has to be a directory that is already there */
-
-			failed = ocre_util_create_directory(path, error);
+		} else {
+			free(path);
 		}
 
-		free(all);
-		free(path);
-
-		if (failed) {
+		if (rc < 0) {
 			/* Everything else has already set the reason */
 
 			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
@@ -1138,15 +1201,19 @@ void ocre_container_additions_clear(struct ocre_container_additions *additions)
 
 /* Compare the settings of a new container with what the image needs, and add to the list what nobody has to allow */
 static int check_needs(const struct ocre_container_image *image, const struct ocre_container_config *config,
-		       char ***devices, struct ocre_oci_requirements *requirements, struct ocre_error *error)
+		       char *const *environment, char ***devices, struct ocre_oci_requirements *requirements,
+		       struct ocre_error *error)
 {
 	const struct ocre_oci_given given = {
 		.image = config->image,
 		.devices = (const char *const *)*devices,
 		.capabilities = (const char *const *)config->capabilities,
-		.environment = (const char *const *)image->environment,
+		.environment = (const char *const *)environment,
 		.no_needs = (const char *const *)config->no_needs,
 		.volumes = (const char *const *)image->info.volumes,
+#if CONFIG_OCRE_VFS
+		.files = ocre_container_files_get_table(image->files),
+#endif
 		.program_size = image->info.program_size,
 	};
 
@@ -1154,30 +1221,230 @@ static int check_needs(const struct ocre_container_image *image, const struct oc
 		return -1;
 	}
 
-	const size_t count = ocre_util_string_array_size((const char **)requirements->devices);
-
-	if (!count) {
-		return 0;
-	}
-
-	const size_t old_count = ocre_util_string_array_size((const char **)*devices);
-	char **larger = realloc(*devices, (old_count + count) * sizeof(char *));
-
-	if (!larger) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		return -1;
-	}
-
-	*devices = larger;
-	memset(larger + old_count, 0, count * sizeof(char *));
-
-	for (char *const *device = requirements->devices; *device; device++) {
-		if (add_device(larger, *device, false, error)) {
+	for (char *const *device = requirements->devices; device && *device; device++) {
+		if (append_device(devices, *device, false, error)) {
 			return -1;
 		}
 	}
 
 	return 0;
+}
+
+/* Tell if a device has this path, or one above it. The root directory of the container is not meant. */
+static bool is_covered(char *const *devices, const char *path, bool above)
+{
+	for (; *devices; devices++) {
+		const char *device = *devices;
+		const char *rest = path;
+		bool same = strncmp(device, "/=", strlen("/=")) != 0;
+
+		while (same && *device && *device != '=') {
+			device += device[0] == '\\' && device[1] ? 1 : 0;
+			same = *device++ == *rest++;
+		}
+
+		if (same && (!*rest || (above && *rest == '/'))) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* A volume inside of another one is a part of it */
+static bool is_inner_volume(char *const *volumes, const char *path)
+{
+	for (; *volumes; volumes++) {
+		const size_t len = strlen(*volumes);
+
+		if (len > 1 && !strncmp(*volumes, path, len) && path[len] == '/') {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* Tell if the container has its own copy of a volume, in its root directory */
+static bool is_own_volume(const struct ocre_container_image *image, char *const *devices, const char *path)
+{
+	return strcmp(path, "/") && !is_inner_volume(image->info.volumes, path) && !is_covered(devices, path, true);
+}
+
+/* Create a directory in the root directory of the container, with everything above it */
+static int create_in_rootfs(const char *rootfs, const char *path, char **target, struct ocre_error *error)
+{
+	*target = ocre_util_path("%s%s", rootfs, path);
+
+	if (!*target) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	for (char *slash = *target + strlen(rootfs) + 1; slash; slash++) {
+		slash = strchr(slash, '/');
+
+		if (slash) {
+			*slash = '\0';
+		}
+
+		const int rc = ocre_util_create_directory(*target, error);
+
+		if (!slash) {
+			return rc;
+		}
+
+		*slash = '/';
+
+		if (rc) {
+			break;
+		}
+	}
+
+	return -1;
+}
+
+/* Tell if a device of the image hides this path of the root directory. Returns negative if there is no memory. */
+static int is_below_image(const struct ocre_container_image *image, const char *path)
+{
+	const char *name;
+	const struct ocre_oci_files *files = ocre_container_files_get_table(image->files);
+	const size_t len = strcspn(path + 1, "/");
+
+	if (!files || !path[len + 1]) {
+		return 0;
+	}
+
+	for (unsigned int i = 0; (name = ocre_oci_files_get_child(files, "", i)); i++) {
+		if (!strncmp(name, path + 1, len) && !name[len]) {
+			return ocre_oci_files_find(files, name) ? 1 : errno == ENOENT ? 0 : -1;
+		}
+	}
+
+	return 0;
+}
+
+/* The volumes that the user has not given. The files of the image are above some of them, so these are mounted again.
+ */
+static int add_own_volumes(const char *rootfs, const struct ocre_container_image *image, char *const *given,
+			   bool is_new, char ***devices, struct ocre_error *error)
+{
+	for (char *const *volume = image->info.volumes; volume && *volume; volume++) {
+		int rc = 0;
+		char *target = NULL;
+
+		if (!is_own_volume(image, given, *volume)) {
+			continue;
+		}
+
+		if (is_new) {
+			rc = create_in_rootfs(rootfs, *volume, &target, error) ||
+			     ocre_container_files_copy(image->files, *volume, target, error);
+		} else {
+			target = ocre_util_path("%s%s", rootfs, *volume);
+			rc = !target;
+		}
+
+		const int below = rc ? 0 : is_below_image(image, *volume);
+
+		if (below < 0) {
+			rc = -1;
+		} else if (below) {
+			char *larger[2] = {NULL, NULL};
+
+			rc = add_bind(larger, *volume, strlen(*volume), target, false, !is_new, error) ||
+			     append_device(devices, larger[0], !is_new, error);
+			free(larger[0]);
+		}
+
+		free(target);
+
+		if (rc) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+#if CONFIG_OCRE_VFS
+
+/* The driver reads them from the layers. Each entry at the top of the image is one device. */
+static int add_image_files(const char *rootfs, const struct ocre_container_image *image, char *const *given,
+			   char ***devices, struct ocre_error *error)
+{
+	const char *name;
+	const struct ocre_oci_files *files = ocre_container_files_get_table(image->files);
+
+	for (unsigned int i = 0; files && (name = ocre_oci_files_get_child(files, "", i)); i++) {
+		char *path = ocre_util_path("/%s", name);
+		char *device = path ? malloc(4 * strlen(name) + sizeof("/=" OCRE_VFS_IMAGE_DRIVER ",src=")) : NULL;
+		int rc = -1;
+
+		if (!device) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		} else if (is_covered(given, path, false) || (rootfs && is_image_volume(image, path))) {
+			/* The user has something else there, or the container has a copy */
+
+			rc = 0;
+		} else if (!ocre_oci_files_find(files, name)) {
+			/* A link to nothing */
+
+			rc = errno == ENOENT ? 0 : -1;
+
+			if (rc) {
+				ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+			}
+		} else {
+			char *end = put_escaped(device, path, strlen(path));
+
+			end += sprintf(end, "=" OCRE_VFS_IMAGE_DRIVER ",src=");
+			put_escaped(end, name, strlen(name));
+			rc = append_device(devices, device, false, error);
+		}
+
+		free(device);
+		free(path);
+
+		if (rc) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+#endif
+
+/* Add everything that the container gets from the image. This does not change what the user has given. */
+static int add_files(const char *rootfs, const struct ocre_container_image *image, bool is_new, char ***devices,
+		     char ***warnings, struct ocre_error *error)
+{
+	char **given = ocre_util_string_array_deep_dup((const char **)*devices);
+
+	(void)warnings;
+
+	if (!given) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return -1;
+	}
+
+	int rc = rootfs ? add_own_volumes(rootfs, image, given, is_new, devices, error) : 0;
+
+#if CONFIG_OCRE_VFS
+	rc = rc || add_image_files(rootfs, image, given, devices, error);
+#else
+	if (image->files && ocre_util_string_array_append(warnings, "The container cannot read the files of the image, "
+								    "because this Ocre has no virtual files")) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		rc = -1;
+	}
+#endif
+
+	ocre_util_string_array_free(given);
+
+	return rc ? -1 : 0;
 }
 
 #if CONFIG_OCRE_VFS
@@ -1278,6 +1545,13 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 		const char *problem = ocre_check_device(*device);
 		if (problem) {
 			ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid device format: '%s': %s", *device, problem);
+			return NULL;
+		}
+
+		if (is_image_device(*device)) {
+			ocre_error_set(
+				error, OCRE_ERROR_FAILED,
+				"The driver 'image' cannot be chosen, because Ocre uses it for the files of the image");
 			return NULL;
 		}
 	}
@@ -1403,13 +1677,14 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 	}
 
 	devices = make_devices(rootfs, context_workdir, config->mounts, config->devices, saved, error);
-	if (!devices || (additions && check_needs(&image, config, &devices, &requirements, error))) {
+	if (!devices || (additions && check_needs(&image, config, container->envp, &devices, &requirements, error)) ||
+	    add_files(rootfs, &image, additions, &devices, &requirements.warnings, error)) {
 		goto error_sem;
 	}
 
 	/* When everything else is fine, so a mistake in the settings does not leave volumes behind */
 
-	new_volumes = create_volumes(context_workdir, config->mounts, error);
+	new_volumes = create_volumes(context_workdir, config->mounts, &image, container_id, error);
 	if (!new_volumes) {
 		goto error_sem;
 	}
@@ -1431,6 +1706,7 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 		.envp = (const char **)container->envp,
 		.devices = (const char **)devices,
 #if CONFIG_OCRE_VFS
+		.image_files = ocre_container_files_get_image(image.files),
 		.check_files = has_files(&requirements) ? check_files : NULL,
 		.check_files_arg = &file_check,
 #endif
@@ -1447,12 +1723,17 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 		/* Only if the runtime engine did not tell why */
 
 		ocre_error_set(error, OCRE_ERROR_FAILED, "The runtime engine '%s' failed to create the container",
-			       runtime);
+			       container->runtime->runtime_name);
 		remove_volumes(new_volumes);
 		goto error_sem;
 	}
 
 	ocre_util_string_array_free(new_volumes);
+
+	/* The runtime engine uses them until the end */
+
+	container->image_files = image.files;
+	image.files = NULL;
 
 	if (additions) {
 		additions->devices = requirements.devices;
@@ -1546,6 +1827,7 @@ int ocre_container_destroy(struct ocre_container *container, struct ocre_error *
 		container->runtime->destroy(container->runtime_context);
 	}
 
+	ocre_container_files_close(container->image_files);
 	close_input(container);
 
 	ocre_util_string_array_free(container->argv);

@@ -37,6 +37,7 @@ static const struct setting {
 	{"program_offset", NUMBER, offsetof(struct ocre_oci_info, program_offset)},
 	{"program_size", NUMBER, offsetof(struct ocre_oci_info, program_size)},
 	{"size", NUMBER, offsetof(struct ocre_oci_info, size)},
+	{"others", NUMBER, offsetof(struct ocre_oci_info, others)},
 	{"layer", LIST, offsetof(struct ocre_oci_info, layers)},
 	{"entrypoint", LIST, offsetof(struct ocre_oci_info, entrypoint)},
 	{"cmd", LIST, offsetof(struct ocre_oci_info, command)},

@@ -61,6 +61,7 @@ static void test_format(void)
 				       "program_offset=512\0"
 				       "program_size=25830\0"
 				       "size=18446744073709551615\0"
+				       "others=3\0"
 				       "layer=" HEX_1 "\0"
 				       "layer=" HEX_2 "\0"
 				       "entrypoint=/bin/hello.wasm\0"
@@ -85,6 +86,7 @@ static void test_format(void)
 	TEST_ASSERT_EQUAL_UINT64(512, info.program_offset);
 	TEST_ASSERT_EQUAL_UINT64(25830, info.program_size);
 	TEST_ASSERT_EQUAL_UINT64(UINT64_MAX, info.size);
+	TEST_ASSERT_EQUAL_UINT64(3, info.others);
 	TEST_ASSERT_EQUAL_STRING(HEX_1, info.layers[0]);
 	TEST_ASSERT_EQUAL_STRING(HEX_2, info.layers[1]);
 	TEST_ASSERT_NULL(info.layers[2]);

@@ -304,14 +304,16 @@ class ImageServer:
         self.server.server_close()
 
 
-def make_image(name, program, files=(), arguments=(), tag="latest"):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def make_image(name, program, files=(), arguments=(), tag="latest", more=None, architecture="wasm"):
     """An image as ocre-image makes it. It does not check the program, because some are not valid on purpose."""
     layout = ocre_image.Layout()
     layer = ocre_image.tar([(f"{name}.wasm", program, 0o755), *files])
     descriptor = layout.add(ocre_image.LAYER, layer)
-    settings = {"Entrypoint": [f"/{name}.wasm"], **({"Cmd": list(arguments)} if arguments else {})}
+    settings = {"Entrypoint": [f"/{name}.wasm"], **({"Cmd": list(arguments)} if arguments else {}),
+                **(more or {})}
     config = layout.add(ocre_image.CONFIG, ocre_image.to_json({
-        "os": "wasip1", "architecture": "wasm", "created": "2026-12-20T10:00:00Z", "config": settings,
+        "os": "wasip1", "architecture": architecture, "created": "2026-12-20T10:00:00Z", "config": settings,
         "rootfs": {"type": "layers", "diff_ids": [ocre_image.digest_of(layer)]}}))
     manifest = layout.add(ocre_image.MANIFEST, ocre_image.to_json({
         "schemaVersion": 2, "mediaType": ocre_image.MANIFEST, "config": config, "layers": [descriptor]}))
@@ -341,6 +343,17 @@ def setUpModule():
     }
     images = {f"{name}.tar": make_image(name, program) for name, program in programs.items()}
     images["data.tar"] = make_image("data", read_app("cli"), [("data", bytes(range(256)) * 400, 0o644)])
+    images["website.tar"] = make_image("website", read_app("cli"), [
+        ("web/index.txt", b"index\n", 0o644), ("web/img/a.txt", b"picture\n", 0o644),
+        ("data/a.txt", b"from the image\n", 0o644), ("srv/app/data/b.txt", b"deep\n", 0o644)],
+        more={"Volumes": {"/data": {}, "/srv/app/data": {}}})
+    images["needs.tar"] = make_image("needs", read_app("cli"), arguments=["out", "a b"], more={
+        "Env": ["LEVEL=1", "TEXT=a\nb"], "ExposedPorts": {"80/tcp": {}}, "WorkingDir": "/app", "Labels": {
+            "title": "A test", "org.project-ocre.need.server": "/dev/server=connection,about=Where to send it",
+            "org.project-ocre.need.token": "env=TOKEN", "org.project-ocre.need.led": "/dev/led=pin,out,optional"}})
+    images["riscv.tar"] = make_image("riscv", b"\0aot\6\0\0\0" + bytes(100), architecture="riscv64")
+    # Another program, so another digest
+    images["newer.tar"] = make_image("cli", read_app("cli"), [("version", b"2", 0o644)])
     images[URL_FOR_PROXY] = images["cli.tar"]
     # For the containers that are a client
     images["text.txt"] = INVALID_IMAGES["text"]
@@ -910,6 +923,151 @@ class Images(TestCase):
         self.ok("ocre rm c")
         self.ok("ocre image rm used")
         self.assertNotIn("used:latest", self.images())
+
+    @needs("has_network")
+    def test_files(self):
+        self.pull("website")
+        warnings = "".join(f"Warning: The container cannot write in '{path}'. Use '-v NAME:{path}', or '-k filesystem'\n"
+                           for path in ("/data", "/srv/app/data"))
+        self.assertEqual(warnings + "index.txt\nimg\npicture\nfrom the image\nerror 69\nerror 69\nerror 20\n", self.ok(
+            "ocre run --rm website ls /web read /web/img/a.txt read /data/a.txt "
+            "mkdir 3 web/new mkdir 3 data/new mkdir 3 web/img"))
+        # What the user gives is inside of it, or hides it
+        self.assertEqual(warnings + "index\nnew\n", self.ok(
+            "ocre run --rm -v up:/web/img website read /web/index.txt write /web/img/b.txt new read /web/img/b.txt"))
+        self.assertEqual((warnings, "104\n"), self.run_and_wait("-v up:/web website read /web/index.txt"))
+        self.assertEqual((warnings, "104\n"), self.run_and_wait("website write /web/index.txt x"))
+        self.fails("ocre run --rm -D /x=image website", "The driver 'image' cannot be chosen")
+
+    @needs("has_network")
+    def test_volumes_of_image(self):
+        self.pull("website")
+        options = "-v data:/data -v deep:/srv/app/data"
+        self.assertEqual("from the image\ndeep\nmine\n", self.ok(
+            f"ocre run --rm {options} website read /data/a.txt read /srv/app/data/b.txt "
+            "write /data/a.txt mine read /data/a.txt"))
+        # The copy is only made once
+        self.assertEqual("mine\n", self.ok(f"ocre run --rm {options} website read /data/a.txt"))
+        # Its own copy, which stays with the container
+        self.ok("ocre create -n c -k filesystem website read /data/a.txt read /srv/app/data/b.txt "
+                "write /data/a.txt own write /srv/app/data/b.txt own write /a.txt own read /web/index.txt")
+        self.ok("ocre start c")
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertEqual("from the image\ndeep\nindex\n", self.ok("ocre logs c"))
+        self.ok("ocre start c")
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertEqual("own\nown\nindex\n", self.ok("ocre logs c"))
+
+    @needs("has_network")
+    def test_inspect(self):
+        self.pull("needs")
+        digest, _ = digest_of_image(images["needs.tar"])
+        fields = [line.split(": ", 1) for line in self.ok("ocre image inspect needs").splitlines()]
+        for field, value in (("name", "needs:latest"), ("digest", digest), ("platform", "wasip1/wasm"),
+                             ("runtime", "wamr/wasip1"), ("created", "2026-12-20T10:00:00Z"),
+                             ("program", "/needs.wasm"), ("program_size", str(len(read_app("cli")))),
+                             ("entrypoint", "/needs.wasm"), ("cmd", "out"), ("cmd", "a b"), ("env", "LEVEL=1"),
+                             ("env", r"TEXT=a\nb"), ("port", "80/tcp"), ("label", "title=A test"),
+                             ("need", "token=env=TOKEN"),
+                             ("need", "server=/dev/server=connection,about=Where to send it")):
+            self.assertIn([field, value], fields)
+        self.assertEqual("out\na b\n", self.ok("ocre image inspect -f cmd needs"))
+        self.assertEqual("", self.ok("ocre image inspect -f volume needs"))
+        self.assertEqual("needs:latest\n", self.ok(f"ocre image inspect -f name {digest}"))
+        self.assertEqual("", self.ok("ocre image inspect -f nothing needs"))
+        self.fails("ocre image inspect missing", "Image 'missing:latest' does not exist")
+
+    @needs("has_network")
+    def test_needs(self):
+        self.pull("needs")
+        self.fails("ocre run --rm needs", "For example:\n  ocre run -D /dev/server=tcp_client,dst=HOST,port=PORT "
+                   "-e TOKEN=VALUE needs\n")
+        self.fails("ocre run --rm --no-need server needs", "ocre run -e TOKEN=VALUE needs\n")
+        self.fails("ocre run --rm --no-need nothing needs", "The image has no need 'nothing'")
+        warning = "Warning: The image can also use 'led': /dev/led, pin,out\n"
+        self.assertEqual(f"{warning}a b\n", self.ok("ocre run --rm --no-need server -e TOKEN=1 needs"))
+        # The arguments of the user are instead of the ones of the image
+        self.assertEqual("c\n", self.ok("ocre run --rm --no-need all needs out c"))
+        self.ok("ocre create -n c --no-need all needs")
+        self.ok("ocre start c")
+        self.assertEqual("0\n", self.ok("ocre wait c"))
+        self.assertEqual("a b\n", self.ok("ocre logs c"))
+
+    @needs("has_network")
+    def test_save(self):
+        for name in ("website", "needs"):
+            self.pull(name)
+        before = self.images()
+        name = "saved.tar" if target.has_redirection else f"{target.make_directory(first, 'saved')}/saved.tar"
+        self.ok(f"ocre image save -o {name} website needs", timeout=60)
+        for image in ("website", "needs"):
+            self.ok(f"ocre image rm {image}")
+        self.assertEqual("Loaded website:latest\nLoaded needs:latest\n", self.ok(f"ocre load -i {name}", timeout=60))
+        self.assertEqual(before, self.images())
+        self.fails(f"ocre image load -t other {name}", "2 images")
+        self.ok(f"ocre save -o {name} needs", timeout=60)
+        self.ok(f"ocre image load -t other {name}", timeout=60)
+        self.assertEqual(before["needs:latest"], self.images()["other:latest"])
+        self.ok("ocre image rm other")
+        self.fails(f"ocre save -o {name} missing", "Image 'missing:latest' does not exist")
+        if target.has_redirection:
+            self.ok("ocre save website | ocre load -t again")
+            self.assertEqual(before["website:latest"], self.images()["again:latest"])
+            self.ok("ocre image rm again")
+
+    @needs("has_network")
+    def test_names(self):
+        self.pull("needs")
+        digest, size = digest_of_image(images["needs.tar"])
+        self.ok("ocre image tag needs localhost/other:1.0")
+        self.assertEqual((digest, size), self.images()["localhost/other:1.0"])
+        self.assertIn(digest, self.ok("ocre image ls --digests needs"))
+        names = self.ok("ocre image ls -q").splitlines()
+        self.assertIn("needs:latest", names)
+        self.assertIn("localhost/other:1.0", names)
+        # The image is there until its last name is removed
+        self.ok("ocre image rm needs")
+        self.assertEqual((digest, size), self.images()["localhost/other:1.0"])
+        self.ok(f"ocre image rm {digest[:19]}")
+        self.assertNotIn("localhost/other:1.0", self.images())
+        self.fails("ocre image tag missing other", "Image 'missing:latest' does not exist")
+
+    @needs("has_network")
+    def test_prune(self):
+        self.addCleanup(load_program)
+        self.assertEqual("0 images, 0 B\n", self.ok("ocre image prune"))
+        self.ok("ocre run -d -n c cli wait")
+        old, _ = digest_of_image(images["cli.tar"])
+        # The name goes to a new version, but the container keeps the old one
+        self.ok(f"ocre load {server.url('newer.tar')}")
+        self.assertImage("cli", images["newer.tar"])
+        self.assertIn("<none>", self.ok("ocre image ls"))
+        self.assertEqual("0 images, 0 B\n", self.ok("ocre image prune"))
+        self.ok("ocre kill c")
+        self.ok("ocre rm c")
+        size = digest_of_image(images["cli.tar"])[1]
+        pruned = f"{old[:19]}\n1 image, {(size + 512) // 1024} KB\n"
+        self.assertEqual(pruned, self.ok("ocre image prune -n"))
+        self.assertEqual(pruned, self.ok("ocre image prune"))
+        self.assertNotIn("<none>", self.ok("ocre image ls"))
+        # Now also the ones with a name
+        self.ok("ocre image tag cli second")
+        self.ok("ocre create -n c second")
+        self.pull("needs")
+        self.assertIn("needs:latest", self.ok("ocre image prune -a").splitlines())
+        self.assertEqual({"cli:latest", "second:latest"}, {*self.images()} & {"cli:latest", "second:latest"})
+        self.assertNotIn("needs:latest", self.images())
+        self.ok("ocre rm c")
+        self.ok("ocre image rm second")
+
+    @needs("has_network")
+    def test_platform(self):
+        url = server.url("riscv.tar")
+        self.fails(f"ocre load {url}", "wasip1/riscv64")
+        self.ok(f"ocre load --platform wasip1/riscv64 {url}")
+        self.assertEqual("wasip1/riscv64\n", self.ok("ocre image inspect -f platform riscv"))
+        self.fails("ocre run --rm riscv", "The image has wasip1/riscv64. Ocre runs: ")
+        self.ok("ocre image rm riscv")
 
     def test_missing_image(self):
         for command in ("create", "run", "run -d", "run --rm"):

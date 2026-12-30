@@ -16,6 +16,7 @@
 #include <ocre/error.h>
 
 struct ocre_vfs;
+struct ocre_vfs_image;
 
 /**
  * @brief What a runtime engine needs to create an instance
@@ -89,6 +90,13 @@ struct ocre_runtime_create_args {
 	 * them, it must fail instead of ignoring it. The array is only valid until create() returns.
 	 */
 	const char **devices;
+
+	/** @brief The files of the image, for the devices "PATH=image,src=PATH_IN_THE_IMAGE"
+	 *
+	 * Only for a runtime engine that uses the drivers of Ocre, which no other one can do now. NULL if there is no
+	 * such device. It is valid until the instance is destroyed.
+	 */
+	const struct ocre_vfs_image *image_files;
 
 	/** @brief Compare the virtual files with what the image needs
 	 *

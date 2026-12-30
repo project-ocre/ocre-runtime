@@ -11,7 +11,9 @@ foreach(implementation file_mmap file_alloc_read file_alloc_fread)
             platform.c
             ../../../src/platform/posix/${implementation}.c
             ../../../src/platform/posix/memory.c
+            ../../../src/platform/posix/free_space.c
             ../../../src/platform/posix/lstat.c
+            ../../../src/platform/posix/rename_new.c
             ../../../src/platform/posix/random.c
             ../../../src/platform/posix/log.c
         WRAP

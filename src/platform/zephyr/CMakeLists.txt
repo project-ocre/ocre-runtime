@@ -11,6 +11,7 @@ target_sources(OcrePlatform
     memory.c
     ../posix/file_alloc_read.c
     free_space.c
+    ../posix/rename_new.c
     lstat.c
     path.c
     empty_input.c

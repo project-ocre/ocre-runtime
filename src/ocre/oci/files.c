@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -317,6 +318,7 @@ const struct ocre_oci_file *ocre_oci_files_find(const struct ocre_oci_files *fil
 	int links = 0;
 
 	if (path_len > OCRE_OCI_MAX_PATH_SIZE) {
+		errno = ENOENT;
 		return NULL;
 	}
 
@@ -325,6 +327,7 @@ const struct ocre_oci_file *ocre_oci_files_find(const struct ocre_oci_files *fil
 	char *resolved = malloc(2 * PATH_BUFFER_SIZE);
 
 	if (!resolved) {
+		errno = ENOMEM;
 		return NULL;
 	}
 
@@ -383,7 +386,79 @@ const struct ocre_oci_file *ocre_oci_files_find(const struct ocre_oci_files *fil
 
 	free(resolved);
 
+	if (!file) {
+		errno = ENOENT;
+	}
+
 	return file;
+}
+
+/* Adds the missing directories of a path, beginning with the deepest one. The path is cut for this. If a directory is
+ * there, somebody else cares about the ones above it. */
+
+static int add_parents(struct ocre_oci_files *files, char *path, unsigned int layer, struct ocre_error *error)
+{
+	char *slash;
+
+	while ((slash = strrchr(path, '/'))) {
+		*slash = '\0';
+
+		if (lookup(files, path, strlen(path))) {
+			return 0;
+		}
+
+		const struct ocre_oci_file directory = {.path = path, .type = OCRE_OCI_DIRECTORY, .layer = layer};
+
+		if (ocre_oci_files_add(files, &directory, error)) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+int ocre_oci_files_complete(struct ocre_oci_files *files, struct ocre_error *error)
+{
+	const size_t count = files->count;
+
+	for (size_t i = 0; i < count; i++) {
+		char *path = strdup(files->files[i].path);
+
+		if (!path) {
+			return no_memory(error);
+		}
+
+		const int rc = add_parents(files, path, files->files[i].layer, error);
+
+		free(path);
+
+		if (rc) {
+			return -1;
+		}
+	}
+
+	return 0;
+}
+
+const char *ocre_oci_files_get_child(const struct ocre_oci_files *files, const char *directory, unsigned int index)
+{
+	const size_t len = strlen(directory);
+
+	for (size_t i = 0; i < files->count; i++) {
+		const char *path = files->files[i].path;
+
+		if (!is_below(path, directory, len)) {
+			continue;
+		}
+
+		const char *name = path + len + (len > 0);
+
+		if (!strchr(name, '/') && !index--) {
+			return name;
+		}
+	}
+
+	return NULL;
 }
 
 void ocre_oci_files_free(struct ocre_oci_files *files)

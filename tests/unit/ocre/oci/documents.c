@@ -46,7 +46,8 @@ static const char artifact_json[] =
 static const char config_json[] =
 	"{\"created\":\"1970-01-01T00:00:00Z\",\"os\":\"wasip1\",\"architecture\":\"wasm\",\"config\":{"
 	"\"Entrypoint\":[\"/hello.wasm\",\"-v\"],\"Cmd\":[\"--port\",\"80\"],\"Env\":[\"A=b\",\"C=\"],"
-	"\"WorkingDir\":\"/app\",\"User\":\"1000\",\"StopSignal\":\"SIGTERM\",\"Volumes\":{\"/data\":{}},"
+	"\"WorkingDir\":\"/app\",\"User\":\"1000\",\"StopSignal\":\"SIGTERM\",\"Volumes\":{\"/data\":{},\"//a/./b/"
+	"\":{},\"/data/\":{}},"
 	"\"ExposedPorts\":{\"80/tcp\":{}},\"Labels\":{\"org.project-ocre.need.led\":\"/dev/led=pin,out\","
 	"\"org.project-ocre.need.token\":\"env=TOKEN\",\"org.project-ocre.need.none\":\"\","
 	"\"org.project-ocre.runtime\":\"wamr/wasip1\",\"org.project-ocre.aot\":\"wamr-6\","
@@ -583,7 +584,10 @@ static void test_config(void)
 		{"\"Cmd\"", "\"Cmd\":1,\"x\"", "'Cmd' has the wrong type"},
 		{"\"A=b\"", "\"A\"", "'A' is not NAME=VALUE"},
 		{"\"A=b\"", "\"=b\"", "'=b' is not NAME=VALUE"},
-		{"\"Volumes\":{\"/data\":{}}", "\"Volumes\":[]", "'Volumes' has the wrong type"},
+		{"\"Volumes\"", "\"Volumes\":[],\"x\"", "'Volumes' has the wrong type"},
+		{"\"/data\"", "\"data\"", "a volume is not the absolute path of a directory"},
+		{"\"/data\"", "\"/a/../../data\"", "a volume is not the absolute path of a directory"},
+		{"\"/data\"", "\"/./\"", "a volume is not the absolute path of a directory"},
 		{"\"title\":\"a=b\"", "\"title\":1", "'Labels' has something that is not a string"},
 		{"\"title\"", "\"org.project-ocre.aot\"", "the label 'org.project-ocre.aot' is there twice"},
 		{"\"title\"", "\"org.project-ocre.runtime\"", "the label 'org.project-ocre.runtime' is there twice"},
@@ -645,7 +649,7 @@ static void test_config_values(void)
 	check_strings((const char *const[]){"/hello.wasm", "-v"}, 2, config.entrypoint);
 	check_strings((const char *const[]){"--port", "80"}, 2, config.command);
 	check_strings((const char *const[]){"A=b", "C="}, 2, config.environment);
-	check_strings((const char *const[]){"/data"}, 1, config.volumes);
+	check_strings((const char *const[]){"/data", "/a/b"}, 2, config.volumes);
 	check_strings((const char *const[]){"80/tcp"}, 1, config.ports);
 	check_strings(labels, sizeof(labels) / sizeof(labels[0]), config.labels);
 	TEST_ASSERT_EQUAL_STRING("wamr/wasip1", config.runtime);

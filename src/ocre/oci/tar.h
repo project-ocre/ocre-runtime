@@ -51,6 +51,15 @@ struct ocre_oci_tar *ocre_oci_tar_create(const struct ocre_oci_tar_options *opti
 /** @brief Read the next piece. Returns 0 on success, negative on failure. Then it can only be destroyed. */
 int ocre_oci_tar_write(struct ocre_oci_tar *tar, const void *data, size_t size, struct ocre_error *error);
 
+/**
+ * @brief Leave out the rest of the content of the last file
+ *
+ * To read only the names of a file on the disk.
+ *
+ * @return How many bytes the next piece has to be further on. 0 if nothing can be left out.
+ */
+uint64_t ocre_oci_tar_skip(struct ocre_oci_tar *tar);
+
 /** @brief Check that the tar file is complete. Returns 0 on success, negative on failure. */
 int ocre_oci_tar_finish(struct ocre_oci_tar *tar, struct ocre_error *error);
 
