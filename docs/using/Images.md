@@ -73,6 +73,8 @@ A name is a *full name* if its first part, before the first `/`, has a `.` or a 
 Failed to create container: There is no local image 'hello:1.0'. To download one, give the full name, such as ghcr.io/user/hello:1.0
 ```
 
+This version of Ocre cannot download it, also not with the full name. [Get the image as a file](#get-an-image-from-a-registry), and load it.
+
 For an image of Docker Hub, write the full name, such as `docker.io/user/hello:1.0`. Images without a user are in `library`: `docker.io/hello` is refused: `There is no 'docker.io/hello'. Its name is 'docker.io/library/hello'`.
 
 If there is no image with the local name `hello:1.0`, Ocre also looks for the names that Docker and Podman use in their files: `docker.io/library/hello:1.0` and `localhost/hello:1.0`. If both are there, it does not choose: `'hello:1.0' can be 'docker.io/library/hello:1.0' or 'localhost/hello:1.0'. Write the complete name`.
@@ -136,7 +138,7 @@ ocre load http://192.168.1.10:8000/hello.tar
 
 - **A container keeps its image.** If you load a new version, the containers that exist still have the old one, also after a restart. To update, remove the container and create it again.
 - The new version takes the name. The old one stays without a name, also if no container uses it, and needs space. To remove all of these, use [`ocre image prune`](#remove-an-image). To remove only one, use [its digest](#use-a-digest).
-- If it fails, the image that was here before stays, and nothing is left of the new one.
+- If it fails, the image that was here before stays, and nothing is left of the new one. If the file has several images, the ones before it are already stored.
 
 ### The space
 

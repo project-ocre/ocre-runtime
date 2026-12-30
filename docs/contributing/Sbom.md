@@ -29,7 +29,7 @@ These are not in the list:
 
 - The shared libraries, such as libcurl, are named, but without a version. It is the one of your system.
 - Headers of the compiler, the C library and the shared libraries.
-- The containers, which are not a part of Ocre. If you add images to the firmware for NuttX, or to the one for Zephyr on the `b_u585i_iot02a` or the `esp32s3_devkitc`, their layers are there, but not what is in them.
+- The containers, which are not a part of Ocre. If you add images to the firmware for Zephyr on the `b_u585i_iot02a` or the `esp32s3_devkitc`, their files in the working directory are there, but not what is in them. In the firmware for NuttX, all the images are in one generated file, `images.c`, so only this file is there.
 
 ## Create it for Linux
 

@@ -177,7 +177,7 @@ int main(void)
 ocre-image build -t count:1.0 -o count.tar count.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `count.tar`, as in the [first example](../README.md#the-first-example).
 
 The clients use the image `get:1.0` from the page of [`tcp_client`](tcp_client.md#example), in other containers of the same device. Another computer or a web browser can use the address of the device instead.<!-- only: nuttx --> So must the clients on a board with NuttX, if it has no [`127.0.0.1`](tcp_client.md#differences-between-the-systems).<!-- end --> Start the server, and a moment later the clients:
 

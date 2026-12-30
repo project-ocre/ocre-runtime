@@ -181,7 +181,7 @@ After about 30 seconds without an answer, both sides give up. If a device with N
 | `ocre run` and `ocre start` | The container is killed, as with Ctrl-C. A detached one continues |
 | `ocre attach`, `ocre wait` and `ocre logs -f` | They end, and the container keeps running |
 | `ocre load URL` | The download is cancelled. NuttX and Zephyr finish it |
-| `ocre load` with a file | Nothing is stored |
+| `ocre load` with a file | Nothing is stored, except if the device already had the complete file. Check it with `ocre images` |
 | `ocre save` | The file is not complete, and `ocre` removes it |
 
 `ocre` tells that it has lost the connection, and fails.

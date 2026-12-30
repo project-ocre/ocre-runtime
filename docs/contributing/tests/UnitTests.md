@@ -36,9 +36,8 @@ If a test fails, its output is printed and the command fails. The logs have the 
 | Directory | Component | Replaced by a fake |
 | --------- | --------- | ------------------ |
 | `tests/unit/ocre` | Ocre Library: life cycle of the library, contexts and containers | The runtime engine |
-| `tests/unit/ocre/oci` | The reader of OCI images. The images in `data` were made by `data/make_images.sh` | |
+| `tests/unit/ocre/oci` | OCI images: names, needs, and the format, also with files that are wrong on purpose: a path with `..`, a size that is not right, the same key twice, a small file that becomes very large. Also the storage: load, save, list and remove. The images in `data` were made by `data/make_images.sh` | |
 | `tests/unit/shell` | Command line: options and commands | The Ocre Library |
-| `tests/unit/oci` | Names, needs, and the format of the images, also with files that are wrong on purpose: a path with `..`, a size that is not right, the same key twice, a small file that becomes very large. Also the storage: load, save, list and remove | The connection to the daemon |
 | `tests/unit/platform` | POSIX platform. All the implementations of `ocre_platform_load_file()` run the same tests. Also the download of images, for Linux and for Zephyr, but not for NuttX | The HTTP client and TLS of Zephyr |
 | `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, the server of a control socket, and the PID file | |
 | `tests/unit/programs` | Parts of the programs. For Linux: what is kept on the disk for each container, its process, and the default working directory of daemonless. For NuttX and Zephyr: how the server executes the requests. For all of them: the errors in the client library | |

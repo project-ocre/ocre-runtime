@@ -88,7 +88,7 @@ int main(void)
 ocre-image build -t ticks:1.0 -o ticks.tar ticks.wasm
 ```
 
-Then [load the image](../using/vfs/README.md#the-first-example).
+Then load `ticks.tar`, as in the [first example](../using/vfs/README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 

@@ -136,10 +136,17 @@ The working directory should be the `build` directory. `ocre_demo` requires the 
 
 For more information about the `demo` sample, refer to the [demo sample documentation](samples/demo.md).
 
-To run a container from the command line, [load its image](../using/Images.md#load-an-image-from-a-file) first, or use one of the images of the demo, which are there after `make ocre_demo`. From the `build` directory, execute:
+To run a container from the command line, use one of the images of the demo, which are there after `make ocre_demo`. From the `build` directory, execute:
 
 ```sh
 ./src/programs/daemonless/ocre run hello-world
+```
+
+For another image, [load its file](../using/Images.md#load-an-image-from-a-file) first, with the same program and also from the `build` directory:
+
+```sh
+./src/programs/daemonless/ocre load /path/to/hello.tar
+./src/programs/daemonless/ocre run hello:1.0
 ```
 
 The page of [`ocre`](../using/cli/ocre.md) has all the commands.

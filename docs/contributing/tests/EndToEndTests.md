@@ -29,7 +29,7 @@ The packages for Linux and the OCI image have their own end-to-end tests. They i
 
 ## How it works
 
-It makes the images with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image), and pulls them from a registry in the test. This is the one of `ocre-image serve`, with faults that a test can switch on, such as a wrong digest, a missing permission, or a connection that ends too early. So the tests need no internet. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
+It makes the images with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image), and loads them with `ocre load` from a web server in the test. This is the class `ImageServer` in `test_cli.py`. Some of its files have a fault, such as a connection that ends too early, a server that stops in the middle, or a wrong redirection. So the tests need no internet. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
 Only the tests for the network and for the shared memory use other programs from this directory: `network.c`, `sockets.c` and `shared_heap.c`.
 

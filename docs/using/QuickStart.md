@@ -9,7 +9,7 @@ This page is the shortest way to a running container on [Linux](#linux), [NuttX]
 
 ## Linux
 
-You need [Docker](https://docs.docker.com/engine/install/), or the [tools on your computer](../building/Linux.md#tools-for-ubuntu). This uses our image with all the tools:
+You need [Docker](https://docs.docker.com/engine/install/), or the [tools](../building/Linux.md#tools-for-ubuntu) and the [WASI SDK](../building/Linux.md#wasi-sdk) on your computer. This uses our image with all the tools:
 
 ```sh
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git

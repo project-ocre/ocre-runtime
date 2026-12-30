@@ -114,6 +114,7 @@ A buffer that is large enough for every message has this size:
 ## Security
 
 - **Give each container only what it needs.** With `topic` and `ro` or `wo`, it cannot read or write anything else. With a whole bus, it can read everything, and write to every topic. Nothing in a message says who sent it.
+- **Do not trust what is in a message.** It can be anything, with up to the maximum size. Before a program copies a part of it into a smaller buffer, it has to check the length.
 - A container cannot choose its bus, or leave it. If two groups of containers have nothing to do with each other, give each group its own one.
 - A bus belongs to a [working directory](../../../how-it-works/StateInformation.md). Containers of two daemons, or of two users with the daemonless program, never reach each other.
 - A container can send as fast as it wants. Then the others that read this topic, or `.all`, lose messages, and use the processor to read the rest. This has no effect on other topics.
@@ -204,7 +205,7 @@ ocre-image build -t sensor:1.0 -o sensor.tar sensor.wasm
 ocre-image build -t display:1.0 -o display.tar display.wasm
 ```
 
-Then [load the images](../README.md#the-first-example).
+Then load `sensor.tar` and `display.tar`, as in the [first example](../README.md#the-first-example).
 
 The display starts first, in the background. It is only allowed to read, and the sensor only to write:
 
@@ -268,7 +269,7 @@ int main(void)
 ocre-image build -t log:1.0 -o log.tar log.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `log.tar`, as in the [first example](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 

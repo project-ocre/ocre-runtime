@@ -178,7 +178,7 @@ int main(void)
 ocre-image build -t late:1.0 -o late.tar late.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `late.tar`, as in the [first example](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 

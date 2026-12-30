@@ -77,7 +77,7 @@ int main(void)
 ocre-image build -t verbose:1.0 -o verbose.tar verbose.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `verbose.tar`, as in the [first example](../README.md#the-first-example).
 
 The log is not needed here:
 

@@ -195,7 +195,7 @@ int main(void)
 ocre-image build -t change:1.0 -o change.tar change.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `change.tar`, as in the [first example](../README.md#the-first-example).
 
 Run it with a directory that already exists:
 
@@ -267,7 +267,7 @@ int main(void)
 ocre-image build -t ask:1.0 -o ask.tar ask.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `ask.tar`, as in the [first example](../README.md#the-first-example).
 
 With a device that answers `1.2`, on Linux:
 
@@ -326,7 +326,7 @@ int main(void)
 ocre-image build -t pulse:1.0 -o pulse.tar pulse.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `pulse.tar`, as in the [first example](../README.md#the-first-example).
 
 <!-- not run: it needs a board with GPIO -->
 

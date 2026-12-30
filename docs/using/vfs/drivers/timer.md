@@ -152,7 +152,7 @@ int main(void)
 ocre-image build -t work:1.0 -o work.tar work.wasm
 ```
 
-Then [load the image](../README.md#the-first-example).
+Then load `work.tar`, as in the [first example](../README.md#the-first-example).
 
 <!-- run: linux, firmware, nuttx -->
 

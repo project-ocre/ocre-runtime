@@ -53,7 +53,7 @@ So a program that ends its request with `shutdown()` should have the word `half-
 | `ECONNRESET` | The connection ended in a way that is not normal. Not all the drivers notice this |
 | `EMFILE` for `open()` | There are too many files or connections |
 
-Another error of `open()` or `read()` means that the connection does not work. Close the file, wait, and open it again.
+`EAGAIN` only means that there is nothing now, so wait with `poll()`, and try again. Another error of `open()` or `read()` means that the connection does not work. Close the file, wait, and open it again.
 
 ## What is different with each driver
 
@@ -64,8 +64,8 @@ A program that works with every driver must be ready for all of this:
 | Nobody is on the other side | `open()` fails, for example with `ECONNREFUSED` or `EHOSTUNREACH` | `open()` fails with `ECONNREFUSED` | `open()` works. The first `read()` waits until somebody opens the other side |
 | A second connection at the same time | Possible | Possible | `open()` fails with `EBUSY` if two containers have it |
 | The other side ends before it has read everything | `ECONNRESET`, or nothing | `ECONNRESET` once | Nothing. It never gives `ECONNRESET` |
-| Data that can wait | Some KB or more | On NuttX and Zephyr, 1 KB for each direction | The same as `stream` |
+| Data that can wait | Some KB or more | On NuttX and Zephyr, 1 KB for each direction by default | The same as `stream` |
 
-**Do not write more than 1 KB before you read,** if the other side does the same. On NuttX and Zephyr, both would wait forever.
+**Do not write more than 1 KB before you read,** if the other side does the same. On NuttX and Zephyr, both would wait forever. A firmware can also have [less](../drivers/stream.md#differences-between-the-systems) than 1 KB. A program that reads while it writes, with `poll()`, always works.
 
 A successful `write()` does not mean that the other program has read the data. If this is important, the other side has to answer.

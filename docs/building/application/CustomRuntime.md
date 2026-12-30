@@ -107,18 +107,19 @@ LABEL org.project-ocre.runtime="sample/script"
 ```
 
 ```sh
-docker buildx build --platform sample/script --provenance=false \
+docker buildx build -f Containerfile --platform sample/script --provenance=false \
     --output type=oci,dest=hello.tar,compression=uncompressed .
-ocre load -t hello hello.tar
 ```
 
-The label with the name of the engine is why `-r` is not necessary to run it. An Ocre without this engine refuses the image, and says which one is missing.
+Load the file `hello.tar` in your application with [`ocre_context_load_image()`](OcreLibrary.md#images), after `ocre_initialize()` with your engine. `main.c` of the sample shows how.
+
+The label with the name of the engine is why `-r` is not necessary to run it. An Ocre without this engine, such as the `ocre` command on Linux, refuses to load the image, because it does not know its platform.
 
 Ocre reads the image, checks its digest, and gives the engine the place of the program:
 
 - It is a part of a larger file, because the layer stays a tar file. It begins at the byte `img_offset` of the file `img_path`, and has `img_size` bytes. The offset is a multiple of 512.
 - The file does not change while the container exists. Open it only for reading.
-- If the image has [other files](../../containers/ImageFormat.md#files-of-an-image), your engine does not get them, because only the built-in one can serve them. Whoever creates the container gets a warning. The copy in a volume works with every engine.
+- If the image has [other files](../../containers/ImageFormat.md#files-of-an-image), they are in the list [`devices`](#files-and-directories), with the driver `image`. Only the built-in engine can read them, and nobody warns the user. So an engine that refuses the devices that it does not know, as the one of the sample, cannot run such an image. On NuttX and Zephyr without `CONFIG_OCRE_VFS`, they are not in the list, and whoever creates the container gets a warning. The copy in a volume works with every engine.
 - Ocre only checks the first bytes of the program for its own platforms. Yours can have any content, so do not trust it.
 
 If the program is not valid, `create()` must fail, and [tell the user](#tell-the-user-what-is-wrong) why.

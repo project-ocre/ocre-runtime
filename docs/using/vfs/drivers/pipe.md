@@ -176,7 +176,7 @@ ocre-image build -t multiply:1.0 -o multiply.tar multiply.wasm
 ocre-image build -t question:1.0 -o question.tar question.wasm
 ```
 
-Then [load the images](../README.md#the-first-example).
+Then load `multiply.tar` and `question.tar`, as in the [first example](../README.md#the-first-example).
 
 It does not matter which one starts first:
 

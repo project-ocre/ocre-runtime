@@ -12,7 +12,7 @@ This page is about the inside of the Ocre Library, for developers who use or cha
 | Component | Directory | What it has |
 |-----------|-----------|-------------|
 | **Ocre Core** | `src/ocre` | The library itself: contexts, containers, volumes, and the logs in RAM. Its API is in `<ocre/ocre.h>` |
-| **Images** | `src/ocre/oci` | A part of Ocre Core. It checks the names, reads the [format](../containers/ImageFormat.md) from a file, compares the digests, stores the layers, and compares what an image needs with what is given. The registry is in its own library, `OcrePull`, because not all the programs download |
+| **Images** | `src/ocre/oci` | A part of Ocre Core. It checks the names, reads the [format](../containers/ImageFormat.md) from a file, compares the digests, stores the layers, and compares what an image needs with what is given. The download from a web server is in its own library, `OcrePull`, because not all the programs need it |
 | **Ocre Runtime** | `src/runtime` | The interface of the [runtime engines](../building/application/CustomRuntime.md), and the built-in one, `wamr/wasip1`. It uses [WAMR](https://github.com/bytecodealliance/wasm-micro-runtime) to run WebAssembly with WASI preview 1 |
 | **Ocre VFS** | `src/vfs` | The [virtual files](../using/vfs/README.md): which driver serves each path, and the drivers. Their interface is in `<ocre/vfs.h>`. The drivers know nothing about the runtime engine |
 | **Ocre Platform** | `src/platform` | What is different on each system. Check [what it must provide](Platform.md), and how this is done on [Linux](Platform.md#linux), [NuttX](Platform.md#nuttx) and [Zephyr](Platform.md#zephyr) |
