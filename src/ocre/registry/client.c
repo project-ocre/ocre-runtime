@@ -468,13 +468,15 @@ static int request_from(struct exchange *exchange, const struct server *server, 
 
 /* Tokens */
 
-/* On the same computer, nobody can listen. There can be a port, and an address of IPv6 has brackets. */
+/* On the same computer, nobody can listen. After the host, there can be a port, or the rest of a URL. An address of
+ * IPv6 has brackets.
+ */
 static bool is_local(const char *host)
 {
 	char name[OCRE_LOCAL_HOST_SIZE];
 	const bool brackets = *host == '[';
 	const char *start = host + (brackets ? 1 : 0);
-	const size_t len = strcspn(start, brackets ? "]" : ":");
+	const size_t len = strcspn(start, brackets ? "]" : ":/?#");
 
 	if (len >= sizeof(name)) {
 		return false;

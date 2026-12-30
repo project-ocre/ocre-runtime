@@ -482,6 +482,25 @@ static void test_token_without_encryption(void)
 	}
 }
 
+/* On this computer, it can have the usual port, which is not in the URL */
+static void test_local_token_without_port(void)
+{
+	static const char *const servers[] = {"localhost", "127.0.0.1", "[::1]", "[::1]:80", "LOCALHOST:80"};
+	char challenge[256];
+
+	registry.access = FAKE_LOGIN;
+	registry.challenge = challenge;
+	slow_url = "/token";
+
+	for (size_t i = 0; i < 2 * sizeof(servers) / sizeof(servers[0]); i++) {
+		snprintf(challenge, sizeof(challenge), "WWW-Authenticate: Bearer realm=\"http://%s/token%s\"",
+			 servers[i / 2], i % 2 ? "?a=b" : "");
+		slow_downloads = 0;
+		TEST_ASSERT_LESS_THAN_INT(0, pull(name));
+		TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, slow_downloads, error.text);
+	}
+}
+
 /* The storage says where to send the password. Nobody does that, or every server to which a registry redirects could
  * get it.
  */
@@ -1469,6 +1488,7 @@ int main(void)
 	RUN_TEST(test_redirection);
 	RUN_TEST(test_several_redirections);
 	RUN_TEST(test_token_without_encryption);
+	RUN_TEST(test_local_token_without_port);
 	RUN_TEST(test_storage_wants_password);
 	RUN_TEST(test_redirection_loop);
 	RUN_TEST(test_lost_connection);
