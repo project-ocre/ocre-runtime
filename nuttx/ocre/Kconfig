@@ -55,6 +55,22 @@ config OCRE_DEFAULT_WORKING_DIRECTORY
 		parent directory must exist, and the file system must have
 		directories.
 
+config OCRE_IMAGE_MAX_FILES
+	int "Maximum number of files in an image"
+	default 256
+	range 1 65536
+	---help---
+		An image with more files is refused. For each container that exists,
+		each file of its image needs about 40 bytes and the length of its
+		path.
+
+config OCRE_IMAGE_GZIP
+	bool "Images that are compressed with gzip"
+	default y
+	---help---
+		This needs about 4 KB of flash, and 41 KB of the heap while an image
+		is loaded. Without it, such an image is refused.
+
 config OCRE_DOWNLOAD_HTTPS
 	bool "Downloads with https"
 	default n
@@ -63,7 +79,7 @@ config OCRE_DOWNLOAD_HTTPS
 	depends on MBEDTLS_X509_CRT_PARSE_C && MBEDTLS_PEM_PARSE_C && MBEDTLS_PSA_CRYPTO_C
 	depends on DEV_URANDOM_ARCH || DEV_URANDOM_RANDOM_POOL || OCRE_TLS_TEST_RANDOM
 	---help---
-		"ocre pull" also accepts https. The certificate of the server is
+		"ocre load" also accepts https. The certificate of the server is
 		always verified, so set OCRE_HTTPS_CA_FILES.
 
 		TLS is not secure if somebody can predict the random numbers. So this

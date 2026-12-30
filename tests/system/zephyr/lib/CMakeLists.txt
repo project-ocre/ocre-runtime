@@ -11,6 +11,7 @@ list(APPEND EXTRA_DTC_OVERLAY_FILE fstab.overlay)
 
 list(APPEND OCRE_SDK_PRELOADED_IMAGES
     "print_args"
+    "return0"
 )
 
 include(../qemu.cmake)

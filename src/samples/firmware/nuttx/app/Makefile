@@ -19,8 +19,8 @@ OCRE = ../../system/ocre
 
 CFLAGS += ${INCDIR_PREFIX}$(OCRE)/ocre/src/common/include ${INCDIR_PREFIX}$(OCRE)/ocre/src/ocre/include
 
-# With ocred, the images go through it
-ifeq ($(CONFIG_SYSTEM_OCRE_DAEMON),y)
+# With ocred, the images go through it. The tests of the library have ocred in their firmware, but do not start it.
+ifeq ($(CONFIG_SYSTEM_OCRE_DAEMON)$(OCRE_PRELOAD_WITHOUT_DAEMON),y)
 preload.c_CFLAGS = -include $(OCRE)/generated/client_names.h
 endif
 

@@ -35,12 +35,10 @@ void setUp(void)
 
 void tearDown(void)
 {
-	remove_image(context, "sleep");
+#ifdef CONFIG_OCRE_KEEP_CONTAINERS
+	/* The next test must not find them. They still use their image. */
 
 	int rc = ocre_destroy_context(context);
-
-#ifdef CONFIG_OCRE_KEEP_CONTAINERS
-	/* The next test must not find them */
 
 	struct ocre_container *container;
 
@@ -49,8 +47,13 @@ void tearDown(void)
 	       !ocre_context_remove_container(context, container, NULL)) {
 	}
 
-	rc = rc || ocre_context_get_container_count(context) || ocre_destroy_context(context);
+	rc = rc || ocre_context_get_container_count(context);
+#else
+	int rc = 0;
 #endif
+
+	remove_image(context, "sleep");
+	rc = ocre_destroy_context(context) || rc;
 
 	ocre_deinitialize();
 

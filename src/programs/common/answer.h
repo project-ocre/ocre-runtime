@@ -105,10 +105,16 @@ static inline void ocre_answer_set_error(struct ocre_ipc_message *answer, const 
 		/* One for each line */
 
 		char *text = strdup(error->text);
-		char *rest = text;
 
-		while (rest) {
-			ocre_ipc_add(answer, "message", strsep(&rest, "\n"));
+		for (char *line = text; line;) {
+			char *end = strchr(line, '\n');
+
+			if (end) {
+				*end++ = '\0';
+			}
+
+			ocre_ipc_add(answer, "message", line);
+			line = end;
 		}
 
 		if (!text) {
