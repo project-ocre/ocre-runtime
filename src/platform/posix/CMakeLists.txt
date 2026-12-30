@@ -21,6 +21,7 @@ target_sources(OcrePlatform
     path.c
     local.c
     peer.c
+    pipe.c
     terminal.c
     empty_input.c
     lock.c
