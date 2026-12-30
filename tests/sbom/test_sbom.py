@@ -9,6 +9,7 @@
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ import unittest
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "sbom"
 sys.path.insert(0, str(SCRIPTS))
 
-from licenses import Licenses, find_copyrights  # noqa: E402
+from licenses import CONFIGURATION, Licenses, find_copyrights  # noqa: E402
 from zephyr import WestDocuments  # noqa: E402
 
 LICENSES = """
@@ -315,9 +316,41 @@ class SbomTest(unittest.TestCase):
                 # The name can be in the next line
                 (" * Copyright (c) 1982, 1986\n *\tThe University.  All rights reserved.\n",
                  ["Copyright (c) 1982, 1986 The University.  All rights reserved."]),
+                # And there can be more names
+                ("/*\n * Copyright 2007-2022 The OpenSSL Project Authors,\n * Somebody and\n * others\n * Text\n */",
+                 ["Copyright 2007-2022 The OpenSSL Project Authors, Somebody and others"]),
+                ("/* Copyright (c) 2001 by\n   the Company */\n",
+                 ["Copyright (c) 2001 by the Company"]),
+                (" * Copyright 2001 Her,\n * Copyright 2002 Him\n",
+                 ["Copyright 2001 Her,", "Copyright 2002 Him"]),
+                (" * Copyright 2001 Her,\n * COPYRIGHT 2002 Him\n * copyright 2003 It\n",
+                 ["Copyright 2001 Her,", "COPYRIGHT 2002 Him", "copyright 2003 It"]),
+                ("// Copyright 2001 Rosand\n// Something else",
+                 ["Copyright 2001 Rosand"]),
                 ("// Copyright 2020\n// SPDX-License-Identifier: MIT",
                  ["Copyright 2020"]),
                 ("// Copyright 2020\n\n// Something else", ["Copyright 2020"]),
+                # What is behind the comment is not a name
+                ("// Copyright 2020 Her,\nint main(void)\n",
+                 ["Copyright 2020 Her,"]),
+                ("  // Copyright 2020\n  int i;\n", ["Copyright 2020"]),
+                ("int i; // Copyright 2020 Her,\nint j;\n",
+                 ["Copyright 2020 Her,"]),
+                ("# Copyright 2020 Her,\nimport os\n",
+                 ["Copyright 2020 Her,"]),
+                ("; Copyright 2020 Her,\nmov a, b\n", ["Copyright 2020 Her,"]),
+                ("/* Copyright 2020 Her, */\nint main(void)\n",
+                 ["Copyright 2020 Her,"]),
+                ("  // Copyright 2020 Her,\n  // Him and\n  // others\n  int i;\n",
+                 ["Copyright 2020 Her, Him and others"]),
+                ("/// Portions Copyright 2020 Her,\n/// Him\n",
+                 ["Copyright 2020 Her, Him"]),
+                ("#  Copyright 2020 Her,\r\n#  Him\r\nimport os\r\n",
+                 ["Copyright 2020 Her, Him"]),
+                # In a text, and after an address
+                ("Copyright 2020 Her,\nHim\n", ["Copyright 2020 Her, Him"]),
+                (" * http://example.com Copyright 2020 Her,\n * Him\n",
+                 ["Copyright 2020 Her, Him"]),
                 ("the above copyright notice, THE COPYRIGHT HOLDERS, regarding copyright ownership", []),
         ):
             with self.subTest(text):
@@ -386,6 +419,75 @@ class SbomTest(unittest.TestCase):
         self.compile()
         self.create(
             message="strange.h is in the program, but it does not belong to any component")
+
+    def test_unknown_download(self):
+        """The build has downloaded another project, and nobody has added it"""
+        header = self.build / "_deps/strange-src/strange.h"
+        header.parent.mkdir(parents=True)
+        header.write_text(MIT)
+        self.files["src/main.c"] += f'#include "{header}"\n'
+        self.compile()
+        message = "strange.h is in the program, but it does not belong to any component"
+        self.create(message=message)
+        with open(self.build / "CMakeCache.txt", "a", encoding="utf-8") as cache:
+            cache.write(f"FETCHCONTENT_BASE_DIR:PATH={self.build}/_deps\n")
+        self.create(message=message)
+        self.licenses.write_text(LICENSES + "[component strange]\nfetched = strange\nlicense = MIT\n"
+                                 "supplier = Somebody\nurl = https://example.com/strange\n")
+        names = {file["fileName"] for file in self.create()["files"]}
+        self.assertIn("./strange/strange.h", names)
+
+        # What the build itself creates is from us
+        self.files["src/main.c"] = self.files["src/main.c"].replace(
+            str(header), str(self.build / "created.h"))
+        (self.build / "created.h").write_text(APACHE)
+        self.compile()
+        names = {file["fileName"] for file in self.create()["files"]}
+        self.assertIn("./build/created.h", names)
+
+    def test_unknown_directory(self):
+        """The same for a project that was copied to the repository"""
+        self.files["src/strange/include/strange.h"] = MIT
+        self.files["src/main.c"] += '#include "strange/include/strange.h"\n'
+        self.compile()
+        self.create()
+        (self.source / "LICENSE").write_text("The one of Ocre")
+        self.create()
+        self.output.unlink()
+        for name in ("LICENSE", "LICENSE.txt", "COPYING"):
+            path = self.source / "src/strange" / name
+            path.write_text("Another one")
+            self.create(
+                message="strange.h is in the program, but it does not belong to any component")
+            path.unlink()
+
+    def test_purl(self):
+        """The tag has to exist in the repository"""
+        self.compile()
+        for lines, expected in (("", "@1.2.3"), ("tag = v{version}\n", "@v1.2.3"),
+                                ("tag = other-{version}\n", "@other-1.2.3"), ("tag =\n", "")):
+            with self.subTest(lines):
+                self.licenses.write_text(LICENSES.replace(
+                    "url = https://example.com/other\n", f"url = https://github.com/Somebody/Other\n{lines}"))
+                other, = (package for package in self.create()[
+                          "packages"] if package["name"] == "other")
+                self.assertEqual("1.2.3", other["versionInfo"])
+                self.assertEqual(f"pkg:github/somebody/other{expected}",
+                                 other["externalRefs"][0]["referenceLocator"])
+
+    def test_purl_of_ocre(self):
+        """Without git, as in the archive with the source code. A release has the tag v7.8.9"""
+        pattern = r"\[component ocre\]\n(?:.+\n)+"
+        section = re.search(
+            pattern, CONFIGURATION.read_text(encoding="utf-8"))[0]
+        self.licenses.write_text(
+            re.sub(pattern, lambda _: section, LICENSES))
+        self.compile()
+        ocre, = (package for package in self.create()[
+                 "packages"] if package["name"] == "ocre")
+        self.assertEqual("7.8.9", ocre["versionInfo"])
+        self.assertEqual("pkg:github/project-ocre/ocre-runtime@v7.8.9",
+                         ocre["externalRefs"][0]["referenceLocator"])
 
     def test_unknown_library(self):
         self.compile()
@@ -464,7 +566,7 @@ class SbomTest(unittest.TestCase):
             nuttx / "sched/start.c": APACHE + '#include "start.h"\nint radio(void);\nint text(void);\nint tool(void);\n'
             "int removed(void);\nint nobody_calls_this(void) { return removed(); }\n"
             "int start(void) { return radio() + text() + tool() + ZERO; }\n",
-            nuttx / "include/start.h": APACHE + "#define ZERO 0\n",
+            nuttx / "include/start.h": APACHE + '#define START_VERSION "3.4"\n#define ZERO 0\n',
             nuttx / "text/text.c": MIT + "int text(void) { return 0; }\n",
             nuttx / "text/removed.c": MIT + "int removed(void) { return 0; }\n",
             nuttx / "text/unused.c": MIT + "int unused(void) { return 0; }\n",
@@ -525,6 +627,14 @@ license = MIT
 supplier = Somebody
 url = https://github.com/somebody/text
 
+[component header]
+nuttx = nuttx/include
+version_file = start.h
+version_macro = START_VERSION
+license = Apache-2.0
+supplier = Somebody
+url = https://example.com/header
+
 [component missing]
 nuttx = missing
 license = MIT
@@ -546,13 +656,13 @@ reason = It is in the text of the license
         create()
         document = json.loads(self.output.read_text())
         self.assertEqual({"./src/main.c": "Apache-2.0", "./nuttx/sched/start.c": "Apache-2.0",
-                          "./nuttx/include/start.h": "Apache-2.0", "./text/text.c": "MIT",
+                          "./header/start.h": "Apache-2.0", "./text/text.c": "MIT",
                           "./apps/tool/tool.c": "Apache-2.0", "./apps/tool/fast.s": "Apache-2.0",
                           "./nuttx/vendor/libradio.a": "MIT"},
                          {file["fileName"]: file["licenseConcluded"] for file in document["files"]})
-        packages = {package["name"]
-            : package for package in document["packages"]}
+        packages = {package["name"]: package for package in document["packages"]}
         self.assertEqual("1.2", packages["text"]["versionInfo"])
+        self.assertEqual("3.4", packages["header"]["versionInfo"])
         self.assertNotIn("missing", packages)
         self.check()
 
@@ -597,12 +707,18 @@ reason = It is in the text of the license
             path.write_text(text)
         for name in ("west", "ninja"):
             (self.root / "bin" / name).chmod(0o755)
-        main = f"main.c.obj: #deps 2, deps mtime 1 (VALID)\n    {
-            self.source}/src/main.c\n    {self.source}/src/main.h\n"
-        aes = f"crypto/aes.c.obj: #deps 2, deps mtime 1 (VALID)\n    {
-            crypto}/aes.c\n    {crypto}/aes.h\n"
-        unused = f"unused.c.obj: #deps 2, deps mtime 1 (VALID)\n    {
-            crypto}/unused.c\n    {crypto}/unused.h\n"
+
+        def dependencies(target, *files):
+            lines = [
+                f"{target}: #deps {len(files)}, deps mtime 1 (VALID)", *(f"    {path}" for path in files)]
+            return "\n".join(lines) + "\n"
+
+        main = dependencies(
+            "main.c.obj", self.source / "src/main.c", self.source / "src/main.h")
+        aes = dependencies("crypto/aes.c.obj",
+                           crypto / "aes.c", crypto / "aes.h")
+        unused = dependencies(
+            "unused.c.obj", crypto / "unused.c", crypto / "unused.h")
         environment = {**os.environ,
                        "PATH": f"{self.root}/bin:{os.environ['PATH']}"}
 

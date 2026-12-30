@@ -26,10 +26,16 @@ COPYRIGHT = re.compile(
     r"(?-i:(?:Copyright (?=[A-Z])|copyright (?=[A-Z][a-z]))(?!Holder|Notice|Owner))).*?"
     r"(?=\s*(?:\*/)?\s*$)", re.IGNORECASE | re.MULTILINE)
 
-# If the line only has years, the name is in the next one
+# If the line only has years, the name is in the next one. If it ends in the middle, there are more names there.
 ONLY_YEARS = re.compile(r"\D*[\d\s,-]+")
+GOES_ON = re.compile(r".*(?:,|\b(?:and|by|or|of))", re.IGNORECASE)
 NEXT_LINE = re.compile(
-    r"[ \t]*\r?\n[ \t]*[*#/;]*[ \t]*((?!SPDX|Copyright|Licensed|Permission)[A-Z].*?)[ \t]*\r?$", re.MULTILINE)
+    r"[ \t]*\r?\n[ \t]*[*#/;]*[ \t]*((?!(?i:SPDX|Copyright|Licensed|Permission))[A-Za-z(].*?)(?=[ \t]*(?:\*/)?[ \t]*\r?$)",
+    re.MULTILINE)
+
+# These comments end with their line, so the next one only belongs to them with the same mark. The others end with "*/",
+# which NEXT_LINE does not accept before the end of the line.
+LINE_COMMENT = re.compile(r"(?<!:)//|^[ \t]*[#;]")
 
 
 class LicenseError(Exception):
@@ -46,9 +52,16 @@ def find_copyrights(text):
     result = []
     for match in COPYRIGHT.finditer(text):
         line = match[0]
-        name = NEXT_LINE.match(text, match.end())
-        if name and ONLY_YEARS.fullmatch(line):
+        end = match.end()
+        comment = LINE_COMMENT.search(
+            text[text.rfind("\n", 0, match.start()) + 1:match.start()])
+        mark = comment[0].strip() if comment else ""
+        while ONLY_YEARS.fullmatch(line) or GOES_ON.fullmatch(line):
+            name = NEXT_LINE.match(text, end)
+            if not name or not name[0].lstrip().startswith(mark):
+                break
             line += f" {name[1]}"
+            end = name.end()
         result.append(line)
     return list(dict.fromkeys(result))
 
