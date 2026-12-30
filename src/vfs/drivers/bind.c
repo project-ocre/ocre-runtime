@@ -431,7 +431,6 @@ static int bind_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *st)
 
 static const char *const bind_protocols[] = {"file", "directory", "device", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *bind_protocol(void *mnt)
 {
 	const struct bind_mount *mount = mnt;

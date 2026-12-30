@@ -287,7 +287,6 @@ static int stream_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 
 static const char *const stream_protocols[] = {"connection", "server", "packets", "packet-server", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *stream_protocol(void *mnt)
 {
 	const struct stream_mount *mount = mnt;
@@ -320,7 +319,6 @@ const struct ocre_vfs_driver ocre_vfs_stream_driver = {
 
 static const char *const pipe_protocols[] = {"connection", "packets", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *pipe_protocol(void *mnt)
 {
 	const struct stream_mount *mount = mnt;

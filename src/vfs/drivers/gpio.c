@@ -434,7 +434,6 @@ static int gpio_readdir(void *mnt, const char *path, unsigned int index, char *n
 
 static const char *const gpio_protocols[] = {"pin", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *gpio_protocol(void *mnt)
 {
 	const struct gpio_mount *mount = mnt;

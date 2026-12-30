@@ -65,6 +65,7 @@ static int usage(const struct ocre_shell_session *session, const char *cmd)
 	return -1;
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static void print_warning(void *arg, const char *text)
 {
 	ocre_shell_message(arg, "Warning: %s\n", text);

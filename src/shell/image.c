@@ -378,7 +378,6 @@ static int cmd_prune(const struct ocre_shell_session *session, int argc, char **
 	bool all = false;
 	bool dry_run = false;
 	bool valid = true;
-	char size[SIZE_TEXT_SIZE];
 	struct ocre_error error;
 	struct pruned pruned = {.session = session};
 
@@ -406,6 +405,8 @@ static int cmd_prune(const struct ocre_shell_session *session, int argc, char **
 	/* What was removed before a failure is gone */
 
 	if (!rc || pruned.count) {
+		char size[SIZE_TEXT_SIZE];
+
 		format_size(pruned.size, size);
 		ocre_shell_print(session, "%zu image%s, %s\n", pruned.count, pruned.count == 1 ? "" : "s", size);
 	}

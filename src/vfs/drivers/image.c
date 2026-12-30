@@ -100,6 +100,7 @@ static void image_unmount(void *mnt)
 	free(mount);
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int image_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
 	struct ocre_vfs_image_file found;
@@ -146,6 +147,7 @@ static void image_close(struct ocre_vfs_file *file)
 	free(data);
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static ssize_t image_read(struct ocre_vfs_file *file, void *buffer, size_t size, uint64_t offset)
 {
 	const struct image_file *data = file->data;
@@ -169,6 +171,7 @@ static ssize_t image_read(struct ocre_vfs_file *file, void *buffer, size_t size,
 	return done < 0 ? -errno : done;
 }
 
+/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static int image_stat(void *mnt, const char *path, struct ocre_vfs_stat *st)
 {
 	struct ocre_vfs_image_file found;
@@ -200,7 +203,6 @@ static int image_readdir(void *mnt, const char *path, unsigned int index, char *
 
 static const char *const image_protocols[] = {"file", "directory", NULL};
 
-/* cppcheck-suppress constParameterCallback ; this is the type of the callback */
 static const char *image_protocol(void *mnt)
 {
 	const struct image_mount *mount = mnt;
