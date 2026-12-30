@@ -8,12 +8,17 @@
 /* Containers that survive a reset, with CONFIG_OCRE_KEEP_CONTAINERS */
 
 #include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "container.h"
 #include "container_store.h"
 
 #include "capture.h"
@@ -35,9 +40,73 @@ int __wrap_fsync(int fd)
 	return __real_fsync(fd);
 }
 
+/* The thread that stops a container only gets the mutex back when this is posted */
+static sem_t wake_up;
+static __thread bool late;
+
+int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
+
+int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
+{
+	const int rc = __real_pthread_cond_wait(cond, mutex);
+
+	if (late) {
+		late = false;
+		pthread_mutex_unlock(mutex);
+		sem_wait(&wake_up);
+		pthread_mutex_lock(mutex);
+	}
+
+	return rc;
+}
+
+/* A container only starts again when the test allows it, also if the computer is slow */
+static atomic_bool hold_restarts;
+
+int __real_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *deadline);
+
+int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *deadline)
+{
+	struct timespec soon;
+
+	if (!hold_restarts) {
+		return __real_pthread_cond_timedwait(cond, mutex, deadline);
+	}
+
+	clock_gettime(CLOCK_MONOTONIC, &soon);
+	soon.tv_nsec += 1000000;
+	soon.tv_sec += soon.tv_nsec / 1000000000;
+	soon.tv_nsec %= 1000000000;
+
+	/* As if it had returned without a reason, which POSIX allows. Then the caller waits again. */
+
+	const int rc = __real_pthread_cond_timedwait(cond, mutex, &soon);
+
+	return rc == ETIMEDOUT ? 0 : rc;
+}
+
+/* The program ends, and the container waits for its next start */
+static void exit_and_wait(struct ocre_container *container, struct fake_container *f)
+{
+	hold_restarts = true;
+	fake_exit(f, 0);
+
+	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_EXITED) {
+		usleep(1000);
+	}
+}
+
+static int late_kill_worker(void *container)
+{
+	late = true;
+
+	return ocre_container_kill(container, NULL);
+}
+
 void setUp(void)
 {
 	fail_fsync = false;
+	hold_restarts = false;
 	ocre_fixture_set_up();
 }
 
@@ -306,10 +375,7 @@ static void test_user_changes_it(void)
 
 	/* It waits to start again, and the user does not want this */
 
-	fake_exit(fake_last(), 0);
-	while (ocre_container_get_status(get(context, "c")) != OCRE_CONTAINER_STATUS_EXITED) {
-		usleep(1000);
-	}
+	exit_and_wait(get(context, "c"), fake_last());
 	TEST_ASSERT_TRUE(tmp_exists("containers/c/restart"));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_stop(get(context, "c"), NULL));
 	TEST_ASSERT_FALSE(tmp_exists("containers/c/restart"));
@@ -400,10 +466,7 @@ static void test_stop_containers(void)
 	struct ocre_container *waiting = create_with_policy("waiting", "unless-stopped");
 	struct fake_container *f_waiting = fake_last();
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting, NULL));
-	fake_exit(f_waiting, 0);
-	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_EXITED) {
-		usleep(1000);
-	}
+	exit_and_wait(waiting, f_waiting);
 
 	create_container("created");
 
@@ -426,6 +489,10 @@ static void test_stop_containers(void)
 	ASSERT_STATUS(STOPPED, paused);
 	ASSERT_STATUS(STOPPED, waiting);
 	ASSERT_STATUS(CREATED, get(context, "created"));
+
+	/* Also not when it is time for this */
+
+	hold_restarts = false;
 
 	const int executed = f_waiting->executed;
 	usleep(300000);
@@ -467,10 +534,7 @@ static void test_end_without_errors(void)
 	struct ocre_container *waiting = create_with_policy("waiting", "always");
 	struct fake_container *f_waiting = fake_last();
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(waiting, NULL));
-	fake_exit(f_waiting, 0);
-	while (ocre_container_get_status(waiting) != OCRE_CONTAINER_STATUS_EXITED) {
-		usleep(1000);
-	}
+	exit_and_wait(waiting, f_waiting);
 
 	start_container("running");
 
@@ -485,6 +549,35 @@ static void test_end_without_errors(void)
 	TEST_ASSERT_EQUAL_INT(0, stop_result);
 	TEST_ASSERT_EQUAL_INT(0, destroy_result);
 	TEST_ASSERT_NULL_MESSAGE(strstr(captured_stderr, "<err>"), captured_stderr);
+}
+
+/* Somebody kills a container that waits for its next start, and somebody else removes it at the same time */
+static void test_remove_during_kill(void)
+{
+	struct ocre_container *container = create_with_policy("c", "unless-stopped");
+	struct worker killer;
+
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&wake_up, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	exit_and_wait(container, fake_last());
+
+	ocre_container_hold(container);
+	worker_start(&killer, late_kill_worker, container);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&killer));
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+
+	/* Another container could already have the same name */
+
+	create_with_policy("c", "unless-stopped");
+	tmp_write("containers/c/restart", "", 0);
+
+	sem_post(&wake_up);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&killer));
+	TEST_ASSERT_TRUE(tmp_exists("containers/c/restart"));
+
+	ocre_container_release(container);
+	sem_destroy(&wake_up);
 }
 
 static void test_failed_writes(void)
@@ -710,6 +803,7 @@ int main(void)
 	RUN_TEST(test_writes);
 	RUN_TEST(test_stop_containers);
 	RUN_TEST(test_end_without_errors);
+	RUN_TEST(test_remove_during_kill);
 	RUN_TEST(test_failed_writes);
 	RUN_TEST(test_failed_start);
 	RUN_TEST(test_unusable);
