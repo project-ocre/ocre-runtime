@@ -791,7 +791,7 @@ void test_documentation_driver(void)
 
 	for (int i = 0; i < 2; i++) {
 		const struct ocre_container_args args = {.devices = LIST(cases[i].device)};
-		struct ocre_container *container = create("room", &args);
+		struct ocre_container *container = create("room:1.0", &args);
 
 		TEST_ASSERT_NOT_NULL(container);
 		temperature_set(values[0]);
@@ -813,7 +813,7 @@ void test_documentation_driver(void)
 	}
 
 	const struct ocre_container_args wrong = {.devices = LIST("/dev/room=temperature,unit=kelvin")};
-	TEST_ASSERT_NULL(create("room", &wrong));
+	TEST_ASSERT_NULL(create("room:1.0", &wrong));
 }
 
 /* Kills and stops a container that waits in a function. Check test_wait() in apps/vfs.c for the operations. The second
@@ -2311,7 +2311,7 @@ void test_documentation_button(void)
 	const struct ocre_container_args args = {
 		.devices = LIST("/dev/button=gpio,port=" GPIO_PORT ",pin=4,low,pull=up,edge=rising"),
 	};
-	struct ocre_container *container = create("button", &args);
+	struct ocre_container *container = create("button:1.0", &args);
 
 	TEST_ASSERT_NOT_NULL(container);
 	TEST_ASSERT_TRUE(has_pull_up(4));

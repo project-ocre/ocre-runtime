@@ -39,9 +39,12 @@ PAGES = {
 }
 
 # This image does not exist. It is for the lines that only explain an option.
-ANY_IMAGE = "my-image.wasm"
+ANY_IMAGE = "my-image"
 
 COMPILER = "/opt/wasi-sdk/bin/clang "
+
+# The pages call ocre-image without its path
+TOOLS = DOCS.parent / "ocre-sdk/tools"
 
 
 class Run:
@@ -99,7 +102,7 @@ class Examples:
                 pass
             elif run and not language:
                 run.output = block
-            elif language == "sh" and block.startswith(COMPILER):
+            elif language == "sh" and block.startswith((COMPILER, "ocre-image build ")):
                 self.builds += block.splitlines()
             elif " main(" in block or ("ocre run " in block and ANY_IMAGE not in block):
                 raise ValueError(
@@ -118,8 +121,11 @@ class Examples:
             # If it is the same, do not build again what depends on it
             if not path.exists() or path.read_text(encoding="utf-8") != text:
                 path.write_text(text, encoding="utf-8")
+        environment = {**os.environ, "PATH": f"{TOOLS}{os.pathsep}{os.environ['PATH']}"}
         for command in self.builds:
-            subprocess.run(command, shell=True, check=True, cwd=directory)
+            # Without the digest that ocre-image prints
+            subprocess.run(command, shell=True, check=True, cwd=directory, env=environment,
+                           stdout=subprocess.DEVNULL)
 
     def check(self, name, program):
         """Run a program of the host, and compare its output. Returns if it is right."""

@@ -62,9 +62,6 @@ foreach(program
     ${OCRE_LIBC_APPS_DIR}/vfs_random
     ${OCRE_LIBC_APPS_DIR}/vfs_random_threads
     ${OCRE_LIBC_APPS_DIR}/vfs_threads
-    ${OCRE_DOCS_EXAMPLES_DIR}/button
-    ${OCRE_DOCS_EXAMPLES_DIR}/room
-    ${OCRE_DOCS_EXAMPLES_DIR}/verbose
 )
     get_filename_component(name ${program} NAME)
     execute_process(
@@ -73,4 +70,10 @@ foreach(program
         COMMAND_ERROR_IS_FATAL ANY
     )
     list(APPEND OCRE_PRELOADED_IMAGES ${program}.tar)
+endforeach()
+
+# The pages have already made these ones
+
+foreach(name button room verbose)
+    list(APPEND OCRE_PRELOADED_IMAGES ${OCRE_DOCS_EXAMPLES_DIR}/${name}.tar)
 endforeach()

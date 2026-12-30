@@ -304,7 +304,7 @@ class ImageServer:
         self.server.server_close()
 
 
-def make_image(name, program, files=(), arguments=()):
+def make_image(name, program, files=(), arguments=(), tag="latest"):
     """An image as ocre-image makes it. It does not check the program, because some are not valid on purpose."""
     layout = ocre_image.Layout()
     layer = ocre_image.tar([(f"{name}.wasm", program, 0o755), *files])
@@ -315,7 +315,7 @@ def make_image(name, program, files=(), arguments=()):
         "rootfs": {"type": "layers", "diff_ids": [ocre_image.digest_of(layer)]}}))
     manifest = layout.add(ocre_image.MANIFEST, ocre_image.to_json({
         "schemaVersion": 2, "mediaType": ocre_image.MANIFEST, "config": config, "layers": [descriptor]}))
-    manifest["annotations"] = {ocre_image.NAME_ANNOTATION: f"{name}:latest"}
+    manifest["annotations"] = {ocre_image.NAME_ANNOTATION: f"{name}:{tag}"}
     layout.images = [manifest]
     return layout.to_bytes()
 
@@ -641,12 +641,14 @@ class General(TestCase):
         section = page.split("\n## Examples\n")[1]
         commands = [line for line in section.split("```sh\n")[1].split("```")[0].splitlines()
                     if line.startswith("ocre ")]
-        self.pulled.append("hello-world")
+        images["hello.tar"] = make_image("hello", read_app("cli"), tag="1.0")
+        self.addCleanup(images.pop, "hello.tar")
+        self.pulled.append("hello:1.0")
         expected = {
-            "pull": "\nhello-world\n",
-            "images": "\thello-world\n",
+            "load": "Loaded hello:1.0\n",
+            "images": "\nhello:1.0 ",
             "run": "mycontainer\n",
-            "ps": "\thello-world\n",
+            "ps": "\thello:1.0\n",
             "wait": "0\n",
             "rm": "mycontainer\n",
         }
@@ -654,7 +656,7 @@ class General(TestCase):
                          for command in commands])
         for command in commands:
             output = self.ok(command.replace(
-                "http://example.com/", server.url("")))
+                "hello.tar", server.url("hello.tar")))
             self.assertIn(expected[command.split()[1]], output, command)
 
     def test_porcelain(self):
@@ -2606,8 +2608,8 @@ class Stop(TestCase):
                 with open(os.path.join(directory, "stop.c"), "w", encoding="utf-8") as f:
                     f.write(source)
                 subprocess.run(command, shell=True, check=True, cwd=directory)
-                with open(os.path.join(directory, "stop"), "rb") as f:
-                    images["stop.tar"] = f.read()
+                with open(os.path.join(directory, "stop.wasm"), "rb") as f:
+                    images["stop.tar"] = make_image("stop", f.read())
                 self.ok(f"ocre load {server.url('stop.tar')}")
                 self.ok("ocre run -d -n c stop")
                 first.wait(2)
@@ -3384,7 +3386,7 @@ class PublicServer(TestCase):
         self.addCleanup(ImageServer.ports.discard, 443)
         output, success = first.run("ocre load https://github.com/project-ocre/ocre-runtime/raw/main/LICENSE", 120)
         self.assertFalse(success, output)
-        self.assertIn("Failed to load image: This is not a tar file", output)
+        self.assertIn("Failed to load image: The file is not valid: it is not a tar file", output)
 
 
 class RandomNumbers(TestCase):
@@ -3814,13 +3816,14 @@ class Documentation(TestCase):
         self.port = target.choose_port()
         self.examples = examples.Examples()
         self.examples.build(directory.name)
-        self.programs = {path.name: path.read_bytes()
-                         for path in pathlib.Path(directory.name).glob("*.wasm")}
-        images.update(self.programs)
-        self.addCleanup(self.remove_programs)
+        self.files = {path.name: path.read_bytes()
+                      for path in pathlib.Path(directory.name).iterdir()
+                      if path.suffix in (".tar", ".wasm")}
+        images.update(self.files)
+        self.addCleanup(self.remove_files)
 
-    def remove_programs(self):
-        for name in self.programs:
+    def remove_files(self):
+        for name in self.files:
             del images[name]
 
     def prepare(self, command):
@@ -3843,9 +3846,12 @@ class Documentation(TestCase):
 
     def run_example(self, example, change=lambda command: command):
         names = {word for command in example.commands for word in command.split()
-                 if word in self.programs}
+                 if word.replace(":1.0", ".tar") in self.files}
         for name in names:
-            self.ok(f"ocre load {server.url(name)}", timeout=60)
+            file = server.url(name.replace(":1.0", ".tar"))
+            output = self.ok(f"ocre load {file}", timeout=60)
+            # On Linux, the progress is before it
+            self.assertTrue(output.endswith(f"Loaded {name}\n"), output)
         # The exit code of the last one can be the one of a program that shows an error
         for command in example.commands[:-1]:
             self.ok(self.prepare(change(command)))

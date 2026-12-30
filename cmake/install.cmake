@@ -11,7 +11,7 @@ include(GNUInstallDirs)
 # "make install" is for the Ocre Library: everything that an application needs to include <ocre/ocre.h> and to link
 # with it. The runtime engine installs itself. tests/system/posix builds a program with the result.
 install(
-    TARGETS OcreCore OcreRuntimeWamr OcreVfs OcrePlatform OcreCommon OcrePull OcrePlatformDownload
+    TARGETS OcreCore OcreOci OcreRuntimeWamr OcreVfs OcreUtil OcrePlatform OcreCommon OcrePull OcrePlatformDownload
     DESTINATION lib
 )
 

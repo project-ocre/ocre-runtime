@@ -39,8 +39,8 @@ Each test group is a directory in `/tests_hw/groups/`:
 |-------|---------------------------|----------------|
 | `mini` | The `mini` sample | The output of the sample |
 | `demo` | The `demo` sample | The output of each step of the sample |
-| `daemonless-helloWorld` | The `firmware` sample, with the image `hello-world.wasm` | It creates and starts a container with the `ocre` command, and checks its output |
-| `daemonless-webserverComplex` | The `firmware` sample, with the image `webserver-complex.wasm` and a network | It sends HTTP requests to the server in the container |
+| `daemonless-helloWorld` | The `firmware` sample, with the image `hello-world` | It creates and starts a container with the `ocre` command, and checks its output |
+| `daemonless-webserverComplex` | The `firmware` sample, with the image `webserver-complex` and a network | It sends HTTP requests to the server in the container |
 | `flashValidation` | A firmware that prints `Hello World from Ocre!` | The output. The workflow does not use this group |
 
 The names with `daemonless` are old. These two groups test the [monolithic mode](../docs/using/modes/monolithic.md), and not [daemonless](../docs/using/modes/daemonless.md), which is only for Linux.
