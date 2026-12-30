@@ -99,6 +99,8 @@ Each open file `edge` of a pin needs one of `CONFIG_DEV_GPIO_NPOLLWAITERS`, and 
 
 On the Pico Plus 2 W and the ESP32-S3-DevKitC-1, the LED is not connected to a pin of the microcontroller. Another driver of Zephyr makes it look like one, so it can only be an output.
 
+**On the ESP32-S3-DevKitC-1, never give the pin of the LED to a container by its number.** It is GPIO38, which is `port=gpio1,pin=6`, or GPIO48 on the version 1.0 of the board, which is `port=gpio1,pin=16`. Ocre does not know that this is the pin behind `led0`, so it does not refuse it. The LED then does not change anymore until the board is reset.
+
 The devicetree also says if the pin is active when it is low, and if it needs a resistor. So with `name`, the options `low` and `pull` are not possible.
 
 A LED that gets its color as data, such as a WS2812, is a strip of LEDs for Zephyr, and not a pin. Ocre has a GPIO port for this, so that it can have a name: `ocre,led-strip-gpio`. To use it on another board, copy the nodes from the [overlay of the ESP32-S3](../../../../src/samples/firmware/zephyr/boards/esp32s3_devkitc_esp32s3_procpu.overlay). Its [binding](../../../../zephyr/dts/bindings/gpio/ocre,led-strip-gpio.yaml) explains the properties, such as the brightness.
@@ -121,7 +123,7 @@ A pin belongs to one container, from when it is created until it is removed, als
 
 Otherwise, the container is not created, and the reason is `A container already has ...`, with the pin. To give the pin to another container, remove the first one. With `ocre run --rm`, a container is removed when it ends.
 
-It does not matter if the pin is given by its `name`, or by its `port` and number.
+It does not matter if the pin is given by its `name`, or by its `port` and number.<!-- only: zephyr --> But this is not so for a LED on Zephyr that [another driver](#names-and-ports-on-zephyr) controls.<!-- end -->
 
 **On Linux, a container that is stopped only has its pin for the containers of the same [working directory](../../../how-it-works/StateInformation.md),** such as the ones of the same daemon, or of the same user with daemonless. While it is stopped, the ones of another directory, and other programs, can take the pin. Then the container does not start until the pin is free. While it runs, the kernel gives the pin to nobody else.
 
@@ -180,7 +182,7 @@ The container is not created if there is no such name, port or pin, if the pin c
 | Options `port` and `pin` | Yes. The port is [`gpiochip0`](#names-and-ports-on-linux), or the label of the chip | Yes. `port=gpio0,pin=N` is [`/dev/gpioN`](#names-and-ports-on-nuttx) | Yes |
 | Options `low` and `pull` | Yes, also with `name` | Yes, but not with `name` | The same |
 | `out` or `edge`, and the pin has another type | The kernel configures the pin, if the chip can do it | Not every pin can be [changed](#names-and-ports-on-nuttx). Then the container is not created | The driver configures the pin, if the port can do it |
-| Two names for the [same pin](#one-container-for-each-pin) | Ocre refuses the second one | Ocre only sees it if it is the same device | Ocre refuses the second one |
+| Two names for the [same pin](#one-container-for-each-pin) | Ocre refuses the second one | Ocre only sees it if it is the same device | Ocre refuses the second one, except for a [LED behind another driver](#names-and-ports-on-zephyr) |
 | A pin of a container that is [stopped](#one-container-for-each-pin) | Only the containers of the same working directory cannot have it | No container can have it | The same |
 | The level of an output when the container ends | The [chip decides](#when-the-pin-is-configured), and `0` when it starts again | It stays | It stays |
 | `pull`, and the chip has no such resistor | The kernel ignores it | The driver of the pin decides | The driver of the port decides |

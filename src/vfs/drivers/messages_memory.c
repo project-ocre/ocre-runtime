@@ -19,7 +19,7 @@
 /*
  * For the systems where all the containers are in the same process. So a list has all the members. A message is only
  * once in memory, for all its readers. So all the messages of a topic together never need more memory than the queue of
- * one reader.
+ * one reader, and one message more for each reader that had no room for its next one.
  */
 
 struct message {

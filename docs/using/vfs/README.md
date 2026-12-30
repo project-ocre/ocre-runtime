@@ -210,7 +210,7 @@ An image with virtual files runs on Linux, NuttX and Zephyr without a change, an
 | [`timer`](drivers/timer.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`timerfd`](drivers/timerfd.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`messages`](drivers/messages.md#differences-between-the-systems) | Yes | Yes | Yes | Nothing |
-| [`gpio`](drivers/gpio.md#differences-between-the-systems) | Yes | Yes, with `name` | Yes, with `name`, or `port` and `pin` | `-D`, except with a `name` that all of them have |
+| [`gpio`](drivers/gpio.md#differences-between-the-systems) | Yes | Yes, with `name`, or `port` and `pin` | Yes, with `name`, or `port` and `pin` | `-D`, except with a `name` that all of them have |
 | [`mmio`](drivers/mmio.md#differences-between-the-systems) | Yes | Yes, if it is enabled | Yes, if it is enabled | `-D` and the program, for each processor |
 
 **An image that was only tested on Linux can wait forever on NuttX and Zephyr,** if both sides of a `pipe` or `stream` write more than 1 KB before they read. On Linux, much more can wait, so there it works.

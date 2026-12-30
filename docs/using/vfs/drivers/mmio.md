@@ -34,7 +34,7 @@ The [protocol](../protocols/README.md) of this file is [`registers`](../protocol
 
 A program of Linux cannot use an address of the hardware directly. So Ocre asks the kernel for the registers, from the first of these that has them:
 
-1. **A UIO device,** such as `/dev/uio0`. The administrator chooses which registers it has, and who can use it. This is the safe way. `/sys/class/uio/uio0/maps/map0/addr` has the address for `addr`, and `size` in the same directory how many bytes there are. The kernel module `uio_pdrv_genirq` creates such a device for a node of the devicetree.
+1. **A UIO device,** such as `/dev/uio0`. The administrator chooses which registers it has, and who can use it. This is the safe way. The directory `/sys/class/uio/uio0/maps/map0` has the numbers for the options. The address of the first register is the sum of `addr` and `offset`: if the registers do not start at the beginning of a page of memory, `addr` can be the address of this page. `size` is how many bytes there are from `addr`, and can be rounded up to complete pages. So if `offset` is not 0, there are fewer from the first register: use only the size that the registers of your device need. The kernel module `uio_pdrv_genirq` creates such a device for a node of the devicetree.
 2. **`/dev/mem`,** which has all the addresses. Usually only root can use it. Many kernels refuse the memory of the system there, and some also the registers of a device that already has a driver.
 
 All the registers have to be in the same UIO device, or none of them in any. If the user of Ocre cannot open the file, the container is not created. Ocre does not look for another way, and has no check of its own. For the [daemon](../../modes/daemon.md), this is the user of the daemon.
@@ -45,7 +45,7 @@ Each register belongs to one container, from when it is created until it is remo
 
 The reason is `A container already has ...`, with the addresses. To give the registers to another container, remove the first one. With `ocre run --rm`, a container is removed when it ends.
 
-**On Linux, a container that is stopped only has its registers for the containers of the same [working directory](../../../how-it-works/StateInformation.md),** as with a [pin](gpio.md#one-container-for-each-pin). While it runs, no other container can have them, also not one of another user.
+**On Linux, a container that is stopped only has its registers for the containers of the same [working directory](../../../how-it-works/StateInformation.md),** as with a [pin](gpio.md#one-container-for-each-pin). While it runs, no other container can have them, also not one of another user. But Ocre only sees this for the same file in `/dev`. An [OCI container](../../OciImage.md) has its own files there. So an Ocre inside of it and one outside do not know from each other, and you have to take care that they do not have the same registers.
 
 Ocre does not know what else uses a device: the system, its drivers, or another driver of Ocre. For example, a container can have a pin with [`gpio`](gpio.md), and another one the registers of its port.
 
@@ -81,7 +81,7 @@ The container is not created if the options are wrong, if the addresses are not 
 
 **Only choose addresses from the manual of the processor.** The driver cannot know if there is something at an address. If there is nothing, or if the clock of the device is not enabled:
 
-- On Linux, this depends on the processor. On Arm, the process of the container ends with the [exit code](../../cli/ocre.md#exit-status) 134. The other containers continue.
+- On Linux, this depends on the processor. On Arm, the process of the container ends with the [exit code](../../cli/ocre.md#exit-status) 134. The other containers continue. If your own program uses the [Ocre Library](../../modes/library.md), all the containers are in its process, and the whole program ends.
 - On NuttX and Zephyr, the processor stops with a fault, and with it the whole device. <!-- only: nuttx, zephyr -->
 
 ## Security

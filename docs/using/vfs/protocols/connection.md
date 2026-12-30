@@ -44,7 +44,7 @@ So a program that ends its request with `shutdown()` should have the word `half-
 | `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
 | `poll()` | Can be read if there is data, or at the end. Can be written if there is room |
 | `shutdown()` with `SHUT_WR` | Only with `half-close`: the other side reads the rest and then the end. It can still answer |
-| `close()` | Ends the connection. It does not wait |
+| `close()` | Ends the connection. It does not wait. [Read everything first](../drivers/tcp_client.md#limits), otherwise the other side can lose the end of what you wrote |
 | `lseek()`, `pread()`, `pwrite()` | Fail with `ESPIPE` |
 
 | Error | Reason |

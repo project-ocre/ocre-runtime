@@ -443,11 +443,13 @@ config OCRE_VFS_NET_UDP
     help
       Datagrams to every address, and from everybody.
 
-      It is not enabled by default, because Zephyr has no limit for the
-      datagrams that wait for a program. If a container does not read them,
-      they can use all the network buffers of the device. Then nothing else
-      can use the network, for example the other containers and the shell
-      over the network.
+      It is not enabled by default. If a container does not read its
+      datagrams, they use the network buffers of the device. Without
+      NET_SOCKETS_DGRAM_RX_SHARE, one file can take all of them. Then
+      nothing else can use the network, for example the other containers and
+      the shell over the network. With this option, which is only in our
+      version of Zephyr, one file takes at most a half, but many of them
+      only leave a few.
 
 if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 

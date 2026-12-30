@@ -457,9 +457,10 @@ config OCRE_VFS_NET_UDP
 		Ocre waits for a socket with one thread and looks at it with
 		another one, so NET_UDP_NPOLLWAITERS has to be at least 2.
 
-		It is not enabled by default. NuttX has no limit for the datagrams
-		that wait for a program. If a container does not read them, they can
-		use all the network buffers of the device. And NuttX can wait up to
+		It is not enabled by default. If a container does not read its
+		datagrams, they use the network buffers of the device. One file can
+		take all of them, or at most a half with nuttx-udp-unread.patch of
+		Ocre, but many files only leave a few. And NuttX can wait up to
 		some seconds for the address of a device that does not answer, also
 		if the program does not want to wait. The container cannot be
 		stopped then.
