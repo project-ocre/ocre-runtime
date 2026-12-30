@@ -44,9 +44,14 @@ config ZVFS_OPEN_ADD_SIZE_OCRE
 	int "Number of file descriptors used by OCRE"
 	default ZVFS_EVENTFD_ADD_SIZE_OCRE
 
-# Default minimum system heap required by OCRE
+# Default minimum system heap required by OCRE. It has the stacks of the containers. With the shell, also the ones of the
+# server and of its commands, whose threads stay for the next ones. Zephyr needs a free piece that is a little larger than
+# a stack, so what a stack leaves is too small for the next one, and there has to be room for one more. With stacks of
+# 8 KB, this is enough for 3 containers, or for the server, 4 commands and one container.
 config HEAP_MEM_POOL_ADD_SIZE_OCRE
-	def_int 32768 # 32KB
+	int
+	default 57344 if OCRE_SHELL # 56KB
+	default 32768 # 32KB
 
 # Use the external RAM of the RP2350 boards for the images and the containers, if this version of Zephyr has the driver
 
