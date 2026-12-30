@@ -174,8 +174,12 @@ config OCRE_INTERPRETER_STACK_SIZE
 config OCRE_WAMR_AOT
     bool "Enable AOT execution"
     default n
+    depends on !SOC_SERIES_ESP32S3
     help
         Enable execution of ahead of time compiled code.
+
+        The code is in the memory of the containers. The ESP32-S3 cannot
+        execute anything at the addresses that this memory has there.
 
 comment "Container features"
 
