@@ -40,6 +40,7 @@ import time
 import unittest
 
 import certificates
+import signatures
 import skips
 import targets
 from documented import Drivers, Page
@@ -360,7 +361,7 @@ def sign_image(data, *keys):
         file.flush()
         layout = ocre_image.Layout.read(file.name)
     for key in keys:
-        ocre_image.sign(layout, layout.images[0], "openssl", key)
+        signatures.add_signature(layout, layout.images[0], key)
     return layout.to_bytes()
 
 
@@ -1794,18 +1795,15 @@ class SignatureCase(TestCase):
         super().setUp()
         self.directory = self.enterContext(tempfile.TemporaryDirectory())
         self.ours = self.create_key("ours")
-        self.other = self.create_key("other")
+        self.other = self.create_key("other", "P-521")
         self.registry = Registry(target.server)
         self.addCleanup(self.registry.stop)
         self.name = f"{self.registry.host}/user/cli:1.0"
 
-    def create_key(self, name):
+    def create_key(self, name, curve="P-384"):
         """Returns the path of the private key. The public one has the ending .pem instead."""
         path = os.path.join(self.directory, f"{name}.key")
-        certificates.openssl(self.directory, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
-                             "-out", path)
-        certificates.openssl(self.directory, "pkey", "-in",
-                             path, "-pubout", "-out", f"{name}.pem")
+        signatures.create_key(path, curve)
         return path
 
     def trust(self, key, name="trust/key.pem"):
@@ -1889,8 +1887,15 @@ class Signatures(SignatureCase):
         self.ok(f"ocre load -t {self.name} {url}", timeout=60)
         self.assertRuns()
         self.assertNotSigned()
-        self.assertIn("trust/key.pem' is not a public key of the type ECDSA P-256",
+        self.assertIn("trust/key.pem' is not a public key of the type ECDSA P-384 or P-521",
                       self.ok(f"ocre image inspect -f warning {self.name}"))
+
+    def test_large_key(self):
+        url, = self.serve(signed=sign_image(
+            images["registry.tar"], self.other))
+        self.ok(f"ocre load -t {self.name} {url}", timeout=60)
+        self.trust(self.other)
+        self.assertSigned()
 
     def test_save(self):
         url, = self.serve(signed=sign_image(images["registry.tar"], self.ours))
@@ -2020,6 +2025,24 @@ class OnlySignedImages(SignatureCase):
         self.trust(self.other, "trust/other.pem")
         self.assertRuns()
         self.assertSigned("trust/other.pem")
+
+    def test_small_key(self):
+        # cosign makes keys of this type. A signature with one does not count, also if there are others.
+        small = self.create_key("small", "P-256")
+        self.registry.add("user/cli:1.0",
+                          sign_image(images["registry.tar"], small))
+        self.trust(self.ours)
+        self.assertRefused(self.OTHER_KEY)
+        self.registry.add("user/cli:1.0",
+                          sign_image(images["registry.tar"], self.ours))
+        self.pull()
+        self.assertSigned()
+        self.trust(small, "trust/small.pem")
+        reason = ("trust/small.pem' is a key of the type ECDSA P-256, which this Ocre does not accept. Use one of the "
+                  "type P-384 or P-521: openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 ")
+        self.fails(f"{self.ocre} run --rm {self.name} out new", reason)
+        self.assertIn(reason, self.ok(
+            f"{self.ocre} image inspect -f warning {self.name}"))
 
     def test_name_of_key(self):
         # cosign writes a cosign.pub
