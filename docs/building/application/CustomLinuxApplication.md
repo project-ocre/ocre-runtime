@@ -124,4 +124,4 @@ cmake .. -DOCRE_KEEP_CONTAINERS=ON
 
 The [daemon](../../using/modes/daemon.md) and [daemonless](../../using/modes/daemonless.md) programs also keep their containers, but in another way, so they do not need this option.
 
-For more information, check the [Linux build system](../../contributing/BuildSystemLinux.md) documentation.
+[Building for Linux](../Linux.md#build-options) has all the options of the build.

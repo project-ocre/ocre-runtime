@@ -6,6 +6,7 @@
 # Configuration of Sphinx. Use it with the CMakeLists.txt of this directory, for the website, or with build_man.sh, for
 # the manual pages.
 
+import json
 import os
 import re
 import sys
@@ -78,6 +79,38 @@ def read_page(page):
         return "](" + Path(there).as_posix()
 
     return re.sub(rf"\]\({re.escape(GITHUB)}/docs/([^)#]*\.md)", to_page, path.read_text(encoding="utf-8"))
+
+
+# Pages that are now a part of another one. Links of other websites still use their addresses.
+MOVED_PAGES = {
+    "contributing/BuildSystemLinux": "building/Linux",
+    "contributing/BuildSystemNuttx": "building/Nuttx",
+    "contributing/BuildSystemZephyr": "building/Zephyr",
+}
+
+# For each old page, the sections that are not in the new one with the same name
+MOVED_SECTIONS = {
+    "contributing/BuildSystemLinux": {
+        "configuration": "building/Linux.html#build-options",
+        "build-configuration": "building/Linux.html#other-options",
+    },
+    "contributing/BuildSystemNuttx": {
+        "build-integration": "building/Nuttx.html#how-the-build-works",
+        "build-script": "building/Nuttx.html#the-build-script",
+        "changes-in-nuttx": "contributing/ChangesInNuttx.html",
+        "nuttx-application": "building/Nuttx.html#the-nuttx-application",
+        "sample-applications": "building/Nuttx.html#the-samples",
+        "configuration": "building/Nuttx.html#build-options",
+    },
+    "contributing/BuildSystemZephyr": {
+        "build-integration": "building/Zephyr.html#how-the-build-works",
+        "west-project": "building/Zephyr.html#the-west-project",
+        "changes-in-zephyr": "contributing/ChangesInZephyr.html",
+        "zephyr-module": "building/Zephyr.html#the-module",
+        "sample-applications": "building/Zephyr.html#the-module",
+        "configuration": "building/Zephyr.html#build-options",
+    },
+}
 
 
 # The manual pages of the packages for Linux, with "-t man", and "-t daemon" or "-t daemonless". They are the page of each
@@ -268,6 +301,38 @@ def add_navigation(app, docname, source):
     for _, caption, pages in navigation():
         source[0] += f"\n.. toctree::\n   :hidden:\n   :caption: {caption}\n\n"
         source[0] += "".join(f"   {name} <{page}>\n" for name, page in pages)
+
+
+def add_moved_pages(app, exception):
+    """Write a page at each old address, which opens the new one, with the same section"""
+    if exception or app.builder.name != "html":
+        return
+
+    for old, new in MOVED_PAGES.items():
+        root = "../" * old.count("/")
+        path = Path(app.outdir) / f"{old}.html"
+        if new not in app.env.found_docs:
+            raise ValueError(f"MOVED_PAGES: there is no page '{new}'")
+        if old in app.env.found_docs:
+            raise ValueError(f"MOVED_PAGES: '{old}' is a page again")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sections = json.dumps(MOVED_SECTIONS.get(old, {}))
+        path.write_text(f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>This page has moved</title>
+<link rel="canonical" href="{root}{new}.html">
+<script>
+const sections = {sections};
+const section = location.hash.slice(1);
+location.replace("{root}" + (Object.hasOwn(sections, section) ? sections[section] : "{new}.html" + location.hash));
+</script>
+<noscript><meta http-equiv="refresh" content="0; url={root}{new}.html"></noscript>
+</head>
+<body><p>This page has <a href="{root}{new}.html">moved</a>.</p></body>
+</html>
+""", encoding="utf-8")
 
 
 def nest_navigation(app, pagename, templatename, context, doctree):
@@ -484,5 +549,6 @@ def setup(app):
     # The theme uses the priority 500, and must see the result
     app.connect("html-page-context", nest_navigation, priority=400)
     app.connect("source-read", prepare_manual)
+    app.connect("build-finished", add_moved_pages)
     app.add_transform(LinkToGitHub)
     app.set_translator("man", ManualTranslator)

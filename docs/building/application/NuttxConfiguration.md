@@ -90,7 +90,7 @@ And these ones make it work well. Our firmware has all of them:
 | Option | Why |
 |--------|-----|
 | `CONFIG_TTY_SIGINT`, `CONFIG_SIG_DEFAULT` | [Ctrl-C](../../using/modes/monolithic.md#ctrl-c-and-ctrl-d) ends a program |
-| `CONFIG_SIG_SYSCALL_DEFER` | Ctrl-C lets a function of NuttX finish before the program ends. **Without it, NuttX can crash.** It is new, and comes with one of the [patches](../../contributing/BuildSystemNuttx.md#changes-in-nuttx). The build then needs the library `libelf` |
+| `CONFIG_SIG_SYSCALL_DEFER` | Ctrl-C lets a function of NuttX finish before the program ends. **Without it, NuttX can crash.** It is new, and comes with one of the [patches](../../contributing/ChangesInNuttx.md). The build then needs the library `libelf` |
 | `CONFIG_SCHED_PROCESS_GROUPS` | Ctrl-C ends all the programs of a pipe |
 | `CONFIG_MM_TASK_HEAP` | Without it, the memory of a program that Ctrl-C ends is lost. The `ocre` command then has its own memory, with `CONFIG_SYSTEM_OCRE_HEAPSIZE` |
 | `CONFIG_NSH_PIPELINE` | [Pipes](../../using/modes/monolithic.md#files-and-pipes) |
@@ -433,9 +433,9 @@ The file system needs directories. **We test it with littlefs, and recommend it,
 | `CONFIG_FS_LITTLEFS` | No | The file system |
 | `CONFIG_NAME_MAX`, `CONFIG_FS_LITTLEFS_NAME_MAX` | 32 | The longest name of a file. The files of an image have 71 characters, so the default is not enough. Our firmware has 128 |
 
-In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mount it. The sample also [loads the preloaded images](../../contributing/BuildSystemNuttx.md#storage) into it.
+In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mount it. The sample also [loads the preloaded images](../Nuttx.md#storage) into it.
 
-[NuttX build system](../../contributing/BuildSystemNuttx.md) has more information about the build, and [State information](../../how-it-works/StateInformation.md) about the files.
+[Building for NuttX](../Nuttx.md) has more information about the build, and [State information](../../how-it-works/StateInformation.md) about the files.
 
 ## If something fails
 

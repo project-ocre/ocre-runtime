@@ -87,7 +87,7 @@ This is compared to the tag `v0.7.0`, which is the code of May 2026. No release 
 - `-v` refuses a source that does not exist, and two mounts with the same path.
 - `ocre image rm` refuses to remove an image that a container uses.
 - `ocre kill` waits until the container has ended.
-- Zephyr 4.5.1, with [two changes](docs/contributing/BuildSystemZephyr.md#changes-in-zephyr) that are not there yet, and a newer version of the runtime engine.
+- Zephyr 4.5.1, with [some changes](docs/contributing/ChangesInZephyr.md) that are not there yet, and a newer version of the runtime engine.
 - Much less memory on Linux: the threads of the containers have smaller stacks.
 - The interpreter has a stack of 64 KB for each thread of a container on Linux, in place of 8 KB, so larger programs run, for example ones in Rust that print formatted text. On the devices it is still 8 KB, and `CONFIG_OCRE_INTERPRETER_STACK_SIZE` changes it.
 - On Zephyr, the [threads that the containers create](docs/building/application/ZephyrConfiguration.md#threads) are options of the build: `CONFIG_OCRE_CONTAINER_THREADS`, which is 4 by default, and `CONFIG_OCRE_CONTAINER_THREAD_STACK_SIZE`. With 0, they use no RAM.

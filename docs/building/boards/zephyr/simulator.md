@@ -13,7 +13,7 @@ You do not need a board to try Ocre on Zephyr. The simulator of Zephyr is `nativ
 | What it is | A program for Linux. The [Zephyr documentation](https://docs.zephyrproject.org/latest/boards/native/native_sim/doc/index.html) has more about it |
 | Samples | [`firmware`](../../samples/firmware.md), [`mini`](../../samples/mini.md) and [`demo`](../../samples/demo.md) |
 | Memory | 10 MB for `malloc()`, with `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=10485760`. This is more than the default of Zephyr |
-| Images, volumes and containers | A flash of 32 MB (`flash0`), in the file `flash.bin`. 16 MB of it are the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition), with littlefs |
+| Images, volumes and containers | A flash of 32 MB (`flash0`), in the file `flash.bin`. 16 MB of it are the [storage partition](../../Zephyr.md#storage-partition), with littlefs |
 | Network | The one of your computer, in [two ways](#network) |
 
 The same for NuttX is [`sim`](../nuttx/simulator.md).

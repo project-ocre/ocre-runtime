@@ -113,7 +113,7 @@ west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/demo/zephyr/ -- -
 
 This sample loads its images from the state information directory, which is `/lfs/ocre` on Zephyr. So the images have to be in the storage partition. `west flash` alone only writes the application, and then the demo fails.
 
-The first time, flash the file with both, as [merged.hex](../../contributing/BuildSystemZephyr.md#mergedhex) explains:
+The first time, flash the file with both, as [merged.hex](../Zephyr.md#mergedhex) explains:
 
 ```sh
 west flash --hex-file build/zephyr/merged.hex
@@ -144,4 +144,4 @@ src/samples/demo/nuttx/build.sh -i webserver -i /absolute/path/to/image1.tar <bo
 
 The demo does not run these images by itself. Change its source code to run them.
 
-For more options of the build, check the [Linux build system](../../contributing/BuildSystemLinux.md), the [NuttX build system](../../contributing/BuildSystemNuttx.md) or the [Zephyr build system](../../contributing/BuildSystemZephyr.md).
+All the options of the build are in the pages for [Linux](../Linux.md#build-options), [NuttX](../Nuttx.md#build-options) and [Zephyr](../Zephyr.md#build-options).

@@ -11,7 +11,7 @@ The [Pimoroni Pico Plus 2 W](https://shop.pimoroni.com/products/pimoroni-pico-pl
 |---------|---------|
 | Two Arm Cortex-M33 cores | One is used |
 | Two RISC-V Hazard3 cores, instead of the Arm ones | Not supported |
-| 16 MB of flash | 4160 KB for the firmware, and 8 MB for the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition) |
+| 16 MB of flash | 4160 KB for the firmware, and 8 MB for the [storage partition](../../Zephyr.md#storage-partition) |
 | 520 KB of internal RAM | Used by the firmware, and for the stacks of the [containers](#memory) |
 | 8 MB of external RAM (PSRAM) | Used for the images and the memory of the containers |
 | Wi-Fi | In the `firmware` sample, for `ocre pull` and for the containers |
@@ -24,7 +24,7 @@ The Pico Plus 2, without W, is not supported, because it has no network.
 
 Follow [Building for Zephyr](../../Zephyr.md) to have a working build environment. This board needs two things that are not in Zephyr 4.5.1:
 
-- The board itself, and the driver of the external RAM. `west.yml` uses a branch of Zephyr that [has both](../../../contributing/BuildSystemZephyr.md#changes-in-zephyr).
+- The board itself, and the driver of the external RAM. `west.yml` uses a branch of Zephyr that [has both](../../../contributing/ChangesInZephyr.md).
 - The firmware of the Wi-Fi chip, which is a CYW43439 of Infineon. `west update` downloads it from [cyw43-driver](https://github.com/georgerobotics/cyw43-driver).
 
 If Zephyr does not find the board, run `west update` again.

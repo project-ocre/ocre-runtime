@@ -10,7 +10,7 @@ The [Discovery Kit for IoT Node with STM32U5 Series](https://www.st.com/en/evalu
 | Feature | In Ocre |
 |---------|---------|
 | 2 MB of internal flash | Used by the firmware |
-| 64 MB of external flash | 16 MB are the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition) of the `demo` and `firmware` samples. The `mini` sample has it in the internal flash |
+| 64 MB of external flash | 16 MB are the [storage partition](../../Zephyr.md#storage-partition) of the `demo` and `firmware` samples. The `mini` sample has it in the internal flash |
 | 8 MB of external RAM (PSRAM) | Used for the images and the [memory of the containers](#memory), but on this board only by the `firmware` sample. The `demo` and `mini` samples do not enable it here |
 | Wi-Fi module, an EMW3080 | Not supported by Zephyr |
 | Ethernet, with a [shield](#network) | In the `firmware` sample, for `ocre pull` and for the containers |
@@ -60,7 +60,7 @@ This writes two things:
 | The firmware | The internal flash, which has 2 MB |
 | The storage partition of 16 MB, with the [preloaded images](#build) if you chose any | The external flash, which has 64 MB |
 
-It can take 1 to 2 minutes, depending on the size of the images. It also replaces everything that was in the storage partition: the images, the volumes and the containers. [merged.hex](../../../contributing/BuildSystemZephyr.md#mergedhex) has more information about this file and the preloaded images.
+It can take 1 to 2 minutes, depending on the size of the images. It also replaces everything that was in the storage partition: the images, the volumes and the containers. [merged.hex](../../Zephyr.md#mergedhex) has more information about this file and the preloaded images.
 
 After that, to write only the firmware:
 

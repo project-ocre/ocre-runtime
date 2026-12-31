@@ -102,9 +102,9 @@ For developers of containers: write your own programs for them.
 For integrators: build Ocre, and make it a part of your own product.
 
 - [Devcontainers](building/Devcontainers.md): an environment with all the tools for the three systems
-- [Building for Linux](building/Linux.md)
-- [Building for NuttX](building/Nuttx.md)
-- [Building for Zephyr](building/Zephyr.md)
+- [Building for Linux](building/Linux.md): the tools, the build, its options, and how it works
+- [Building for NuttX](building/Nuttx.md): the same for NuttX
+- [Building for Zephyr](building/Zephyr.md): the same for Zephyr
 
 ### Samples
 
@@ -164,7 +164,7 @@ For everybody who wants to know what is inside.
 For contributors: change Ocre, test it, and release it.
 
 - [Contributing](../.github/CONTRIBUTING.md): how to send a change
-- [Linux build system](contributing/BuildSystemLinux.md), [NuttX build system](contributing/BuildSystemNuttx.md) and [Zephyr build system](contributing/BuildSystemZephyr.md)
+- [Changes in NuttX](contributing/ChangesInNuttx.md) and [Changes in Zephyr](contributing/ChangesInZephyr.md): the corrections that our builds add, until a release has them
 - [GitHub workflows](contributing/GithubWorkflows.md): what CI does with a pull request
 - [Versioning](contributing/Versioning.md)
 - [Release procedure](contributing/Release.md) and [changelog](../CHANGELOG.md)

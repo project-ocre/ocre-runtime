@@ -23,7 +23,7 @@ apps
 nuttx
 ```
 
-**Ocre needs a version of NuttX that is newer than the release 13.1.** [Changes in NuttX](../../contributing/BuildSystemNuttx.md#changes-in-nuttx) has the versions that we test, and what is missing without our patches.
+**Ocre needs a version of NuttX that is newer than the release 13.1.** [Changes in NuttX](../../contributing/ChangesInNuttx.md) has the versions that we test, and what is missing without our patches.
 
 Get this repository, and apply its patches to NuttX once:
 
@@ -41,7 +41,7 @@ cp -r ocre-runtime/nuttx/ocre apps/system/
 git clone --recursive https://github.com/project-ocre/ocre-runtime.git apps/system/ocre/ocre
 ```
 
-Without the second command, the build [downloads the sources](../../contributing/BuildSystemNuttx.md#nuttx-application).
+Without the second command, the build [downloads the sources](../Nuttx.md#the-nuttx-application).
 
 In `nuttx`, configure your board as usual. Then open the menu, and enable "Ocre container runtime" in "Application Configuration", "System Libraries and NSH Add-Ons":
 
@@ -83,4 +83,3 @@ To download images from a registry or another server with https, the application
 - [Building for NuttX](../Nuttx.md)
 - [Configuration for NuttX](NuttxConfiguration.md): the options that your application needs
 - [Add a NuttX board](../boards/AddNuttxBoard.md)
-- [NuttX build system](../../contributing/BuildSystemNuttx.md)

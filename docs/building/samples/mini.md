@@ -135,4 +135,4 @@ west build -b <board> src/samples/mini/zephyr -- -DOCRE_INPUT_FILE=/absolute/pat
 
 The path must be absolute. The sample gives the container no options. If something is missing that the image [needs](../../using/Images.md#what-an-image-needs), and it is not optional, the container is not created, and the sample prints what it is. Add it to the source code of the sample.
 
-For more options of the build, check the [Linux build system](../../contributing/BuildSystemLinux.md), the [NuttX build system](../../contributing/BuildSystemNuttx.md) or the [Zephyr build system](../../contributing/BuildSystemZephyr.md).
+All the options of the build are in the pages for [Linux](../Linux.md#build-options), [NuttX](../Nuttx.md#build-options) and [Zephyr](../Zephyr.md#build-options).

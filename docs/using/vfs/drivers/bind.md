@@ -116,7 +116,7 @@ If `src` is something else, such as a socket or a pipe, the container is not cre
 | | Linux | NuttX <!-- only: nuttx --> | Zephyr <!-- only: zephyr --> |
 |---|---|---|---|
 | `src` | A path such as `/srv/data` | A path of NuttX, such as `/data/app.conf` | A path of the file system of Zephyr, such as `/lfs/app.conf` |
-| [Devices](#devices) | Yes | Yes, such as `/dev/gpio2`. With `O_NONBLOCK`, the driver of the device decides if `read()` waits. The one for pseudo terminals needs [our correction](../../../contributing/BuildSystemNuttx.md#changes-in-nuttx) for this, otherwise it always waits | No, there are none |
+| [Devices](#devices) | Yes | Yes, such as `/dev/gpio2`. With `O_NONBLOCK`, the driver of the device decides if `read()` waits. The one for pseudo terminals needs [our correction](../../../contributing/ChangesInNuttx.md) for this, otherwise it always waits | No, there are none |
 | [Symbolic links](#symbolic-links) in `src` | Yes | Yes, if the file system has them | No, there are none |
 | When `src` is looked up | When the container is created. The [daemon](../../modes/daemon.md) and [daemonless](../../modes/daemonless.md) programs do it again each time that it starts. If it does not exist then, the container does not start, or [ends immediately](#only-directories) | When the container is created | The same |
 | What was written, but not saved with `fsync()` or `close()` | The other programs and containers see it at once. The system saves it after some time | With some file systems, such as littlefs, nobody else sees it. `stat()` with the path also shows the old size, but `fstat()` the new one. It is lost if the power fails | The same |

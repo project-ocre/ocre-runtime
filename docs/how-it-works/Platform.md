@@ -194,7 +194,7 @@ The runtime engine stops a container that is blocked with the signal `SIGUSR1`. 
 
 **Virtual files.** The driver [`gpio`](../using/vfs/drivers/gpio.md) uses the pins that the board registers as devices in `/dev` (`gpio.c`).
 
-**Options.** They are in the `Kconfig` file of the `system/ocre` application. [NuttX build system](../contributing/BuildSystemNuttx.md#kconfig) has more about it.
+**Options.** They are in the `Kconfig` file of the `system/ocre` application. [Building for NuttX](../building/Nuttx.md#kconfig) has more about it.
 
 ### Zephyr
 
@@ -212,4 +212,4 @@ For the options of an application, check [Configuration for Zephyr](../building/
 
 **Working directory.** Zephyr has no locks for files. There is only one program, so `lock.c` keeps a list of the directories that are in use. It compares them without `.`, `..` and repeated `/`: Zephyr has no links and no current directory, so this finds a directory under any of its names. Only on FAT, a name with other capital letters is not found.
 
-**Options.** They are in `zephyr/Kconfig`. [Zephyr build system](../contributing/BuildSystemZephyr.md#kconfig) has more about it.
+**Options.** They are in `zephyr/Kconfig`. [Building for Zephyr](../building/Zephyr.md#kconfig) has more about it.

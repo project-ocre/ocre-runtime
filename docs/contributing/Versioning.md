@@ -66,4 +66,4 @@ The date of the build. Each build writes it.
 
 It has the format `YYYY-MM-DD HH:MM:SS TZ`, and is made by `date +'%Y-%m-%d %H:%M:%S %Z'`. In a build for NuttX, it is always in UTC.
 
-For more information about the build system, see [Linux build system](BuildSystemLinux.md), [NuttX build system](BuildSystemNuttx.md) and [Zephyr build system](BuildSystemZephyr.md).
+For more information about the build, check [Building for Linux](../building/Linux.md), [for NuttX](../building/Nuttx.md) and [for Zephyr](../building/Zephyr.md).
