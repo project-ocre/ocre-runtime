@@ -706,6 +706,14 @@ config OCRE_REMOTE_MAX_CLIENTS
         Each one needs up to MBEDTLS_SSL_IN_CONTENT_LEN + MBEDTLS_SSL_OUT_CONTENT_LEN + 20 KB of the C library heap
         while it is connected, 10 file descriptors, and a socket of NET_MAX_CONTEXTS and NET_MAX_CONN.
 
+# Each client has 5 keys in Mbed TLS while it is connected. The others are for a download with https at the same time.
+# Without a free one, the client gets the error "decrypt error".
+config MBEDTLS_PSA_KEY_SLOT_COUNT
+    default 24 if OCRE_REMOTE_TLS && OCRE_REMOTE_MAX_CLIENTS <= 2
+    default 34 if OCRE_REMOTE_TLS && OCRE_REMOTE_MAX_CLIENTS <= 4
+    default 54 if OCRE_REMOTE_TLS && OCRE_REMOTE_MAX_CLIENTS <= 8
+    default 94 if OCRE_REMOTE_TLS
+
 # The thread, the server, and what each client needs: the connection, 3 pipes with two ends, the connection to the server
 # with two ends, and the input for the container
 

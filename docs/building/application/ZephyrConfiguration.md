@@ -211,7 +211,7 @@ CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256=y
 CONFIG_MBEDTLS_CIPHERSUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256=y
 ```
 
-If the application has other TLS connections at the same time, increase `CONFIG_NET_SOCKETS_TLS_MAX_CONTEXTS`. A download needs one.
+If the application has other TLS connections at the same time, increase `CONFIG_NET_SOCKETS_TLS_MAX_CONTEXTS`. A download needs one. Also increase `CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT`: each connection needs about 5 keys. The default is enough for a download and for all the clients of the [remote control](../../using/RemoteControl.md).
 
 If the network or the server is slow, increase the time to connect: `CONFIG_NET_SOCKETS_CONNECT_TIMEOUT`, which is 3000 ms by default, and `CONFIG_NET_SOCKETS_TLS_CONNECT_TIMEOUT`, 10000 ms, for the TLS handshake of https.
 
