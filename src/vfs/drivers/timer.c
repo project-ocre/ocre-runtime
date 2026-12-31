@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 
+#include <ocre/platform/clock.h>
 #include <ocre/platform/config.h>
 
 #include "../drivers.h"
@@ -51,6 +52,13 @@ static int64_t add(int64_t a, int64_t b)
 	return a > 0 && b > INT64_MAX - a ? INT64_MAX : a + b;
 }
 
+/* When a time starts that must not be too short, on the clock of the timer */
+
+static int64_t start_time(bool follows_date)
+{
+	return (follows_date ? date_now() : ocre_vfs_now()) + ocre_platform_clock_delay();
+}
+
 /* How long until it expires. Negative if this was before. Only if it is running. */
 
 static int64_t time_left(const struct timer *timer)
@@ -88,7 +96,7 @@ static int timer_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 	}
 
 	if (mount && mount->first) {
-		timer->next = ocre_vfs_now() + mount->first;
+		timer->next = start_time(false) + mount->first;
 		timer->period = mount->period;
 	}
 
@@ -262,7 +270,7 @@ static ssize_t timer_write(struct ocre_vfs_file *file, const void *buffer, size_
 			return -EINVAL;
 		}
 
-		timer->next = ocre_vfs_now() + first;
+		timer->next = start_time(false) + first;
 		timer->period = period;
 	}
 
@@ -395,7 +403,7 @@ static int timerfd_set(struct timer *timer, const uint8_t *data)
 	int64_t next = 0;
 
 	if (first) {
-		next = add(follows_date ? date_now() : ocre_vfs_now(), first);
+		next = add(start_time(follows_date), first);
 
 		if (flags) {
 			/* The clocks of the container can be different from the ones here, as on Zephyr */
@@ -472,6 +480,13 @@ static int timerfd_file_stat(struct ocre_vfs_file *file, struct ocre_vfs_stat *s
 
 	if (left <= 0) {
 		left = timer->next && timer->period ? timer->period - -left % timer->period : 0;
+	}
+
+	if (left > 0) {
+		/* Not more than what the program has set. And 0 would mean that it is not running. */
+
+		left -= ocre_platform_clock_delay();
+		left = left > 0 ? left : 1;
 	}
 
 	st->size = (uint64_t)timer->period;

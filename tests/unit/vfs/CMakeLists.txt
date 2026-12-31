@@ -59,13 +59,13 @@ ocre_add_unit_test(vfs_random
 ocre_add_unit_test(vfs_timer
     SOURCES timer.c
     LIBRARIES OcreTestVfs OcrePlatform
-    WRAP clock_gettime
+    WRAP clock_gettime ocre_platform_clock_delay
 )
 
 ocre_add_unit_test(vfs_timerfd
     SOURCES timerfd.c
     LIBRARIES OcreTestVfs OcrePlatform
-    WRAP clock_gettime
+    WRAP clock_gettime ocre_platform_clock_delay
 )
 
 # The same for a system whose containers do not know the date, as Zephyr. This driver replaces the one of the library.
@@ -74,7 +74,7 @@ ocre_add_unit_test(vfs_timerfd_without_date
         timerfd.c
         ../../../src/vfs/drivers/timer.c
     LIBRARIES OcreTestVfs OcrePlatform
-    WRAP clock_gettime
+    WRAP clock_gettime ocre_platform_clock_delay
 )
 
 target_compile_definitions(test_vfs_timerfd_without_date PRIVATE

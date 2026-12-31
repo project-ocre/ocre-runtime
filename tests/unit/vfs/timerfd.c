@@ -30,6 +30,14 @@
 static int64_t added;	   /* Atomic. To both clocks */
 static int64_t date_added; /* Atomic. Only to the date, as if somebody changes it */
 
+/* The clocks only move in steps of this size, as the ones of a device */
+static int64_t step = 1;
+
+int64_t __wrap_ocre_platform_clock_delay(void)
+{
+	return step - 1;
+}
+
 int __real_clock_gettime(clockid_t clock, struct timespec *now);
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
@@ -67,6 +75,7 @@ void setUp(void)
 {
 	added = 0;
 	date_added = 0;
+	step = 1;
 	TEST_ASSERT_TRUE(mounted_create("timerfd"));
 }
 
@@ -151,6 +160,32 @@ static void expect_state(struct ocre_vfs_file *file, int64_t left, int64_t perio
 	TEST_ASSERT_EQUAL_INT64(period, st.size);
 	TEST_ASSERT_LESS_OR_EQUAL_INT64(left, (int64_t)st.mtime);
 	TEST_ASSERT_GREATER_THAN_INT64(left ? left - 500 * MS : -1, (int64_t)st.mtime);
+}
+
+static int64_t get_left(struct ocre_vfs_file *file)
+{
+	struct ocre_vfs_stat st;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_file_stat(file, &st));
+
+	return (int64_t)st.mtime;
+}
+
+/* With a clock that moves in large steps, the time until the next one does not depend on who has read the last one */
+static void test_left_before_and_after_read(void)
+{
+	step = 40 * S;
+
+	struct ocre_vfs_file *file = open_timer();
+
+	set(file, 1, 100 * S);
+	pass(45000);
+
+	const int64_t before = get_left(file);
+
+	expect(file, 1);
+	TEST_ASSERT_INT64_WITHIN(20 * S, before, get_left(file));
+	ocre_vfs_close(file);
 }
 
 static void test_mount(void)
@@ -516,10 +551,38 @@ static void test_no_memory(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
+/* The clock of the container is better than the one of the driver, as on Zephyr */
+
+static void test_clock_with_steps(void)
+{
+	struct ocre_vfs_file *file = open_timer();
+
+	step = 10 * S;
+	set(file, 100 * S, 0);
+	expect_state(file, 100 * S, 0);
+
+	/* The driver sees 100 s, but maybe it is less */
+
+	pass(100000);
+	expect_nothing(file);
+	expect_state(file, 1, 0);
+	pass(10000);
+	expect(file, 1);
+	expect_state(file, 0, 0);
+
+	set_with(file, ABSOLUTE, 300 * S, 0, 200 * S, 200 * S);
+	pass(100000);
+	expect_nothing(file);
+	pass(10000);
+	expect(file, 1);
+	ocre_vfs_close(file);
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_mount);
+	RUN_TEST(test_left_before_and_after_read);
 	RUN_TEST(test_not_running);
 	RUN_TEST(test_once);
 	RUN_TEST(test_every);
@@ -532,6 +595,7 @@ int main(void)
 	RUN_TEST(test_small_buffer);
 	RUN_TEST(test_change_while_waiting);
 	RUN_TEST(test_no_memory);
+	RUN_TEST(test_clock_with_steps);
 
 	return UNITY_END();
 }
