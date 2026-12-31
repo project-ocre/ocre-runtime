@@ -602,6 +602,21 @@ static void test_read_only_volume(void)
 		remove_it();
 	}
 
+	/* The path ends with a '\\', which is not for the ',' after it */
+
+	tmp_mkdir("end\\");
+	snprintf(root, sizeof(root), "/data=bind,src=%s\\,ro", tmp_path("end\\"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(NULL, LIST(root), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("The container cannot write in '/data', because it is mounted with 'ro'\n", warnings);
+	remove_it();
+
+	/* A '\\' can be before any character */
+
+	snprintf(root, sizeof(root), "/data=b\\ind,src=%s,\\r\\o", tmp_path("other"));
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(NULL, LIST(root), NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("The container cannot write in '/data', because it is mounted with 'ro'\n", warnings);
+	remove_it();
+
 	/* Another mount for the same path can be writable. A ',' in a path is not an option. */
 
 	snprintf(root, sizeof(root), "/=bind,ro,src=%s", tmp_path("other"));
