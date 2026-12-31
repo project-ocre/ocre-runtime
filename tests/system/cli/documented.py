@@ -41,8 +41,10 @@ class Page:
                 self.commands.setdefault(command, {})
                 for option in re.findall(r"\[(--?[\w-]+)(?: ([^]]+))?\]", match[2]):
                     self.add_option(command, *option)
-            elif match := re.match(r"- `(?:ocre )?(--?[\w-]+)(?: (\S+))?`", line):
-                self.add_option(command, *match.groups())
+            elif match := re.match(r"- `(?:ocre )?(--?[\w-]+)(?: (\S+))?`(?:, `(--[\w-]+)`)?", line):
+                self.add_option(command, match[1], match[2])
+                if match[3]:
+                    self.add_option(command, match[3], match[2])
             elif match := re.match(r"- `(.+)` → `(.+)`", line):
                 self.shortcuts[match[1]] = match[2]
             elif match := re.match(r"The options are the same as for \[`(.+?)`\]", line):

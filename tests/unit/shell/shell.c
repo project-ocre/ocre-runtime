@@ -600,6 +600,8 @@ static void test_missing_value(void)
 		{"load --platform=a -xy=", "Invalid option '-x'\n"},
 		{"attach --unknown c", "Invalid option '--unknown'\n"},
 		{"logs -x c", "Invalid option '-x'\n"},
+		{"ps -ax", "Invalid option '-x'\n"},
+		{"ps --all=yes", "Invalid option '--all=yes'\n"},
 		{"logs --all c", "Invalid option '--all'\n"},
 		{"image inspect --all a", "Invalid option '--all'\n"},
 		{"image prune --all", "Invalid option '--all'\n"},
@@ -842,6 +844,9 @@ static void test_shortcuts(void)
 	} shortcuts[] = {
 		{"ps", "container ps", OCRE_CONTAINER_STATUS_RUNNING},
 		{"ps c", "container ps c", OCRE_CONTAINER_STATUS_RUNNING},
+		{"ps", "ps -a", OCRE_CONTAINER_STATUS_EXITED},
+		{"ps", "ps --all", OCRE_CONTAINER_STATUS_EXITED},
+		{"ps c", "ps -a c", OCRE_CONTAINER_STATUS_EXITED},
 		{"create -n x image", "container create -n x image", OCRE_CONTAINER_STATUS_RUNNING},
 		{"run -d -n x image", "container run -d -n x image", OCRE_CONTAINER_STATUS_RUNNING},
 		{"start c", "container start c", OCRE_CONTAINER_STATUS_CREATED},
@@ -1750,6 +1755,10 @@ static void test_porcelain(void)
 
 	ASSERT_ACCEPTED("ps --porcelain", "");
 	TEST_ASSERT_EQUAL_STRING("a\tRUNNING\timage.wasm\t1\nb\tEXITED\timage.wasm\t0\n", captured_stdout);
+	ASSERT_ACCEPTED("ps -a --porcelain", "");
+	TEST_ASSERT_EQUAL_STRING("a\tRUNNING\timage.wasm\t1\nb\tEXITED\timage.wasm\t0\n", captured_stdout);
+	ASSERT_ACCEPTED("ps --porcelain --all --porcelain b", "");
+	TEST_ASSERT_EQUAL_STRING("b\tEXITED\timage.wasm\t0\n", captured_stdout);
 	ASSERT_ACCEPTED("container ps --porcelain b", "");
 	TEST_ASSERT_EQUAL_STRING("b\tEXITED\timage.wasm\t0\n", captured_stdout);
 
@@ -1770,7 +1779,6 @@ static void test_porcelain_errors(void)
 	ASSERT_REFUSED("ps --porcelain missing");
 	ASSERT_REFUSED("ps --porcelain a b");
 	ASSERT_REFUSED("ps a --porcelain");
-	ASSERT_REFUSED("ps --porcelain --porcelain");
 	ASSERT_REFUSED("image ls --porcelain missing");
 	ASSERT_REFUSED("image ls --porcelain a b");
 	ASSERT_REFUSED("volume ls --porcelain a");
