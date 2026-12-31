@@ -193,6 +193,19 @@ static void test_root_with_the_environment_of_another_user(void)
 	TEST_ASSERT_FALSE(tmp_exists("user"));
 }
 
+/* The number that the kernel shows for a user who is not in the namespace */
+static uid_t get_unknown_user(void)
+{
+	unsigned int number = 0;
+	FILE *f = fopen("/proc/sys/kernel/overflowuid", "r");
+
+	TEST_ASSERT_NOT_NULL(f);
+	TEST_ASSERT_EQUAL_INT(1, fscanf(f, "%u", &number));
+	fclose(f);
+
+	return number;
+}
+
 /* The user is root in "podman unshare", but the directories above the home belong to the real root, who has no name
  * there */
 static void test_root_of_a_namespace(void)
@@ -207,7 +220,7 @@ static void test_root_of_a_namespace(void)
 	tmp_mkdir("root");
 	tmp_mkdir("home");
 	tmp_mkdir("home/user");
-	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), 65534, 65534));
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), get_unknown_user(), 65534));
 	database_home = home;
 	setenv("HOME", tmp_path("home/user"), 1);
 
@@ -222,7 +235,7 @@ static void test_root_of_a_namespace(void)
 
 	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), OTHER_USER, OTHER_USER));
 	assert_created("root/.local/share/ocre");
-	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), 65534, 65534));
+	TEST_ASSERT_EQUAL_INT(0, chown(tmp_path("home"), get_unknown_user(), 65534));
 	setenv("XDG_DATA_HOME", tmp_path("home"), 1);
 	assert_created("home/user/.local/share/ocre");
 }

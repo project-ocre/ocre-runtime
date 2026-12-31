@@ -131,7 +131,7 @@ With `--pull`, you choose what `ocre run` and `ocre create` do:
 | `--pull always` | Asks the registry each time, as `ocre pull`. If the registry does not answer, the container is not created |
 | `--pull never` | Never downloads |
 
-A local name is never downloaded, also not with `always`, unless there is a [default registry](#a-default-registry).
+A local name is never downloaded, also not with `always`, unless there is a [default registry](#a-default-registry). And even then, an image that is already here with exactly this name comes first.
 
 - A container that exists never downloads anything, also not when it starts again. Check [what happens](#a-new-version-of-an-image) if you download a new version of its image.
 - If the connection is lost, Ocre connects again and continues where it was, up to 5 times for each part of the image. If this does not help, or if the server is [too slow](cli/ocre.md#ocre-image-pull), the download fails, and the next one starts at the beginning.
