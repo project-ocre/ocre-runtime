@@ -7,8 +7,7 @@
 # Build the packages in a container of Docker, with the oldest distribution that they support. So they also work in the
 # newer ones. The result is in build/packages.
 #
-# The manual pages are made first, in another container, because Sphinx needs a newer Python than these distributions
-# have. They are the same for all the packages, and they are in build/man.
+# The manual pages are made first, in another container. They are the same for all the packages, and they are in build/man.
 #
 # Usage: build.sh deb|rpm [PLATFORM]
 #
@@ -18,7 +17,7 @@ set -e
 
 case "$1" in
     deb)
-        IMAGE=ubuntu:22.04
+        IMAGE=ubuntu:24.04
         ;;
     rpm)
         IMAGE=fedora:44

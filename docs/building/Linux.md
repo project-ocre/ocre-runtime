@@ -47,6 +47,7 @@ Without the Devcontainer, you need:
 - Linux distribution: Ubuntu 24.04 LTS is recommended, and is our reference system. The instructions can be easily adapted for other Linux distributions, as well as other POSIX based operating systems.
 - Git 2.43 or higher
 - CMake 3.20.0 or higher
+- Python 3.12 or higher, which is the oldest version that Ocre supports. It is needed to build [images](../containers/BuildingImages.md), to add them to a build, and for the [SBOM](../contributing/Sbom.md), the tests and the [documentation](../contributing/RenderDocs.md). The programs of Ocre do not need it.
 - A C99 compatible compiler (GCC or Clang recommended)
 
 To run the leak checks, `clang` is required, with its sanitizers (`libclang-rt-dev`), and for the automatic formatting, `clang-format`.
@@ -54,7 +55,7 @@ To run the leak checks, `clang` is required, with its sanitizers (`libclang-rt-d
 Install everything in Ubuntu 24.04 with:
 
 ```sh
-sudo apt install git cmake build-essential clang libclang-rt-dev clang-format libcurl4-openssl-dev libssl-dev curl
+sudo apt install git cmake python3 build-essential clang libclang-rt-dev clang-format libcurl4-openssl-dev libssl-dev curl
 ```
 
 ### WASI SDK

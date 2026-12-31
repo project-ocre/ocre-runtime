@@ -26,13 +26,13 @@ endforeach()
 
 # Without preloaded images, nothing needs Python, except the demo when somebody builds it
 if(OCRE_SDK_PRELOADED_IMAGES OR OCRE_PRELOADED_IMAGES)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
     if(NOT EXISTS ${OCRE_IMAGE_TOOL})
         message(FATAL_ERROR "${OCRE_IMAGE_TOOL} is missing. Get it with: git submodule update --init ocre-sdk")
     endif()
 else()
-    find_package(Python3 QUIET COMPONENTS Interpreter)
+    find_package(Python3 3.12 QUIET COMPONENTS Interpreter)
 endif()
 
 if(NOT Python3_FOUND)

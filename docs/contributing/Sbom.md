@@ -33,7 +33,7 @@ These are not in the list:
 
 ## Create it for Linux
 
-The [packages](../using/Packages.md#build-the-packages) already have one. For your own build, this needs Python and the option `OCRE_SBOM`:
+The [packages](../using/Packages.md#build-the-packages) already have one. For your own build, this needs Python 3.12 or newer, and the option `OCRE_SBOM`:
 
 ```sh
 cmake -B build -DOCRE_SBOM=ON

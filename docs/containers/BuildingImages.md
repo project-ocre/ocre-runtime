@@ -11,7 +11,7 @@ There are two ways. The result is the same kind of image:
 
 | | [`ocre-image`](#with-ocre-image) | [A Containerfile](#with-a-containerfile) |
 |---|---|---|
-| What it needs | Python 3.8 or newer | Docker with buildx, or Podman |
+| What it needs | Python 3.12 or newer | Docker with buildx, or Podman |
 | Writes the settings that fit a board by default | Yes, for example without compression | With an option |
 | Checks the program, and what the image needs | Yes | No. A mistake is found when the image is pulled or loaded |
 | The same files always make the same image | Yes, except with gzip and another version of zlib | No, because the time is in it |
@@ -85,7 +85,7 @@ The page of the command has [all the options](../using/cli/ocre-image.md#ocre-im
 
 ### Options in a file
 
-With `--from`, the options are in a file in the format TOML. This needs Python 3.11 or newer:
+With `--from`, the options are in a file in the format TOML:
 
 ```toml
 tag = "ghcr.io/user/hello:1.0"

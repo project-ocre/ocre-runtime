@@ -34,11 +34,3 @@ find . -type f -name '*.py' \
     ! -path './wasm-micro-runtime/*' \
     ! -path './ocre-sdk/*' \
     -print0 | xargs -0 autopep8 ${ARGUMENT}
-
-# With Python 3.12, autopep8 breaks a long line inside of {} in a string. An older Python does not know this, and then the
-# complete file cannot be used. Put the value in a variable.
-if grep -rnE --include='*.py' --exclude-dir=Unity --exclude-dir=wasm-micro-runtime --exclude-dir=ocre-sdk \
-    "f(\"[^\"]*|'[^']*)[{][^}]*\$" .; then
-    echo "These strings need Python 3.12"
-    exit 1
-fi
