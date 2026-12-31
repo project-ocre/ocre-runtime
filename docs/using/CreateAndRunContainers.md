@@ -84,7 +84,7 @@ For Zephyr, use the same variable as on Linux for the [firmware sample](../build
 west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_PRELOADED_IMAGES=${PWD}/ocre-sdk/samples/filesystem/build/filesystem.tar
 ```
 
-The image is in the storage partition, which is not a part of the firmware. In the simulator, the build does everything. On a board, [flash both](../building/samples/firmware.md#flash-it-with-zephyr) with the file `merged.hex`. Some boards need [an option of the build](../contributing/BuildSystemZephyr.md#mergedhex) to have it:
+The image is in the storage partition, which is not a part of the firmware. In the simulator, the build does everything. On a board, [flash both](../building/samples/firmware.md#flash-it-with-zephyr) with the file `merged.hex`. Some boards need [an option of the build](../building/Zephyr.md#mergedhex) to have it:
 
 ```sh
 west flash --hex-file=build/zephyr/merged.hex

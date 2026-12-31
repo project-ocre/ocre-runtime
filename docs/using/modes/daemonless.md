@@ -101,4 +101,4 @@ Note that this command should be run from the build directory (i.e. the director
 
 The commands are the ones in the page of [`ocre`](../cli/ocre.md). Just replace `ocre` with `./src/programs/daemonless/ocre`.
 
-The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../contributing/BuildSystemLinux.md#images).
+The build does not include any images. `ocre run` downloads the ones that have a [full name](../Images.md#full-names-and-local-names). You can also [load them from a file](../Images.md#load-an-image-from-a-file), or choose images to [add in the build](../../building/Linux.md#images).

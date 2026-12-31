@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Building for Zephyr
 
-This page is for those who want to build Ocre for [Zephyr](https://zephyrproject.org). It explains how to install the tools, how to get Zephyr, and how to build and run a sample. To try a firmware without a build, use the [firmware of a release](samples/firmware.md#the-firmware-of-a-release).
+This page is for those who want to build Ocre for [Zephyr](https://zephyrproject.org). It explains how to install the tools, how to get Zephyr, how to build and run a sample, and all the [options of the build](#build-options). To try a firmware without a build, use the [firmware of a release](samples/firmware.md#the-firmware-of-a-release).
 
 The same page for the other systems is the one for [Linux](Linux.md) and for [NuttX](Nuttx.md).
 
@@ -15,8 +15,6 @@ detailed explanation for each sample:
 - [`src/samples/mini/zephyr`](samples/mini.md)
 - [`src/samples/demo/zephyr`](samples/demo.md)
 - [`src/samples/firmware/zephyr`](samples/firmware.md)
-
-Refer to the [Zephyr build system](../contributing/BuildSystemZephyr.md) documentation for more information.
 
 ## Tools
 
@@ -68,18 +66,14 @@ For the ESP32-S3, also install `xtensa-espressif_esp32s3_zephyr-elf`.
 
 ## Get the sources
 
-The Zephyr build can be done in two ways. We provide a west project with the minimal amount of Zephyr modules,
-targeting our standard boards; and a more traditional Zephyr-centric development, where the whole Zephyr modules and toolchains are installed. These options are described below.
+There are two ways to get Zephyr:
+
+- The [west project](#west-project) of Ocre has only what Ocre and its boards need. Use it to build a sample, or to change Ocre.
+- The [complete Zephyr](#zephyr-module), with Ocre as a module. Use it for other boards, and for your own applications and modules.
 
 ### West project
 
-Use this if you are developing for Ocre and do not care too much about Zephyr development or adding new boards.
-The Ocre West project is minimalistic and focuses on a few boards, and includes only the necessary Zephyr
-modules. If you are looking for developing Zephyr or other custom applications, modules, or boards, you should
-set up a standard Zephyr West project, described below.
-
-Zephyr and its modules will be checked out alongside the ocre-runtime repository. In the devcontainer, this is
-`/workspaces/zephyr`, `/workspaces/modules` and so on. In the host, we recommend ocre-runtime to be checked-out in a subdirectory of a workspace, for example:
+Zephyr and its modules will be next to the `ocre-runtime` directory. So put it into a directory of its own, the workspace:
 
 ```sh
 mkdir -p ~/zephyrproject
@@ -88,15 +82,9 @@ git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 cd ocre-runtime
 ```
 
-If you open the repository in devcontainer, you have already cloned the repository and can continue with the instructions.
+If you already have it, but without the submodules, get them with `git submodule update --init --recursive`. In the devcontainer, it is already there, and the workspace is `/workspaces`.
 
-If you need, make sure you have all the submodules checked out:
-
-```sh
-git submodule update --init --recursive
-```
-
-Initialize Zephyr build using Ocre West Project Manifest. From the ocre repository root:
+Now get Zephyr, from the root of the repository:
 
 ```sh
 west init -l .
@@ -107,26 +95,22 @@ If you do not use the devcontainer, now install the Python packages and the tool
 
 ### Zephyr module
 
-Use this if you need to add new boards, or need to extensively change the Zephyr build configuration.
-This is the standard recommended point of integration with Zephyr. All the modules and boards support
-will be checked out.
-
-The base instructions are based on [Getting Started Guide](https://docs.zephyrproject.org/latest/getting_started/index.html).
+This is the usual way to work with Zephyr, as in its [Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html). It gets all the modules, and the support for all the boards:
 
 ```sh
 mkdir -p ~/zephyrproject
 cd ~/zephyrproject
-west init --mr v4.5.1
+west init -m https://github.com/project-ocre/zephyr --mr ocre-v4.5.1
 west update
 ```
 
-Now, clone Ocre runtime:
+This is Zephyr 4.5.1 with [our changes](../contributing/ChangesInZephyr.md). The `firmware` sample and the Pico Plus 2 W need them. For the other samples and boards, the original one is enough, with `west init --mr v4.5.1`.
+
+Then get Ocre:
 
 ```sh
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 ```
-
-For the Pico Plus 2 W, Zephyr also needs [some changes](../contributing/BuildSystemZephyr.md#changes-in-zephyr).
 
 Now install the Python packages and the toolchains, as described in [Tools for Ubuntu](#tools-for-ubuntu). Then [build a sample](#build-and-run).
 
@@ -139,8 +123,7 @@ west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/z
 ```
 
 Make sure you are in a directory inside the Zephyr workspace and the path to the Ocre sample is correct. The other pages run `west build` from the root of the repository, so there the path is only `src/samples/firmware/zephyr`.
-This will create a `build` directory in the current directory. It is possible to use multiple different build
-directories for each sample, just by switching to a different directory.
+This creates the directory `build` in the current directory. [Another sample or board](#how-the-build-works) needs another one.
 
 You can replace `native_sim/native/64` with any other [supported board](#boards), and `src/samples/firmware/zephyr` with the directory of any other sample.
 
@@ -182,6 +165,91 @@ Please refer to the board specific instructions for more details:
 | [ST B-U585I-IOT02A](boards/zephyr/b_u585i_iot02a.md) | `b_u585i_iot02a` |
 
 The three samples can be built for all of them, except for `mps2/an521/cpu0`, which only the `firmware` sample and the tests use. For another board of Zephyr, check [Add a Zephyr board](boards/AddZephyrBoard.md).
+
+## Build options
+
+### Kconfig
+
+The options of Ocre are in the file `zephyr/Kconfig` of this repository.
+
+The easiest way to see and change them is to first build one of the samples, and then open the menu:
+
+```sh
+west build -t menuconfig
+```
+
+They are in "Modules", "ocre", and each one has a help text. [Configuration for Zephyr](application/ZephyrConfiguration.md) describes the most important ones.
+
+The build reads the place and the size of the [storage partition](#storage-partition) from the device tree, and writes them into `CONFIG_OCRE_STORAGE_PARTITION_ADDR`, `CONFIG_OCRE_STORAGE_PARTITION_SIZE` and `CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE`. [`merged.hex`](#mergedhex) uses them.
+
+### Build-time variables
+
+Give them to `west build` after `--`, with `-D`:
+
+- `OCRE_INPUT_FILE`: Absolute path of the image (`.tar`) that the mini sample runs.
+- `OCRE_PRELOADED_IMAGES`: List of absolute paths of images (`.tar`) to be added to the state information directory. [`ocre-image`](../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes them. A `.wasm` file is an error.
+- `OCRE_SDK_PRELOADED_IMAGES`: List of examples of the ocre-sdk submodule, such as `hello-world`. The build makes an image of each one, with the same name, and adds it to the state information directory.
+- `OCRE_HTTPS_CA_FILES`: List of absolute paths of the [certificates to trust](application/ZephyrConfiguration.md#trusted-certificates) for downloads with https. For `native_sim` and QEMU, the `firmware` sample has a [default](samples/firmware.md#https-with-zephyr).
+- `OCRE_TRUST_FILES`: List of absolute paths of the public keys that [sign the images](application/ZephyrConfiguration.md#images).
+
+### Version
+
+The version of Ocre and its commit ID are compiled into the library. [Versioning](../contributing/Versioning.md) explains where they come from, and how a program reads them. They are not related to the version of Zephyr, or to the `VERSION` file of a Zephyr application.
+
+## Storage partition
+
+The [state information](../how-it-works/StateInformation.md) is in the directory `ocre` of a partition of the flash, with the file system littlefs. The partition is the one with the label `storage_partition` in the device tree.
+
+The samples mount it at `/lfs`, with the file `fstab.overlay`, which their `CMakeLists.txt` adds to the list `EXTRA_DTC_OVERLAY_FILE`.
+
+## merged.hex
+
+With `CONFIG_OCRE_MERGE_HEX=y`, the build makes the file `merged.hex`. It has the Zephyr application and the storage partition, with the [state information](../how-it-works/StateInformation.md) and the preloaded images.
+
+This option is off by default. The demo and firmware samples enable it for `b_u585i_iot02a` and `esp32s3_devkitc`, but not for `pico_plus2/rp2350b/m33_0/w`. For this one, and for other boards, add `-DCONFIG_OCRE_MERGE_HEX=y` after `--` in the command `west build`. On the chips of Espressif, this is only possible with `CONFIG_ESP_SIMPLE_BOOT`, which is the default without MCUboot. It uses the [place and the size](#kconfig) of the storage partition.
+
+`west flash` alone only writes the application. So the first time, flash `merged.hex`, which also writes the images:
+
+```sh
+west flash --hex-file build/zephyr/merged.hex
+```
+
+For the chips of Espressif, the file is `merged.bin`, because `esptool` cannot use `zephyr.hex`:
+
+```sh
+west flash --bin-file build/zephyr/merged.bin
+```
+
+- The option `--hex-file` can be different for the runner of your board, which is the program that flashes it.
+- This can take a long time, because of the size. For the next times, `west flash` is enough: it does not erase the storage partition.
+- If the build cannot make `merged.hex` for your board, build again with `-DCONFIG_OCRE_MERGE_HEX=n`, and flash only the application. This is also the way if its runner cannot flash the file. Then get the images with `ocre pull` or `ocre load`, in the [firmware](samples/firmware.md) sample.
+
+## How the build works
+
+Zephyr makes one firmware with one application. So each sample is a build of its own. Use another `build` directory for each one, and for each board, with the option `-d` of `west build`. Otherwise, `west build` stops with an error. With `-p always`, it builds everything again.
+
+For more information about west and Zephyr, please refer to the [Zephyr documentation](https://docs.zephyrproject.org/latest/develop/west/index.html).
+
+### The west project
+
+The file `west.yml` in the root of the repository is its manifest: the version of Zephyr, with our [changes](../contributing/ChangesInZephyr.md), and the few modules that Ocre needs.
+
+`west init -l .` uses the manifest that is in the current directory. It creates the directory `.west` in the parent directory, and `west update` puts Zephyr and the modules there too.
+
+Without the sources of Ocre, west can get them as well. Then everything is in the current directory:
+
+```sh
+west init -m https://github.com/project-ocre/ocre-runtime.git
+west update
+```
+
+This does not get the submodules of Ocre. Do it in the `ocre-runtime` directory, with `git submodule update --init --recursive`.
+
+### The module
+
+Ocre is a module of Zephyr, in the directory `zephyr` of this repository. It adds the [options](#kconfig) and the Ocre Library to the build. It has no `main()`, because this belongs to your application.
+
+An application gets the module with the CMake variable `ZEPHYR_EXTRA_MODULES`, or with the environment variable `EXTRA_ZEPHYR_MODULES`. The samples set it in their `CMakeLists.txt`, so you can use them as a starting point.
 
 ## Your own application
 

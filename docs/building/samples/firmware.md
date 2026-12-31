@@ -116,7 +116,7 @@ src/samples/firmware/nuttx/build.sh -i webserver -i filesystem -i /absolute/path
 
 When the firmware starts, it loads the images, as `ocre load` does, into the [state information](../../how-it-works/StateInformation.md) directory in the flash, if there is none with the same name. The ones from ocre-sdk have the name of the example, such as `webserver`. So to replace one that has changed, first remove the old one with `ocre image rm`, and restart the device.
 
-For more information about build customization, please refer to the [NuttX build system](../../contributing/BuildSystemNuttx.md) documentation.
+[Building for NuttX](../Nuttx.md#build-options) has all the options of the build.
 
 ### https with NuttX
 
@@ -174,7 +174,7 @@ You can also replace `pico_plus2/rp2350b/m33_0/w` with another [board](../Zephyr
 
 The preloaded images are in the storage partition, in `/lfs/ocre`. `west flash` alone only writes the firmware, so there are no images then.
 
-The first time, flash the file with both, as [merged.hex](../../contributing/BuildSystemZephyr.md#mergedhex) explains:
+The first time, flash the file with both, as [merged.hex](../Zephyr.md#mergedhex) explains:
 
 ```sh
 west flash --hex-file build/zephyr/merged.hex
@@ -203,7 +203,7 @@ Note the `--` is required for west to pass these arguments to CMake and the `"` 
 
 They are then in the [state information](../../how-it-works/StateInformation.md) directory.
 
-For more information about build customization, please refer to the [Zephyr build system](../../contributing/BuildSystemZephyr.md) documentation.
+[Building for Zephyr](../Zephyr.md#build-options) has all the options of the build.
 
 ### https with Zephyr
 

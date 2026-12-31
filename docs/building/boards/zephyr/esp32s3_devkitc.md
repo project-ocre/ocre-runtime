@@ -10,7 +10,7 @@ The [ESP32-S3-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/lat
 | Feature | In Ocre |
 |---------|---------|
 | Two Xtensa LX7 cores | One is used, as `esp32s3_devkitc/esp32s3/procpu` |
-| Flash, depending on the module | 8 MB are used: 4 MB for the firmware, and 4 MB for the [storage partition](../../../contributing/BuildSystemZephyr.md#storage-partition). It [can be larger](#storage) |
+| Flash, depending on the module | 8 MB are used: 4 MB for the firmware, and 4 MB for the [storage partition](../../Zephyr.md#storage-partition). It [can be larger](#storage) |
 | 512 KB of internal RAM | Used by the firmware, and by the stacks of the [containers](#memory) |
 | External RAM (PSRAM), depending on the module | Used by the containers |
 | Wi-Fi | Supported by the `firmware` sample. It needs [libraries of Espressif](#wi-fi) |

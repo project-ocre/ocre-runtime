@@ -132,6 +132,7 @@ The build of the manual pages fails if a name does not exist, if a comment looks
 
 ## Change the documentation
 
+- If you move or remove a page, add its old address to `MOVED_PAGES` in `docs/conf.py`, and the sections that have another name now to `MOVED_SECTIONS`. Then links of other websites still work.
 - Put a new page in the directory of its readers, and add a link to it in the same group of `docs/README.md`: `using` for users, `containers` for anyone who develops containers, `building` for integrators, `how-it-works`, and `contributing`. The navigation of the website is made from these links and their headings: a `##` is a group, and a `###` a smaller one inside of it, which can be opened and closed. The build fails if a page is not there. Link to each page only once, except for links to one of its sections.
 - The text of the link in `docs/README.md` is the name of the page in the navigation. It does not repeat its group: `timer`, and not "Driver timer". The title of the page is the same, except if it would not be clear alone, for example in a search result: the page "Pico Plus 2 W with NuttX" is only "Pico Plus 2 W" in the group "NuttX boards".
 - Only use Markdown that GitHub also understands.

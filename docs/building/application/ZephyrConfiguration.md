@@ -307,7 +307,7 @@ With `CONFIG_SHARED_MULTI_HEAP=y`, the images, the memory of the containers and 
 
 Something has to add the external RAM to the shared multi heap when the board starts. Some drivers of Zephyr do it, such as `CONFIG_ESP_SPIRAM` for the ESP32-S3. If nobody does it, Ocre cannot start, and the firmware can crash in `ocre_initialize()`. In this case, disable `CONFIG_SHARED_MULTI_HEAP`.
 
-On the boards with an RP2350 and external RAM, such as the [Pico Plus 2 W](../boards/zephyr/pico_plus2_w.md), Ocre enables this option and the driver. Zephyr 4.5.1 does not have the driver, so it is one of our [changes in Zephyr](../../contributing/BuildSystemZephyr.md#changes-in-zephyr).
+On the boards with an RP2350 and external RAM, such as the [Pico Plus 2 W](../boards/zephyr/pico_plus2_w.md), Ocre enables this option and the driver. Zephyr 4.5.1 does not have the driver, so it is one of our [changes in Zephyr](../../contributing/ChangesInZephyr.md).
 
 On the ESP32 boards, `CONFIG_ESP_SPIRAM` enables both. Zephyr then gives 1 MB to this heap, and Ocre changes the default of `CONFIG_ESP_SPIRAM_HEAP_SIZE` to most of the external RAM. Check the [esp32s3_devkitc](../boards/zephyr/esp32s3_devkitc.md#modules) board.
 
@@ -346,7 +346,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](../../using/vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
 | `CONFIG_ZVFS_POLL_MAX` | 3. With the `ocre` command 6 or more | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one. Also all the connections and servers of `tcp_client`, `tcp_server` and `net` that wait at the same time, plus one. If it is too small for them, some of them only look for data every 20 ms. The server of the `ocre` command needs `CONFIG_OCRE_MAX_COMMANDS` plus 2, and the build fails with less |
 | `CONFIG_NET_MAX_CONTEXTS`, `CONFIG_NET_MAX_CONN` | 6, and 4 or 8. Our firmware has 16 of both | One for each socket of the containers: a connection, a server, or a client that waits for `accept()`. Connections that have ended still need one for a moment. The rest of the firmware shares them, for example SSH and downloads |
-| `CONFIG_NET_BUF_RX_COUNT` | 36 or less. Our firmware has 64 | The buffers for what arrives from the network, with 128 bytes each. With `CONFIG_NET_SOCKETS_DGRAM_RX_SHARE`, a UDP socket that nobody reads only keeps a packet if it then has no more of them than are still free: at most a half of all, and the next socket at most a half of the rest. So a packet for UDP that needs more than a half never arrives, but one such socket cannot stop the rest of the network. With many of them, only a few buffers are left for it. This option is only in [our version of Zephyr](../../contributing/BuildSystemZephyr.md#changes-in-zephyr) |
+| `CONFIG_NET_BUF_RX_COUNT` | 36 or less. Our firmware has 64 | The buffers for what arrives from the network, with 128 bytes each. With `CONFIG_NET_SOCKETS_DGRAM_RX_SHARE`, a UDP socket that nobody reads only keeps a packet if it then has no more of them than are still free: at most a half of all, and the next socket at most a half of the rest. So a packet for UDP that needs more than a half never arrives, but one such socket cannot stop the rest of the network. With many of them, only a few buffers are left for it. This option is only in [our version of Zephyr](../../contributing/ChangesInZephyr.md) |
 | `CONFIG_FS_LITTLEFS_NUM_FILES` | 4 | The files that are open in littlefs |
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |
 | `CONFIG_OCRE_MAX_COMMANDS` | 4 | The `ocre` commands that run at the same time in all the shells, also the ones that wait for a container |
@@ -378,7 +378,7 @@ The images and the files of the containers are in the working directory, which i
 
 littlefs formats the partition if it is empty.
 
-With `CONFIG_OCRE_MERGE_HEX=y`, the build also makes the content of this partition, with the container images that you choose with the [build-time variables](../../contributing/BuildSystemZephyr.md#build-time-variables). For `native_sim`, it always does. These options describe it:
+With `CONFIG_OCRE_MERGE_HEX=y`, the build also makes the content of this partition, with the container images that you choose with the [build-time variables](../Zephyr.md#build-time-variables). For `native_sim`, it always does. These options describe it:
 
 | Option | Default |
 |--------|---------|
@@ -386,11 +386,11 @@ With `CONFIG_OCRE_MERGE_HEX=y`, the build also makes the content of this partiti
 | `CONFIG_OCRE_STORAGE_PARTITION_ADDR` | From the devicetree |
 | `CONFIG_OCRE_STORAGE_PARTITION_SIZE` | From the devicetree |
 | `CONFIG_OCRE_STORAGE_PARTITION_BLOCK_SIZE` | From the devicetree, or 4 KB |
-| `CONFIG_OCRE_MERGE_HEX` | No. If enabled, [`merged.hex` or `merged.bin`](../../contributing/BuildSystemZephyr.md#mergedhex) has both the firmware and the partition |
+| `CONFIG_OCRE_MERGE_HEX` | No. If enabled, [`merged.hex` or `merged.bin`](../Zephyr.md#mergedhex) has both the firmware and the partition |
 
 Only change the first ones if the values from the devicetree are not correct. The address must be the one that the processor uses to read the flash. Otherwise, `merged.hex` writes the images in the wrong place.
 
-[Zephyr build system](../../contributing/BuildSystemZephyr.md#storage-partition) has more information about the build, and [State information](../../how-it-works/StateInformation.md) about the files.
+[Building for Zephyr](../Zephyr.md#storage-partition) has more information about the build, and [State information](../../how-it-works/StateInformation.md) about the files.
 
 ## If something fails
 
@@ -422,6 +422,6 @@ The commands say why they fail, and in your own application, the [last parameter
 | `Too many redirections`, or `The URL of the redirection is too long` | For `ocre load`, use the URL where the file really is. The [limits](../../using/cli/ocre.md#differences-between-the-systems) are fixed |
 | `The server redirects from https to http` | This is never allowed. For `ocre load`, use the http URL directly, if you trust the network |
 | `The TLS handshake with ... failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
-| There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](../../contributing/BuildSystemZephyr.md#mergedhex) |
+| There are no images | The partition was not written, or `CONFIG_OCRE_MERGE_HEX` is not enabled. Check [merged.hex](../Zephyr.md#mergedhex) |
 
 For more details, set `CONFIG_OCRE_LOG_LEVEL_DBG=y` and `CONFIG_OCRE_WAMR_LOG_LEVEL=4`.

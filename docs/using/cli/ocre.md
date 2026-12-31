@@ -337,7 +337,7 @@ Options:
 
 These are the last lines that the container wrote since the user last started it, up to a maximum size. The standard output and the standard error are separate, so for example `ocre logs web 2> /dev/null` does not show the errors. On Linux, the order between the two is not exact: lines that were written to both at nearly the same time can be in another order, here and on the terminal.
 
-On Linux, the logs are in the [directory of the container](../../how-it-works/StateInformation.md#containers), with up to 1 MB for each one. This can be changed when [Ocre is built](../../contributing/BuildSystemLinux.md#build-time-variables).
+On Linux, the logs are in the [directory of the container](../../how-it-works/StateInformation.md#containers), with up to 1 MB for each one. This can be changed when [Ocre is built](../../building/Linux.md#build-time-variables).
 
 On NuttX and Zephyr, they are in RAM, with 4 KB for each container by default. They are lost when `ocred` ends or the device restarts. The size is an option of the configuration, for [NuttX](../../building/application/NuttxConfiguration.md#logs-of-the-containers) and for [Zephyr](../../building/application/ZephyrConfiguration.md#logs-of-the-containers). <!-- only: nuttx, zephyr -->
 

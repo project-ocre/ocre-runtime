@@ -56,7 +56,7 @@ Include `<ocre/ocre.h>`, and call the functions of the library. [Ocre Library](O
 
 The `ocre` command line is also a part of the module, for the [monolithic mode](../../using/modes/monolithic.md). [Below](#the-ocre-command) is how to add it.
 
-The build can put [images](OcreLibrary.md#images) into the storage partition, with these [variables](../../contributing/BuildSystemZephyr.md#build-time-variables). Or your application gets them from a registry with `ocre_context_pull_image()`, or from a file with `ocre_context_load_image()`. For the first one, also link `OcrePull`.
+The build can put [images](OcreLibrary.md#images) into the storage partition, with these [variables](../Zephyr.md#build-time-variables). Or your application gets them from a registry with `ocre_context_pull_image()`, or from a file with `ocre_context_load_image()`. For the first one, also link `OcrePull`.
 
 ## The ocre command
 
@@ -115,4 +115,3 @@ If your workspace does not use the `west.yml` of Ocre, make sure that it has the
 - [Building for Zephyr](../Zephyr.md)
 - [Configuration for Zephyr](ZephyrConfiguration.md): the options that your application needs
 - [Add a Zephyr board](../boards/AddZephyrBoard.md)
-- [Zephyr build system](../../contributing/BuildSystemZephyr.md)

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Building for NuttX
 
-This page is for those who want to build Ocre for [NuttX](https://nuttx.apache.org). It explains how to install the tools, how to get the sources, and how to build and run a sample. To try a firmware without a build, use the [firmware of a release](samples/firmware.md#the-firmware-of-a-release).
+This page is for those who want to build Ocre for [NuttX](https://nuttx.apache.org). It explains how to install the tools, how to get the sources, how to build and run a sample, and all the [options of the build](#build-options). To try a firmware without a build, use the [firmware of a release](samples/firmware.md#the-firmware-of-a-release).
 
 The same page for the other systems is the one for [Linux](Linux.md) and for [Zephyr](Zephyr.md).
 
@@ -15,8 +15,6 @@ detailed explanation for each sample:
 - [`src/samples/mini/nuttx`](samples/mini.md)
 - [`src/samples/demo/nuttx`](samples/demo.md)
 - [`src/samples/firmware/nuttx`](samples/firmware.md)
-
-Refer to the [NuttX build system](../contributing/BuildSystemNuttx.md) documentation for more information.
 
 ## Tools
 
@@ -85,7 +83,7 @@ If you already have it, but without the submodules, get them with:
 git submodule update --init --recursive
 ```
 
-You do not have to get NuttX. The builds here [download it](../contributing/BuildSystemNuttx.md#build-script), always in the same version.
+You do not have to get NuttX. The builds here [download it](#the-build-script), always in the same version.
 
 ## Build and run
 
@@ -130,6 +128,122 @@ Please refer to the board specific instructions for more details:
 | [Pimoroni Pico Plus 2 W](boards/nuttx/pico_plus2_w.md) | `pimoroni-pico-plus-2-w` |
 
 The three samples can be built for all of them. For another board of NuttX, check [Add a NuttX board](boards/AddNuttxBoard.md).
+
+## Build options
+
+### Kconfig
+
+There are several Kconfig options that can be used to configure Ocre. They are described in the `nuttx/ocre/Kconfig` file in this repository. The ones that start with `CONFIG_OCRE_FIRMWARE` belong to the `firmware` sample, and are in `src/samples/firmware/nuttx/app/Kconfig`.
+
+The easiest way to see them is to first build one of the samples, and then open the menu in the build directory:
+
+```sh
+make -C build/nuttx menuconfig
+```
+
+[Configuration for NuttX](application/NuttxConfiguration.md) describes the most important ones.
+
+The build script makes the configuration again when one of its files changes, and what was changed in the menu is lost. To keep an option, write it to a file, and give the file to the script with `-c`. If an option is there more than once, the last one is used. This is the order:
+
+1. The configuration of the board in NuttX, which the line `# NuttX configuration: NAME` of the board chooses, or `nsh`
+2. `prj.conf`, `webclient.conf` and `ssh.conf`, for all the boards
+3. `https.conf`, if the file of the board enables the downloads with https
+4. The file of the board, in the directory `boards`
+5. The files of `-c`
+6. The certificates of `-t`, or the [default](samples/firmware.md#https-with-nuttx) for the simulator and QEMU, and what the script of the board adds
+
+If a file of `-c` disables the downloads, https or SSH, the script also removes the options of `webclient.conf`, `https.conf` or `ssh.conf`.
+
+### Build-time variables
+
+They are variables of the environment:
+
+- `OCRE_INPUT_FILE`: Absolute path of the image (`.tar`) that the mini sample runs.
+- `JOBS`: How many files are compiled at the same time. By default, it is the number of processors.
+
+The images and the certificates are not variables, but the options `-i` and `-t` of the script. The option `CONFIG_OCRE_HTTPS_CA_FILES` has the list of [certificates to trust](application/NuttxConfiguration.md#trusted-certificates), also without the script.
+
+### Version
+
+The version of Ocre and its commit ID are compiled into the library. [Versioning](../contributing/Versioning.md) explains where they come from, and how a program reads them. `ocre version` prints them. They are not related to the version of NuttX.
+
+## Storage
+
+In NuttX, the [state information](../how-it-works/StateInformation.md) is in the directory of `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY`, `/data/ocre`. The parent directory `/data` must exist when Ocre starts.
+
+There is no partition that the build could write. NuttX formats the flash the first time that it is mounted, for example with the option `autoformat` of littlefs. The `firmware` sample mounts it, if the board does not do it. [Storage](application/NuttxConfiguration.md#storage) has the options.
+
+So the images that you preload are a part of the program: the script puts the `.tar` files into `images.c`. When the firmware starts, it loads each one, as `ocre load` does, if there is no image with the same name. If this fails, the console shows the reason, and `ocred` still runs.
+
+## The files of the build
+
+The script copies these files to `build/firmware`:
+
+| File | What it is |
+|------|------------|
+| `nuttx` | The program with its debug information, in the format ELF. For the simulator, this is what you start, and for QEMU, the argument of `-kernel` |
+| `.config` | All the options that were used |
+| `nuttx.uf2`, `nuttx.hex` | For the Pico Plus 2 W, with USB and with a debug probe |
+| `nuttx.bin` | For the ESP32-S3 |
+| `LICENCE.cypress`, `LICENSE-espressif.txt` | The licenses of the binary parts for Wi-Fi, for the boards that have them |
+
+There is only one file to flash, and it does not change the storage of the board. The page of [each board](#boards) explains how.
+
+## How the build works
+
+NuttX makes one firmware with everything in it: the system, and all the programs. There is no separate build of the Ocre Library. For another board or another sample, use another build directory. Otherwise, everything is built again.
+
+For more information about the build of NuttX, please refer to the [NuttX documentation](https://nuttx.apache.org/docs/latest/quickstart/index.html).
+
+### The build script
+
+`src/samples/firmware/nuttx/build.sh` is the shortest way to a firmware with Ocre. It has its own copy of NuttX in the build directory, so it does not need another one. This is what it does:
+
+1. It downloads the two repositories of NuttX, always at the commits that are at the top of the script: [nuttx](https://github.com/apache/nuttx) at `f9ce00c3ef591ce397af4d27e1663da659c3ebb3`, and [nuttx-apps](https://github.com/apache/nuttx-apps) at `60f23844dd763f4d5507932cc2f21899a03d0789`.
+2. It applies our [changes in NuttX](../contributing/ChangesInNuttx.md).
+3. It adds the Ocre application, and the program of the sample, as symbolic links to this repository. NuttX writes the objects next to them, so nothing is written to the repository.
+4. It builds the examples of `ocre-sdk` that you have chosen, makes images of them with [`ocre-image`](../containers/BuildingImages.md#with-ocre-image), and puts them in the firmware.
+5. It makes the [configuration](#kconfig), and fails if NuttX does not accept one of the options.
+6. It runs `make`, and copies the [result](#the-files-of-the-build) to the directory `firmware`.
+
+The next time, only what changed is built again.
+
+The scripts of the `mini` and `demo` samples call this one, with the option `-a` for their program. The system tests do it too, with `tests/system/nuttx/build.sh`. The [firmware](samples/firmware.md#build-it-for-nuttx) page has all the options of the script.
+
+A board can have a script in `src/samples/firmware/nuttx/boards`, for what NuttX does not do. [Add a NuttX board](boards/AddNuttxBoard.md#board-specific-configuration) explains it.
+
+### The NuttX application
+
+Ocre is an application for NuttX, in the directory `nuttx/ocre` of this repository. Its place in the NuttX applications is `apps/system/ocre`. It has these files:
+
+| File | What it does |
+|------|--------------|
+| `Kconfig` | The [options](#kconfig). They are in the menu of NuttX, in "Application Configuration", "System Libraries and NSH Add-Ons" |
+| `Makefile` | Builds the Ocre Library with the runtime engine, and the programs [`ocred` and `ocre`](../using/modes/monolithic.md#on-nuttx), and the [client library](application/ClientLibrary.md) |
+| `Make.defs` | Adds the application to the build. It also gives the directories with the public headers to all the other applications, so they can include `<ocre/ocre.h>` and `<ocre/vfs.h>` |
+
+There is nothing else to link: in NuttX, all the applications are in one library. An application of your own only includes the header, and calls the functions.
+
+**The sources.** The application itself has no source code of Ocre. It looks for it in its subdirectory `ocre`:
+
+- If this has a `.git`, the sources are used as they are. This is the case for our script, and for a clone of this repository.
+- Otherwise, `make` downloads the commit or tag of `CONFIG_SYSTEM_OCRE_VERSION`, which is the tag of the release in the sources of a release, and `main` in the others, and the runtime engine in the commit of `CONFIG_SYSTEM_OCRE_WAMR_VERSION`.
+
+**The runtime engine.** The archives of GitHub do not have the submodules, so the version of the runtime engine is written twice: as the submodule `wasm-micro-runtime`, and as the default of `CONFIG_SYSTEM_OCRE_WAMR_VERSION`. Both must be the same. If you change the submodule, also change the default in `nuttx/ocre/Kconfig`. The build script compares them, and stops if they are different.
+
+The makefile of the runtime engine for NuttX is written for the package of the NuttX applications. So the Makefile of Ocre sets the options of that package (`CONFIG_INTERPRETERS_WAMR_...`) itself, with the values that the containers need. This is why both cannot be in one firmware.
+
+**The files for POSIX.** Most of the code in `src/platform/posix` is also used on NuttX. The Makefile has the list of files, so add a new one there. [Platform](../how-it-works/Platform.md#nuttx) explains the ones that are different.
+
+### The samples
+
+The samples use the Ocre application, and can be used for demonstration or as a starting point for your own system. Each program is an application too:
+
+| Sample | Program | Script |
+|--------|---------|--------|
+| [mini](samples/mini.md) | `src/samples/mini/nuttx/apps/examples/ocre_mini` | `src/samples/mini/nuttx/build.sh` |
+| [demo](samples/demo.md) | `src/samples/demo/nuttx/apps/examples/ocre_demo` | `src/samples/demo/nuttx/build.sh` |
+| [firmware](samples/firmware.md) | `src/samples/firmware/nuttx/app` | `src/samples/firmware/nuttx/build.sh` |
 
 ## Your own application
 

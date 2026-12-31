@@ -9,7 +9,7 @@ manifest:
       # The branch ocre-v4.5.1: this release, with the pull requests 130558 and 130575 for the Pico Plus 2 W, and
       # corrections for the network, timed waits and busy threads. Go back to github.com/zephyrproject-rtos with the
       # first release that has all of them.
-      # Check docs/contributing/BuildSystemZephyr.md.
+      # Check docs/contributing/ChangesInZephyr.md.
       revision: 16a3fc45e4b0b1b008ddb7ba0303fe092953ebc8
       url: https://github.com/project-ocre/zephyr
       west-commands: scripts/west-commands.yml
