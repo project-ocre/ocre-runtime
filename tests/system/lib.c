@@ -18,6 +18,8 @@
 #include <unity.h>
 #include <ocre/ocre.h>
 
+#include "../signatures/signatures.h"
+
 void setUp(void)
 {
 }
@@ -513,5 +515,6 @@ int main(void)
 	RUN_TEST(test_ocre_context_destroy_paused);
 	RUN_TEST(test_ocre_container_set_input_detached);
 	RUN_TEST(test_ocre_initialize_vtable_init_err_no_deinit);
+	run_signature_tests();
 	return UNITY_END();
 }
