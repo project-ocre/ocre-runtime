@@ -760,7 +760,7 @@ static int print_records(struct reader *reader)
 	struct record record;
 	char buffer[CHUNK_SIZE];
 
-	while (reader->offset < reader->end &&
+	while (reader->end - reader->offset >= (off_t)sizeof(record) &&
 	       pread(reader->fd, &record, sizeof(record), reader->offset) == sizeof(record)) {
 		if (!is_valid(&record)) {
 			/* There can still be another file. If the container starts again, this end is removed, and the
