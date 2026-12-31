@@ -6289,8 +6289,9 @@ class Pipes(TestCase):
     @needs("has_two_terminals")
     @needs("has_separate_terminals")
     def test_terminal_does_not_read(self):
-        # The terminal of the user can stop to take the output at any moment. Nobody else waits for it.
-        second.start_command("ocre run -n c cli repeat 500000")
+        # The terminal of the user can stop to take the output at any moment. Nobody else waits for it. The devices throw
+        # the output away after 5 seconds. So the container can write all of it, but it does not end before "ocre kill".
+        second.start_command("ocre run -n c cli repeat 500000 wait")
         first.wait(2)
         self.assertStatus("RUNNING", "c")
         self.ok("ocre run -d -n other cli out hello")
