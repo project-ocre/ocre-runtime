@@ -80,7 +80,8 @@ int ocre_populate_context_workdir(const char *working_directory, struct ocre_err
 /**
  * @brief Remove what is left in the working directory from the containers of processes that did not exit cleanly
  *
- * The containers with saved settings are kept. Nobody else can be using the directory. This function only exists with
+ * The containers with saved settings are kept. Nobody can create a container at the same time, but one that ends can
+ * remove itself. This function only exists with
  * CONFIG_OCRE_FILESYSTEM.
  *
  * @return 0 on success
