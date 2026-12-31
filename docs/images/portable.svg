@@ -2,38 +2,62 @@
 which has been established as Project Ocre a Series of LF Projects, LLC
 
 SPDX-License-Identifier: Apache-2.0 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 350" width="760" height="350" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" text-anchor="middle">
-  <title>The same container image runs with Ocre on Linux, NuttX and Zephyr</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 450" width="760" height="450" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" text-anchor="middle">
+  <title>One image from a container registry runs with Ocre on Linux, NuttX and Zephyr. The program, app.wasm, is a file in the image and in the container.</title>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d8984"/></marker>
   </defs>
-  <rect x="290" y="12" width="180" height="58" rx="8" fill="#f0c617"/>
-  <text x="380.0" y="38" font-size="17" font-weight="600" fill="#2b3734">app.wasm</text>
-  <text x="380.0" y="59" font-size="13" fill="#2b3734">one image</text>
-  <path d="M290 41H63V104" fill="none" stroke="#7d8984" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <path d="M470 41H493V104" fill="none" stroke="#7d8984" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <rect x="20" y="112" width="86" height="56" rx="8" fill="#f0c617"/>
-  <text x="63.0" y="146" font-size="17" font-weight="600" fill="#2b3734">app</text>
-  <rect x="122" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
-  <text x="165.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 2</text>
-  <rect x="224" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
-  <text x="267.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 3</text>
-  <rect x="20" y="178" width="290" height="46" rx="8" fill="#40524d"/>
-  <text x="165.0" y="207" font-size="17" font-weight="600" fill="#ffffff">Ocre</text>
-  <rect x="20" y="234" width="290" height="46" rx="8" fill="#9aa8a3"/>
-  <text x="165.0" y="263" font-size="17" font-weight="600" fill="#22302c">NuttX or Zephyr</text>
-  <rect x="20" y="290" width="290" height="46" rx="8" fill="#6b7773"/>
-  <text x="165.0" y="319" font-size="17" font-weight="600" fill="#ffffff">Microcontroller</text>
-  <rect x="450" y="112" width="86" height="56" rx="8" fill="#f0c617"/>
-  <text x="493.0" y="146" font-size="17" font-weight="600" fill="#2b3734">app</text>
-  <rect x="552" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
-  <text x="595.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 2</text>
-  <rect x="654" y="112" width="86" height="56" rx="8" fill="#5b8a9a"/>
-  <text x="697.0" y="146" font-size="17" font-weight="600" fill="#ffffff">app 3</text>
-  <rect x="450" y="178" width="290" height="46" rx="8" fill="#40524d"/>
-  <text x="595.0" y="207" font-size="17" font-weight="600" fill="#ffffff">Ocre</text>
-  <rect x="450" y="234" width="290" height="46" rx="8" fill="#9aa8a3"/>
-  <text x="595.0" y="263" font-size="17" font-weight="600" fill="#22302c">Linux</text>
-  <rect x="450" y="290" width="290" height="46" rx="8" fill="#6b7773"/>
-  <text x="595.0" y="319" font-size="17" font-weight="600" fill="#ffffff">Computer or gateway</text>
+  <rect x="20" y="8" width="720" height="132" rx="8" fill="none" stroke="#7d8984" stroke-width="2.5"/>
+  <text x="36" y="32" font-size="15" font-weight="600" fill="#7d8984" text-anchor="start">Container registry</text>
+  <rect x="210" y="22" width="340" height="104" rx="8" fill="#f0c617"/>
+  <text x="380" y="46" font-size="17" font-weight="600" fill="#2b3734">ghcr.io/user/app:1.0</text>
+  <text x="380" y="65" font-size="13" font-weight="400" fill="#2b3734">one OCI image</text>
+  <rect x="222" y="78" width="100" height="36" rx="8" fill="#ffffff"/>
+  <text x="272" y="101" font-size="14" font-weight="600" fill="#2b3734">app.wasm</text>
+  <rect x="330" y="78" width="100" height="36" rx="8" fill="#ffffff"/>
+  <text x="380" y="101" font-size="14" font-weight="400" fill="#2b3734">other files</text>
+  <rect x="438" y="78" width="100" height="36" rx="8" fill="#ffffff"/>
+  <text x="488" y="101" font-size="14" font-weight="400" fill="#2b3734">settings</text>
+  <path d="M63 141V186" fill="none" stroke="#7d8984" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="77" y="169" font-size="14" font-weight="600" fill="#7d8984" text-anchor="start">ocre run</text>
+  <text x="310" y="184" font-size="15" font-weight="600" fill="#7d8984" text-anchor="end">Containers</text>
+  <rect x="20" y="194" width="86" height="76" rx="8" fill="#f0c617"/>
+  <text x="63" y="219" font-size="17" font-weight="600" fill="#2b3734">app</text>
+  <rect x="25" y="232" width="76" height="28" rx="8" fill="#ffffff"/>
+  <text x="63" y="250.5" font-size="12" font-weight="600" fill="#2b3734">app.wasm</text>
+  <rect x="122" y="194" width="86" height="76" rx="8" fill="#5b8a9a"/>
+  <text x="165" y="219" font-size="17" font-weight="600" fill="#ffffff">app 2</text>
+  <rect x="127" y="232" width="76" height="28" rx="8" fill="#ffffff"/>
+  <text x="165" y="250.5" font-size="12" font-weight="600" fill="#2b3734">app2.wasm</text>
+  <rect x="224" y="194" width="86" height="76" rx="8" fill="#5b8a9a"/>
+  <text x="267" y="219" font-size="17" font-weight="600" fill="#ffffff">app 3</text>
+  <rect x="229" y="232" width="76" height="28" rx="8" fill="#ffffff"/>
+  <text x="267" y="250.5" font-size="12" font-weight="600" fill="#2b3734">app3.wasm</text>
+  <rect x="20" y="280" width="290" height="46" rx="8" fill="#40524d"/>
+  <text x="165" y="309" font-size="17" font-weight="600" fill="#ffffff">Ocre</text>
+  <rect x="20" y="336" width="290" height="46" rx="8" fill="#9aa8a3"/>
+  <text x="165" y="365" font-size="17" font-weight="600" fill="#22302c">NuttX or Zephyr</text>
+  <rect x="20" y="392" width="290" height="46" rx="8" fill="#6b7773"/>
+  <text x="165" y="421" font-size="17" font-weight="600" fill="#ffffff">Microcontroller</text>
+  <path d="M493 141V186" fill="none" stroke="#7d8984" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="507" y="169" font-size="14" font-weight="600" fill="#7d8984" text-anchor="start">ocre run</text>
+  <text x="740" y="184" font-size="15" font-weight="600" fill="#7d8984" text-anchor="end">Containers</text>
+  <rect x="450" y="194" width="86" height="76" rx="8" fill="#f0c617"/>
+  <text x="493" y="219" font-size="17" font-weight="600" fill="#2b3734">app</text>
+  <rect x="455" y="232" width="76" height="28" rx="8" fill="#ffffff"/>
+  <text x="493" y="250.5" font-size="12" font-weight="600" fill="#2b3734">app.wasm</text>
+  <rect x="552" y="194" width="86" height="76" rx="8" fill="#5b8a9a"/>
+  <text x="595" y="219" font-size="17" font-weight="600" fill="#ffffff">app 2</text>
+  <rect x="557" y="232" width="76" height="28" rx="8" fill="#ffffff"/>
+  <text x="595" y="250.5" font-size="12" font-weight="600" fill="#2b3734">app2.wasm</text>
+  <rect x="654" y="194" width="86" height="76" rx="8" fill="#5b8a9a"/>
+  <text x="697" y="219" font-size="17" font-weight="600" fill="#ffffff">app 3</text>
+  <rect x="659" y="232" width="76" height="28" rx="8" fill="#ffffff"/>
+  <text x="697" y="250.5" font-size="12" font-weight="600" fill="#2b3734">app3.wasm</text>
+  <rect x="450" y="280" width="290" height="46" rx="8" fill="#40524d"/>
+  <text x="595" y="309" font-size="17" font-weight="600" fill="#ffffff">Ocre</text>
+  <rect x="450" y="336" width="290" height="46" rx="8" fill="#9aa8a3"/>
+  <text x="595" y="365" font-size="17" font-weight="600" fill="#22302c">Linux</text>
+  <rect x="450" y="392" width="290" height="46" rx="8" fill="#6b7773"/>
+  <text x="595" y="421" font-size="17" font-weight="600" fill="#ffffff">Computer or gateway</text>
 </svg>

@@ -19,8 +19,9 @@ menuconfig SYSTEM_OCRE
 	select NET_SOCKOPTS
 	select PTHREAD_MUTEX_TYPES
 	---help---
-		Run WebAssembly programs as containers, with the "ocre" command or
-		from another application, which uses the Ocre Library.
+		Run containers from OCI images, with the "ocre" command or from
+		another application, which uses the Ocre Library. The program in an
+		image is WebAssembly.
 
 		Only one program can use the library at a time.
 
@@ -618,7 +619,7 @@ endif # OCRE_VFS_STREAM || OCRE_VFS_PIPE
 endif # OCRE_VFS
 
 config OCRE_WAMR_AOT
-	bool "Images compiled ahead of time"
+	bool "Programs compiled ahead of time"
 	default n
 	select ARCH_USE_TEXT_HEAP if ARCH_HAVE_TEXT_HEAP
 

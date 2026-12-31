@@ -149,13 +149,12 @@ The device has no `ocre` command then. To also have it there, install `ocre-clie
 ## Use
 
 ```sh
-ocre load hello.tar
-ocre run -d -n hello hello:1.0
+ocre run -d -n hello ghcr.io/project-ocre/samples/hello-world:0.9
 ocre ps
 ocre logs hello
 ```
 
-This loads the image `hello:1.0` from a file, and runs it. [Building images](../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes such a file from your program, and [Images](Images.md) explains where else images come from.
+This downloads the image from its registry, and runs a container with it. [Building images](../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes an image from your program, and [Images](Images.md) explains where else images come from, such as `ocre load` for a file.
 
 Do not use `sudo` for this. With `ocre-daemonless`, `sudo ocre` shows the containers of root, and not yours.
 

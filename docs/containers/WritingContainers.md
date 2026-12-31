@@ -11,12 +11,12 @@ To build and run one of the samples step by step, check [Create and run containe
 
 ## What is a container image
 
-An image has one program and its settings, such as the default arguments and what the program [needs](BuildingImages.md#say-what-the-program-needs) from outside. It is a normal [OCI image](ImageFormat.md), the format of Docker and Podman. Three words are easy to confuse:
+An image has files and settings. One of the files is the program. There can be [others](ImageFormat.md#files-of-an-image), such as the pages of a web server, or a second program for `--entrypoint`. The settings are, for example, the default arguments and what the program [needs](BuildingImages.md#say-what-the-program-needs) from outside. It is a normal [OCI image](ImageFormat.md), the format of Docker and Podman. Three words are easy to confuse:
 
 | Word | What it is |
 |------|------------|
-| `.wasm` file | What the compiler makes from your source code |
-| Image | What is stored in a registry, downloaded and loaded. `ocre-image` makes it from a `.wasm` file |
+| `.wasm` file | The program: what the compiler makes from your source code. It is a file in the image |
+| Image | What is stored in a registry, downloaded and loaded. `ocre-image` puts the `.wasm` file, the other files and the settings into it |
 | Container | What runs. Ocre creates it from an image. There can be many containers of one image |
 
 The program must be a WebAssembly module for WASI preview 1 (`wasm32-wasi` or `wasm32-wasip1`). WASI preview 2 and the component model are not supported. Any language that can produce such a module can be used. The samples and the tests of Ocre use C.
@@ -81,7 +81,7 @@ The compiled file goes into the image together with the normal one, so the image
 
 If an image has an AOT program for the device, Ocre always takes it. To get the normal one, download or load the image with its platform, for example `--platform wasip1/wasm`. Some images only have `wasip1/wasm/lime1`. If the image is already on the device with its AOT program, first remove its containers and then the image.
 
-On NuttX and Zephyr, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. An image that is not compiled does not have these limits. With the daemon and daemonless programs on Linux there are none either, because each container has its own process. In your own application on Linux, the containers are threads, and the limits are the same as on NuttX and Zephyr.
+On NuttX and Zephyr, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. A program that is not compiled like this does not have these limits. With the daemon and daemonless programs on Linux there are none either, because each container has its own process. In your own application on Linux, the containers are threads, and the limits are the same as on NuttX and Zephyr.
 
 ## Arguments, environment, input and output
 

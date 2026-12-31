@@ -7,9 +7,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 Ocre runs containers on devices that are too small for Docker. It works on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org).
 
-A container is a program compiled to [WebAssembly](https://webassembly.org). It does not depend on the processor or on the operating system, so the same image runs on all of them:
+A container is created from an [OCI image](using/Images.md#what-an-image-is), as with Docker and Podman. The image usually comes from a container registry. It has the program, other files if the program needs some, and settings. The program is a file such as `app.wasm`, compiled to [WebAssembly](https://webassembly.org). It does not depend on the processor or on the operating system, so the same image runs on all of them:
 
-![The same container image runs with Ocre on Linux, NuttX and Zephyr](images/portable.svg)
+![One image from a container registry runs with Ocre on Linux, NuttX and Zephyr. The program, app.wasm, is a file in the image.](images/portable.svg)
 
 Ocre is open source, with the Apache License 2.0. The source code, the releases and the issues are on [GitHub](https://github.com/project-ocre/ocre-runtime).
 
@@ -26,7 +26,7 @@ With Ocre, the firmware has the drivers and Ocre, and each application is a cont
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
 - **Develop on your computer.** The container that you tested on Linux is the one that runs on the device.
 
-On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are the same, such as `ocre run`, `ocre ps` and `ocre pull`. The images have the same format and come from the same registries, but the program in them is WebAssembly, and not one for Linux. [Differences from Docker and Podman](using/DifferencesFromDocker.md) has all the details.
+On Linux, this is also for small systems where Docker needs too much memory or storage. The commands are the same, such as `ocre run`, `ocre ps` and `ocre pull`. The images have the same format and come from the same registries, but the program in them is a WebAssembly file, and not one for Linux. [Differences from Docker and Podman](using/DifferencesFromDocker.md#in-short) has all the details.
 
 ## Using Ocre
 
@@ -39,9 +39,9 @@ For users: install Ocre, configure it, and run containers.
 - [Create and run containers](using/CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it
 - [Images](using/Images.md): their names, how to get them, what they need, and what to do if one is refused
 - [Signed images](using/SignedImages.md): sign an image, and only run what a key of yours has signed
-- [Differences from Docker and Podman](using/DifferencesFromDocker.md): for anyone who knows one of them
 - [Shell over the network](using/RemoteShell.md): SSH, for a device with NuttX or Zephyr
 - [Remote control](using/RemoteControl.md): the `ocre` command on your computer, for the containers of another system
+- [Differences from Docker and Podman](using/DifferencesFromDocker.md): for anyone who knows one of them
 
 ### Operating modes
 
@@ -62,14 +62,18 @@ There are four ways to use Ocre, with the same containers and images. The first 
 
 The first two are also manual pages of the packages, such as `man ocre`.
 
-### Virtual files
+## Virtual File System
 
-With `ocre run -D`, a container gets timers, connections, files, devices and messages as files:
+With `ocre run -D`, a container gets timers, connections, files, devices and messages as files. This is everything about them:
 
 - [Using virtual files](using/vfs/README.md): what they are, a first example, and which drivers there are
 - [Mounting](using/vfs/Mounting.md): paths, options, quotes, errors and security
+- [From ocre:api to virtual files](containers/FromOcreApi.md), for containers that were written for older versions
+- [Virtual files in the library](building/application/VirtualFiles.md): how your application gives them to a container
+- [Writing a driver](building/application/WritingDrivers.md): how your application serves virtual files itself
+- [How virtual files work](how-it-works/VirtualFiles.md) inside, from the program in a container to the driver
 
-### VFS drivers
+### Drivers
 
 One page for each driver, with its options and examples:
 
@@ -95,7 +99,6 @@ For developers of containers: write your own programs for them.
 - [Writing containers](containers/WritingContainers.md): how to compile a program, what it can access, and its limits
 - [Building images](containers/BuildingImages.md): how to make an image of the program, say what it needs, and push it to a registry
 - [Image format](containers/ImageFormat.md): the specification, for anyone who writes other tools
-- [From ocre:api to virtual files](containers/FromOcreApi.md), for containers that were written for older versions
 
 ## Building and integrating
 
@@ -145,8 +148,6 @@ The Pico Plus 2 W and the ESP32-S3-DevKitC-1 work with both systems, so you can 
 - [Configuration for Zephyr](building/application/ZephyrConfiguration.md): the same for Zephyr
 - [Containers that start again](building/application/ContainerLifetime.md), remove themselves, or stay after a restart of the device
 - [Custom runtime engine](building/application/CustomRuntime.md): how to run something that is not WebAssembly
-- [Virtual files in the library](building/application/VirtualFiles.md): how your application gives them to a container
-- [Writing a VFS driver](building/application/WritingDrivers.md): how your application serves virtual files itself
 
 ## How Ocre works
 
@@ -156,7 +157,6 @@ For everybody who wants to know what is inside.
 - [Design](how-it-works/Design.md): the inside of the Ocre Library, and the life of a container in it
 - [Platform](how-it-works/Platform.md): what Ocre needs from the operating system, and how it is done on Linux, NuttX and Zephyr
 - [State information](how-it-works/StateInformation.md): the files that Ocre keeps, and where
-- [Virtual files (VFS)](how-it-works/VirtualFiles.md): how they work inside, from the program in a container to the driver
 - [Control protocol](how-it-works/ControlProtocol.md): the messages between `ocred` and the programs that control the containers, to write a client in another language
 
 ## Contributing

@@ -114,19 +114,6 @@ ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
 
 The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. If there is none after 20 seconds, type `wifi disconnect`, and connect again: after a restart of the board, the router can still have the old connection.
 
-Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
-
-```
-ocre:~$ ocre load http://192.168.1.2:8000/hello.tar
-ocre:~$ ocre run hello:1.0
-```
-
-For this example, start a web server on your computer, in the directory of `hello.tar`:
-
-```sh
-python3 -m http.server 8000
-```
-
 The channels and the power of the radio depend on the country. The default of Zephyr is Australia. Choose yours in the build, for example with `-DCONFIG_WHD_WIFI_COUNTRY=\"WHD_COUNTRY_GERMANY\"`. The names are in `whd_types.h` of `hal_infineon`.
 
 To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
@@ -147,6 +134,21 @@ ocre:~$ ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
 ```
 
 It takes less than a second to connect to each server. `ghcr.io` has two: one for the list of what is in the image, and one for the program. Other registries have a third one, which gives the permission to read it. The download of 150 KB takes about 9 seconds. The [memory](#memory) for it is in the internal RAM.
+
+### Load a file
+
+An [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built can also come from your computer:
+
+```
+ocre:~$ ocre load http://192.168.1.2:8000/hello.tar
+ocre:~$ ocre run hello:1.0
+```
+
+For this example, start a web server on your computer, in the directory of `hello.tar`:
+
+```sh
+python3 -m http.server 8000
+```
 
 ### Save the password
 

@@ -111,19 +111,6 @@ ocre:~$ wifi connect -s "NETWORK" -k 1 -p "PASSWORD"
 
 The board gets its address with DHCP. After some seconds, it is in the output of `net ipv4`. If there is none after 20 seconds, type `wifi disconnect`, and connect again: after a restart of the board, the router can still have the old connection.
 
-Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
-
-```
-ocre:~$ ocre load http://192.168.1.2:8000/hello.tar
-ocre:~$ ocre run hello:1.0
-```
-
-For this example, start a web server on your computer, in the directory of `hello.tar`:
-
-```sh
-python3 -m http.server 8000
-```
-
 If Wi-Fi is lost during `ocre pull` or `ocre load`, the command fails immediately, and nothing is left of the image. Type it again when the board is connected. If the access point disappears, the board connects again when it is back.
 
 To use the shell with the network, and not only with the serial port, start the [SSH server](../../../using/RemoteShell.md#zephyr).
@@ -141,6 +128,21 @@ After you flash it and connect to the network:
 ```
 ocre:~$ ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
 ocre:~$ ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
+```
+
+### Load a file
+
+An [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built can also come from your computer:
+
+```
+ocre:~$ ocre load http://192.168.1.2:8000/hello.tar
+ocre:~$ ocre run hello:1.0
+```
+
+For this example, start a web server on your computer, in the directory of `hello.tar`:
+
+```sh
+python3 -m http.server 8000
 ```
 
 ### Save the password

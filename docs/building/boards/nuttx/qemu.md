@@ -87,13 +87,19 @@ Both programs are in the [examples](../../../using/vfs/drivers/gpio.md#examples)
 
 ## Network
 
-QEMU has its own network, where your computer is `10.0.2.2`. For example, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, from a web server there:
+QEMU has its own network, where your computer is `10.0.2.2`.
+
+It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so images can come from `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
+
+```
+nsh> ocre run ghcr.io/project-ocre/samples/hello-world:0.9
+```
+
+To load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, from a web server on your computer:
 
 ```
 nsh> ocre load http://10.0.2.2:8000/hello.tar
 ```
-
-It can also use the servers in the internet, with their names. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-nuttx) when you build it.
 
 A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests), with `ocre pull --plain-http`.
 

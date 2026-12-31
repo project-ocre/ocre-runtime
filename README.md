@@ -13,9 +13,9 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 **Containers for devices that are too small for Docker.**
 
-Ocre runs your applications as containers on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org). A container is a [WebAssembly](https://webassembly.org) program. It runs on every processor and on every operating system, and can only use what you give to it. Its image is a normal OCI image, so every container registry can store it.
+Ocre runs your applications as containers on Linux, and on microcontrollers with [NuttX](https://nuttx.apache.org) or [Zephyr](https://zephyrproject.org). A container comes from a normal [OCI image](docs/using/Images.md#what-an-image-is), the format of Docker and Podman, so every container registry can store it. The program in the image is one of its files, such as `app.wasm`. It is compiled to [WebAssembly](https://webassembly.org), so the same image runs on every processor and on every operating system. A container can only use what you give to it.
 
-![The same container image runs with Ocre on Linux, NuttX and Zephyr](docs/images/portable.svg)
+![One image from a container registry runs with Ocre on Linux, NuttX and Zephyr. The program, app.wasm, is a file in the image.](docs/images/portable.svg)
 
 If you know Docker, you already know the commands. They are the same on a server, on a Raspberry Pi, and in the shell of a microcontroller:
 
@@ -69,7 +69,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Start again after a failure | ✅ | ✅ | ✅ |
 | Start when the system starts | ✅ [docs](docs/using/cli/ocre.md#start-at-boot) | ✅ [docs](docs/using/modes/monolithic.md#after-a-restart) | ✅ [docs](docs/building/samples/firmware.md#after-a-restart-of-the-device) |
 | Remove in the background when it ends (`-d --rm`) | ✅ | ✅ | ✅ |
-| Images compiled ahead of time ([AOT](docs/containers/WritingContainers.md#aot-images)) | ✅ | Not tested | ✅ |
+| Programs compiled ahead of time ([AOT](docs/containers/WritingContainers.md#aot-images)) | ✅ | Not tested | ✅ |
 | Each one is a | Process (a thread with the library) | Thread | Thread |
 | **What a container can use** | | | |
 | Files, mounts and named volumes | ✅ | ✅ | ✅ |
@@ -93,11 +93,11 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | Manual pages (`man ocre`) | ✅ | No | No |
 | **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |
 
-[^aot]: Except for an image that is compiled ahead of time, while it only calculates. Check [AOT images](docs/containers/WritingContainers.md#aot-images).
+[^aot]: Except for a program that is compiled ahead of time, while it only calculates. Check [AOT images](docs/containers/WritingContainers.md#aot-images).
 
 [^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample does not enable.
 
-Images are built, pushed and pulled as for Docker and Podman, but the program in them must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromDocker.md) are on one page.
+Images are built, pushed and pulled as for Docker and Podman, and can have other files next to the program. But the program must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromDocker.md) are on one page.
 
 ## Try it
 
@@ -158,9 +158,10 @@ These boards are supported. Others can work too: check how to add one for [NuttX
 
 ## Documentation
 
-The [documentation](docs/README.md) has everything else, in one group for each kind of reader:
+The [documentation](docs/README.md) has everything else, in these groups:
 
 - **[Using Ocre](docs/README.md#using-ocre)**: install it and run containers, with [all the commands](docs/using/cli/ocre.md)
+- **[Virtual File System](docs/README.md#virtual-file-system)**: [files for timers, connections, pins and messages](docs/using/vfs/README.md), with a page for each driver
 - **[Developing containers](docs/README.md#developing-containers)**: [what a container can do](docs/containers/WritingContainers.md), and its limits
 - **[Building and integrating](docs/README.md#building-and-integrating)**: build Ocre, and use it in your [Linux application](docs/building/application/CustomLinuxApplication.md), or in your firmware with [NuttX](docs/building/application/CustomNuttxApplication.md) or [Zephyr](docs/building/application/CustomZephyrApplication.md)
 - **[How Ocre works](docs/README.md#how-ocre-works)**: its [architecture](docs/how-it-works/Architecture.md) and design

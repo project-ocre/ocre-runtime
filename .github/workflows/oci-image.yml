@@ -137,7 +137,7 @@ jobs:
           fi
           docker buildx imagetools create -t "$IMAGE:$VERSION" "$@" \
             --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --annotation "index:org.opencontainers.image.description=WebAssembly containers for small devices" \
+            --annotation "index:org.opencontainers.image.description=Containers for small devices" \
             --annotation "index:org.opencontainers.image.version=$VERSION" \
             "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
           docker buildx imagetools inspect "$IMAGE:$VERSION"

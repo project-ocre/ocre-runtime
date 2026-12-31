@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Devcontainers
 
-A devcontainer has all the tools to build Ocre and the samples, also the ones to compile containers. So you do not have to install them on your computer. It works in the same way on Linux, macOS and Windows, and only needs Docker.
+A devcontainer has all the tools to build Ocre and the samples, also the ones to compile the programs of containers. So you do not have to install them on your computer. It works in the same way on Linux, macOS and Windows, and only needs Docker.
 
 There are three of them: `linux`, `nuttx` and `zephyr`, one for each system that Ocre can be built for. Their files are in the `.devcontainer` directory. The [documentation of Devcontainers](https://containers.dev/) has more about them in general.
 

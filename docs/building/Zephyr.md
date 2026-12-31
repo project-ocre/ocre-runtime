@@ -35,7 +35,7 @@ sudo apt install --no-install-recommends git cmake ninja-build gperf \
 
 The [32-bit variant of the simulator](boards/zephyr/simulator.md#32-bit-variant) needs one package more.
 
-The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases), to build containers:
+The [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases), to compile the programs of containers:
 
 ```sh
 sudo mkdir -p /opt/wasi-sdk && \

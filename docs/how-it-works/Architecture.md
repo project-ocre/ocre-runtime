@@ -9,18 +9,38 @@ This page is for anyone who wants to understand Ocre before using or changing it
 
 ## The idea
 
-An **image** is a WebAssembly program with its default settings, in the [format of OCI](../containers/ImageFormat.md). A **container** is created from an image, with the choices of the user, such as its arguments and what it can access. A **runtime engine** executes it. All of this is in the **Ocre Library**, which is the same everywhere:
+An **image** is what a registry stores, in the [format of OCI](../containers/ImageFormat.md). It has the program, which is a WebAssembly file such as `app.wasm`, the other files that the program needs, and its default settings. A **container** is created from an image, with the choices of the user, such as its arguments and what it can access:
+
+```mermaid
+flowchart LR
+    subgraph registry [Container registry]
+        subgraph image [OCI image]
+            direction TB
+            wasm[app.wasm] ~~~ files[Other files] ~~~ settings[Settings]
+        end
+    end
+    subgraph device [Device with Ocre]
+        copy[(The same image)]
+        subgraph c1 [Container]
+            p1[app.wasm] ~~~ f1[Other files]
+        end
+        subgraph c2 [Another container]
+            p2[app.wasm] ~~~ f2[Other files]
+        end
+        copy -- ocre create --> c1 & c2
+    end
+    image -- ocre pull --> copy
+```
+
+A **runtime engine** executes the program of a container. It is in the **Ocre Library**, which is the same everywhere:
 
 ```mermaid
 flowchart TB
     subgraph containers [Containers]
         a[Container] ~~~ b[Container] ~~~ c[Container]
     end
-    subgraph library [Ocre Library]
-        engine[Runtime engine] --> platform[Ocre Platform]
-    end
-    containers -- WASI --> engine
-    platform --> linux[Linux] & nuttx[NuttX] & zephyr[Zephyr]
+    containers -- WASI --> library["<b>Ocre Library</b><br>with the runtime engine"]
+    library --> linux[Linux] & nuttx[NuttX] & zephyr[Zephyr]
 ```
 
 A container only knows [WASI](https://wasi.dev), a small standard interface for files, clocks, random numbers and sockets. It does not know on which operating system it runs, so the same image works on all of them.
@@ -62,19 +82,17 @@ Virtual files are how a container gets something that WASI does not have. It doe
 
 ## On a microcontroller
 
-There is one program. It has the drivers, the operating system, the Ocre Library, and usually the shell. This is the same with NuttX and with Zephyr:
+There is one program, the firmware. It has the drivers, the operating system, the Ocre Library, and usually the shell. Each container is a thread of it. This is the same with NuttX and with Zephyr:
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph firmware [Firmware]
-        direction LR
-        console[Shell on the console] & network[Shell over the network] --> cmd[ocre command]
-        cmd -->|requests| server[Server]
-        server --> context[Context]
-        context --> c1[Container, a thread] & c2[Container, a thread]
-        c1 & c2 --> log[Logs in RAM]
+        cmd["The <code>ocre</code> command,<br>in a shell"] -- requests --> server["Server"]
+        server --> c1["Container<br>(a thread)"] & c2["Another container<br>(a thread)"]
+        c1 & c2 --> log["Logs, in RAM"]
     end
-    storage[(Flash, with a file system)] --- context
+    server --- dir[("Working directory, in the flash:<br>images, volumes and settings")]
+    registry[("Container registry")] -- images --> server
 ```
 
 - The images, the volumes and the files of the containers are in a file system in the flash. They are still there after a restart.
@@ -100,19 +118,13 @@ Each container has two processes:
 - Its **supervisor** is very small. It starts the other process, waits until it ends, writes the output to the log, and starts it again if there is a [restart policy](../using/modes/daemonless.md#restart-policy).
 
 ```mermaid
-flowchart LR
-    ocre1[ocre] -- socket --> ocred
-    ocred -- one for each request --> helper[Helper]
-    helper -- socket --> s1 & s2
-    subgraph c1 [A container]
-        s1[Supervisor] --> p1[Process of the container]
-    end
-    subgraph c2 [Another container]
-        s2[Supervisor] --> p2[Process of the container]
-    end
-    dir[("Working directory:<br>images, volumes, and the settings,<br>status and log of each container")]
-    helper --- dir
-    s1 & s2 --- dir
+flowchart TB
+    cmd["The <code>ocre</code> command,<br>in a shell"] -- requests --> server["Daemon <code>ocred</code>,<br>with a helper for each request"]
+    server --> s1[Supervisor] & s2[Supervisor]
+    s1 --> c1["Container<br>(a process)"]
+    s2 --> c2["Another container<br>(a process)"]
+    server --- dir[("Working directory, on the disk:<br>images, volumes, settings and logs")]
+    registry[("Container registry")] -- images --> server
 ```
 
 These are all the processes. `ps -ef` shows the names, and `ps -e`, `top` and `pkill` use the short ones:
@@ -154,7 +166,7 @@ sequenceDiagram
     U->>H: start
     H->>S: start the supervisor
     S->>C: start the process
-    C->>C: load the image, and run it
+    C->>C: load the program of the image, and run it
     C-->>S: output
     S-->>U: output, also to the log
     C-->>S: exit code
