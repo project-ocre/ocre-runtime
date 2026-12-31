@@ -63,6 +63,7 @@ Some corrections are not in the version of NuttX that we use, so they are in `nu
 | `nuttx-rp23xx-ioexpander.patch` | On the Pico Plus 2 W, a container cannot choose if a pin is an input or an output |
 | `nuttx-path-too-long.patch` | If a path is too long, `openat()`, `unlinkat()` and the similar functions use its beginning, which is the path of another file |
 | `nuttx-getopt-plus.patch` | If the value of an option is missing, `ocre` says that the option is invalid |
+| `nuttx-qemu-bss.patch` | Depending on the size of the firmware, [QEMU](../building/boards/nuttx/qemu.md) needs 8 GB of memory |
 | `nuttx-signal-termination.patch` | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
 | `nuttx-mksyscall-parallel.patch` | With `CONFIG_SIG_SYSCALL_DEFER`, `make -j` can stop with "Permission denied" |
 | `nuttx-wrapsymbol-flags.patch` | With `CONFIG_SIG_SYSCALL_DEFER`, NuttX does not build for the ESP32-S3 with Wi-Fi |
