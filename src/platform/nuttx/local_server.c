@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdbool.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
@@ -22,6 +23,13 @@
 #include <ocre/platform/terminal.h>
 
 #define LISTEN_BACKLOG 4
+
+bool ocre_platform_local_is_read(int s)
+{
+	int left = 0;
+
+	return !ioctl(s, FIONWRITE, &left) && !left;
+}
 
 int ocre_platform_local_listen(const char *path)
 {

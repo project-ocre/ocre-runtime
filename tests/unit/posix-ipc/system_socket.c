@@ -140,7 +140,7 @@ static int run_client(const char *path, uid_t user, bool in_group)
 
 		become(user, in_group);
 		struct ocre_error error = {0};
-		int rc = ocre_ipc_call(path, &request, NULL, NULL, &answer, &error);
+		int rc = ocre_ipc_call(path, NULL, &request, NULL, NULL, &answer, &error);
 
 		if (!rc) {
 			const char *version = ocre_ipc_get(&answer, "version");

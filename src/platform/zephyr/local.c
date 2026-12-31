@@ -637,6 +637,23 @@ int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds
 	return 0;
 }
 
+bool ocre_platform_local_is_read(int s)
+{
+	struct end *end = zvfs_get_fd_obj(s, &connection_vtable.fd_vtable, EBADF);
+
+	if (!end) {
+		return false;
+	}
+
+	k_mutex_lock(&end->connection->mutex, K_FOREVER);
+
+	const bool is_read = !end->other->len;
+
+	k_mutex_unlock(&end->connection->mutex);
+
+	return is_read;
+}
+
 static bool write_borrowed(void *arg, const void *data, size_t len)
 {
 	int error = 0;

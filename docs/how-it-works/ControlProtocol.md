@@ -14,8 +14,10 @@ It is the same protocol on both systems. What is different on NuttX is [below](#
 You can try it in a shell of Linux:
 
 ```sh
-printf 'ocre 1 containers\n\n' | nc -U /run/ocre/ocre.sock
+printf 'ocre 1 containers\n\n' | nc -N -U /run/ocre/ocre.sock
 ```
+
+With `-N`, `nc` tells the daemon that there is no other request. Without it, both would wait for the other one.
 
 ## Connection
 
@@ -38,14 +40,28 @@ With `ocred -K`, there is TLS in this connection:
 
 For example, `openssl s_client -tls1_3 -psk_identity NAME -psk KEY` can connect to it. A client that does not use TLS there gets the error `failed`, without encryption.
 
-There is one connection for each request:
+A connection is for one request after the other:
 
-1. The client connects and sends one request.
-2. The daemon sends one answer, and closes the connection.
+1. The client connects and sends a request.
+2. The daemon sends the answer.
+3. The client sends the next request, or closes the connection.
 
-You can shut down your side of the connection after the request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). Only a request with [`streams=inside`](#streams-inside-the-connection) takes something after it.
+Always wait for the complete answer before you send the next request. What comes before that can be lost. To send several requests at the same time, use several connections. Only a request with [`streams=inside`](#streams-inside-the-connection) takes something after it.
 
-With TCP, it is different: do not shut down your side, and close the connection as soon as you have the answer. The side that closes first has to remember the connection for some time, and a small device only has a few of them. If you do not close it, the daemon does it after half a second.
+You can shut down your side of the connection after the last request. But if you close it, you do not want the answer anymore. What happens then is in the [list of requests](#requests). With TCP, do not shut down your side, and close the connection when you do not need it anymore. The side that closes first has to remember the connection for some time, and a small device only has a few of them.
+
+### When the daemon closes the connection
+
+There is no limit for how long you keep a connection without a request. But the daemon can close it at any time between two requests: when it ends, or when somebody else needs the [place](#limits). Then it usually closes the one that had no request for the longest time. If you need more than a second to read an answer, it can also be yours. You still get all of an answer that you have not read yet when the daemon closes the connection, but then maybe only the end of the connection. On Linux, it can also be a new connection whose first request is on the way. Before that, the daemon sends an answer that nobody has asked for:
+
+```text
+ocre 1 error closing
+
+```
+
+If you get this, the daemon did not read your last request, also if you have already sent it. So connect again, and send it again. If this happens several times in a row, stop: `ocre` tries it 5 times. With [`streams=inside`](#streams-inside-the-connection), this can also be the second answer, if the daemon ends. Then only send the request again if you still have the whole input. If the connection ends without this answer, do not send the request again by yourself, because the daemon could have done it.
+
+The daemon also closes the connection after an answer with the error `malformed`, `version`, `unknown_request`, `unknown_field`, `too_large` or `busy`, because it did not read everything that you have sent. In TCP connections, it first gives you half a second to do it.
 
 There are no passwords. On Linux, the permissions of the socket decide who can connect: the user of the daemon, root, and the group of `ocred -G`. Whoever can connect can run containers, and mount directories with the permissions of the daemon.
 
@@ -203,8 +219,8 @@ A client that cannot send file descriptors, for example because the connection i
 1. The client sends the request.
 2. The daemon answers `ok`. This `ok` only means that the request is accepted. An error is already the answer, and nothing follows it.
 3. Both sides send blocks.
-4. The daemon sends the answer to the request, which has the same format as always.
-5. The client closes the connection.
+4. The daemon sends the answer to the request, which has the same format as always. After it, the daemon sends no blocks.
+5. The client can send the next request. If the daemon still gets blocks for the last one before it, it ignores them. But finish the block that you have begun.
 
 A block is a line that ends with a line feed. After `data`, the bytes follow, without anything at their end. `STREAM` is 0 for the standard input, 1 for the output, and 2 for the error.
 
@@ -265,6 +281,7 @@ message=There is no local image 'other:1.0'. To download one, give the full name
 | `unknown_field`   | The same, for a field                                                 |
 | `too_large`       | The request is larger than the limit                                  |
 | `busy`            | Too many requests are waiting, or too many clients are attached to the container |
+| `closing`         | The daemon closes the connection, and did not read a request. [Connect again](#when-the-daemon-closes-the-connection) |
 | `not_found`       | There is no such container, image or volume                           |
 | `exists`          | There is already a container or an image with this name               |
 | `in_use`          | The container is running, or a container uses the image or the volume |
@@ -278,12 +295,14 @@ message=There is no local image 'other:1.0'. To download one, give the full name
 | Size of a request                                  | 65535 bytes                                     | 4096 bytes |
 | Size of an answer                                  | None                                            | None |
 | Time to send the request, and to read the answer   | 10 seconds each                                 | 10 seconds each |
-| Requests at the same time                          | 1024, and half of them can wait for a container | `CONFIG_OCRE_MAX_COMMANDS`, which is 8, and all of them can wait |
+| Connections                                        | 1024                                            | `CONFIG_OCRE_MAX_COMMANDS`, which is 8 |
+| TCP connections                                    | 64, which are a part of the 1024                | `CONFIG_OCRE_REMOTE_MAX_CLIENTS`, which is 2. While one has a request, it also needs one of the others |
+| Requests at the same time                          | One for each connection, but only 512 can wait for a container | One for each connection |
 | Clients that are attached to a container           | 16                                              | None of its own |
 
-There is no limit for how long a request waits.
+There is no limit for how long a request waits. A connection that had a request before does not keep others away: if all the places are taken, the daemon [closes it](#when-the-daemon-closes-the-connection). A new connection keeps its place until its first request, but only for the time below.
 
-If the request takes longer than 10 seconds to arrive, the daemon closes the connection without an answer. If it is too large, the daemon answers before it has read all of it. So the client can get an error while it sends, and can still read the answer `too_large`.
+If the request takes longer than 10 seconds to arrive, the daemon closes the connection without an answer. For the first request of a TCP connection, and on NuttX for the first one of each connection, this time begins when you connect. With a key, there are 5 seconds for the encryption, and the 10 seconds begin after it. Otherwise, the time begins with the first byte. If it is too large, the daemon answers before it has read all of it. So the client can get an error while it sends, and can still read the answer `too_large`.
 
 ## How it can grow
 
@@ -295,7 +314,7 @@ The containers that run keep their supervisor when `ocred` is updated. So if the
 
 ## Example
 
-`ocre run -n web ghcr.io/user/server:1.0 --port 80` sends three requests, if the image is here:
+`ocre run -n web ghcr.io/user/server:1.0 --port 80` sends three requests on one connection, if the image is here:
 
 ```text
 client  ocre 1 images
@@ -339,7 +358,7 @@ client  ocre 1 logs                   with 3 file descriptors
 client  closes the connection
 ```
 
-A client in Python:
+A client in Python, with a connection for each request:
 
 ```python
 import socket

@@ -133,7 +133,7 @@ These are all the processes. `ps -ef` shows the names, and `ps -e`, `top` and `p
 |---|---|---|---|
 | Daemon | One | Its command line, such as `ocred -w /var/lib/ocre` | `ocred` |
 | Helper | One for each request that is not finished, such as the one of `ocre run` without `-d` | `ocred: request start web` | `ocred-request` |
-| Remote connection | One for each client over the network | `ocred: remote 192.168.1.5` | `ocred-remote` |
+| Remote connection | One for each client over the network, while it is connected | `ocred: remote 192.168.1.5` | `ocred-remote` |
 | Supervisor | One for each container that runs | `ocre: supervisor web` | `ocre-supervisor` |
 | Process of the container | One for each container that runs | `ocre: container web (ghcr.io/user/hello:1.0)` | `ocre-container` |
 
@@ -145,7 +145,9 @@ The daemon could do the work of the helpers itself, but a process for each reque
 - If a request crashes, for example because of an image that is not valid, only this request fails.
 - The daemon has a single thread. So it can create the supervisors safely with `fork()`, which only copies the thread that calls it.
 - Without the daemon, `ocre` runs the same code.
-- The daemon can be stopped or updated while a client still waits for a container.
+- When the daemon is stopped, the containers are stopped too, and the helpers still tell their clients how they have ended.
+
+A client keeps its connection for all its requests, and the daemon waits for the next one. So `ocre run` only connects once, which makes [remote control](../using/RemoteControl.md) faster.
 
 There is no other process that knows everything. What Ocre knows about a container is in the files of its directory, and in its supervisor while it runs. So if the daemon crashes, the containers keep running, and the next daemon controls them.
 

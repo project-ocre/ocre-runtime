@@ -33,13 +33,19 @@
  */
 #define COLLECT_MS	  10
 
-/* After the answer, the client should close the connection first. The end that does this has to remember the connection
- * for some time, and a small device only has a few of them. If the client does not do it, we begin.
+/* The client should close the connection first. The end that does this has to remember the connection for some time,
+ * and a small device only has a few of them. If the client does not do it after the last answer, we begin.
  */
 #define FINISH_TIMEOUT_MS 500
 
 /* How long the client can take to close the connection after we did */
 #define CLOSE_TIMEOUT_MS  2000
+
+/* The same if we do not want another request. The client normally does nothing then, so it does not close the
+ * connection, and somebody else is waiting for the place. It is only for a request that is on the way: on a connection
+ * that is closed completely, the client could lose the message that we did not read it.
+ */
+#define REFUSE_TIMEOUT_MS 300
 
 /* How long the server can take to end its work after the client is gone. A container that goes on keeps the files, so
  * there has to be a limit.
@@ -56,17 +62,27 @@ struct ocre_bridge {
 		RECEIVING, /* The request */
 		WAITING,   /* The server does what the client wants, and there can be streams */
 		ANSWERING, /* The answer of the server goes to the client */
-		FINISHED,  /* The answer was sent, and the client should close the connection */
+		FINISHED,  /* The last answer was sent, and the client should close the connection */
 		CLOSING,   /* We have closed our end, but the client maybe did not read everything yet */
 		LEAVING,   /* The client is gone, and the server knows it, but still uses the files */
 	} state;
 
 	int local; /* The connection to the server. Negative if there is none. */
 
+	bool single;	    /* Only one request */
+	bool ending;	    /* No more requests, after the current one */
+	bool closing;	    /* The answer is that we close the connection */
+	bool keep;	    /* Another request can follow after this answer */
+	bool served;	    /* There was a request */
+	bool asked;	    /* The server got one */
+	int64_t idle_since; /* INT64_MAX if it is not idle */
+
 	/* If the server cannot be asked, this is the answer. Otherwise NULL. */
 	char *answer;
 	size_t answer_len;
 	size_t answer_sent;
+
+	char answer_end[2]; /* The last bytes of any answer. If it is complete, this is the empty line. */
 
 	struct ocre_ipc_channel channel;
 };
@@ -86,11 +102,20 @@ static int make_non_blocking(int fd)
 	return flags < 0 ? -1 : fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
-static void start_answering(struct ocre_bridge *bridge, int64_t now)
+static void start_answering(struct ocre_bridge *bridge, bool keep, int64_t now)
 {
-	ocre_ipc_channel_start(&bridge->channel, NULL, false);
+	if (keep) {
+		ocre_ipc_channel_finish(&bridge->channel);
+	} else {
+		/* Do not even look at what comes */
+
+		ocre_ipc_channel_start(&bridge->channel, NULL, false);
+	}
+
+	bridge->keep = keep;
 	bridge->state = ANSWERING;
 	bridge->deadline = now + CLIENT_TIMEOUT_MS;
+	memset(bridge->answer_end, 0, sizeof(bridge->answer_end));
 }
 
 /* Answer without the server. The message is the answer. */
@@ -98,8 +123,19 @@ static void refuse(struct ocre_bridge *bridge, const struct ocre_ipc_message *an
 {
 	/* If there is no memory, the connection is closed without an answer */
 
+	start_answering(bridge, !ocre_ipc_is_last(answer->error), now);
+	bridge->answer_sent = 0;
 	ocre_ipc_encode(answer, true, &bridge->answer, &bridge->answer_len);
-	start_answering(bridge, now);
+}
+
+/* The client did not send a request, or we did not read it. So it can send it again, on another connection. */
+static void refuse_next(struct ocre_bridge *bridge, int64_t now)
+{
+	const struct ocre_ipc_message answer = {.error = OCRE_IPC_ERROR_CLOSING};
+
+	refuse(bridge, &answer, now);
+	bridge->closing = true;
+	bridge->idle_since = INT64_MAX;
 }
 
 static void refuse_with(struct ocre_bridge *bridge, enum ocre_ipc_error error, const char *text, int64_t now)
@@ -163,8 +199,9 @@ static int open_files(const struct ocre_bridge *bridge, const struct ocre_ipc_me
 	return 0;
 }
 
-/* Ask the server. On failure, there is a reason for the user. */
-static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ipc_message *request, const int *files)
+/* Ask the server. On failure, there is a reason for the user. If nothing was sent, "asked" does not change. */
+static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ipc_message *request, const int *files,
+				bool *asked)
 {
 	char *data = NULL;
 	size_t len;
@@ -181,7 +218,11 @@ static const char *send_request(struct ocre_bridge *bridge, const struct ocre_ip
 		return "Not enough memory for the request";
 	}
 
-	bridge->local = bridge->ops->connect(bridge->ops->arg);
+	if (bridge->local < 0) {
+		bridge->local = bridge->ops->connect(bridge->ops->arg);
+	}
+
+	*asked = true;
 
 	/* If it was closed, there can still be an answer with the reason, such as too many commands */
 
@@ -226,8 +267,11 @@ static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *req
 	int theirs[OCRE_IPC_STDIO_COUNT] = {-1, -1, -1};
 	const bool has_streams = ocre_ipc_get(request, "streams");
 	const char *reason = NULL;
+	bool asked = false;
 
 	bridge->state = WAITING;
+	bridge->served = true;
+	bridge->idle_since = INT64_MAX;
 
 	if (has_streams && (ocre_ipc_get(request, "direct_stdin") || ocre_ipc_get(request, "direct_stdout") ||
 			    ocre_ipc_get(request, "direct_stderr"))) {
@@ -246,7 +290,8 @@ static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *req
 		reason = "Failed to create a pipe";
 	}
 
-	reason = reason ? reason : send_request(bridge, request, has_streams ? theirs : NULL);
+	reason = reason ? reason : send_request(bridge, request, has_streams ? theirs : NULL, &asked);
+	bridge->asked = bridge->asked || asked;
 
 	/* The server has its own copies. Without this, we would never know that it has closed them. */
 
@@ -263,7 +308,12 @@ static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *req
 			close_fd(&files[i]);
 		}
 
-		close_fd(&bridge->local);
+		/* The server must not go on with a request that has failed for the client */
+
+		if (asked || !bridge->ops->keeps_server) {
+			close_fd(&bridge->local);
+		}
+
 		refuse_with(bridge, OCRE_IPC_ERROR_FAILED, reason, now);
 	} else if (has_streams) {
 		/* Nothing was sent before this, so there is enough space */
@@ -275,6 +325,15 @@ static void begin(struct ocre_bridge *bridge, const struct ocre_ipc_message *req
 static void handle_request(struct ocre_bridge *bridge, int64_t now)
 {
 	struct ocre_ipc_message request;
+
+	const bool is_allowed = !bridge->ops->is_allowed || bridge->ops->is_allowed(bridge->ops->arg);
+
+	if (bridge->served && (bridge->ending || !is_allowed)) {
+		/* On another connection, it gets the reason. If we are ending, it had begun before that. */
+
+		refuse_next(bridge, now);
+		return;
+	}
 
 	if (ocre_ipc_decode(bridge->channel.message, bridge->channel.message_len, false, &request)) {
 		/* What we got is the answer */
@@ -342,10 +401,18 @@ struct ocre_bridge *ocre_bridge_create(const struct ocre_bridge_ops *ops, int so
 
 	bridge->ops = ops;
 	bridge->local = -1;
+	bridge->single = request;
+	bridge->idle_since = INT64_MAX;
 	bridge->state = tls ? CHECKING : RECEIVING;
 	bridge->deadline = now + (tls ? KEY_TIMEOUT_MS : CLIENT_TIMEOUT_MS);
 
 	ocre_ipc_channel_open(&bridge->channel, socket, tls, OCRE_IPC_REQUEST_MAX);
+
+	if (ops->keeps_server) {
+		/* From the beginning, so we also see when it ends */
+
+		bridge->local = ops->connect(ops->arg);
+	}
 
 	if (request) {
 		begin(bridge, request, now);
@@ -394,12 +461,23 @@ int64_t ocre_bridge_get_events(struct ocre_bridge *bridge, struct pollfd pfds[OC
 	/* The answer has to wait until the client has all the output, and until there is space for it */
 
 	const bool is_read = (bridge->state == WAITING && !bridge->channel.draining) ||
-			     (bridge->state == ANSWERING && !bridge->channel.out_len);
+			     (bridge->state == ANSWERING && !bridge->channel.out_len && !bridge->answer);
 
-	pfds[OCRE_IPC_CHANNEL_PFDS] = (struct pollfd){.fd = is_read ? bridge->local : -1, .events = POLLIN};
+	/* Between two requests, this only tells that the server has ended */
 
-	if (bridge->state == ANSWERING && bridge->local < 0 && !bridge->channel.out_len) {
+	pfds[OCRE_IPC_CHANNEL_PFDS] = (struct pollfd){
+		.fd = is_read || bridge->state == RECEIVING ? bridge->local : -1,
+		.events = POLLIN,
+	};
+
+	if (bridge->state == ANSWERING && (bridge->answer || bridge->local < 0) && !bridge->channel.out_len) {
 		/* The answer is ours, so there is nothing to wait for */
+
+		return 0;
+	}
+
+	if (bridge->state == RECEIVING && bridge->channel.has_message) {
+		/* The client did not wait for the end of the last answer */
 
 		return 0;
 	}
@@ -411,18 +489,38 @@ int64_t ocre_bridge_get_events(struct ocre_bridge *bridge, struct pollfd pfds[OC
 	return bridge->deadline;
 }
 
+/* An empty line is only at the end of a message */
+static bool is_complete(const struct ocre_bridge *bridge)
+{
+	return !memcmp(bridge->answer_end, "\n\n", 2);
+}
+
+static void send_answer(struct ocre_bridge *bridge, const char *data, size_t len)
+{
+	/* This is only called if nothing else has to be sent, so there is always space for something */
+
+	const size_t count = ocre_ipc_channel_send(&bridge->channel, data, len);
+
+	for (size_t i = count > 2 ? count - 2 : 0; i < count; i++) {
+		bridge->answer_end[0] = bridge->answer_end[1];
+		bridge->answer_end[1] = data[i];
+	}
+
+	bridge->answer_sent += count;
+}
+
 /* Give the next part of the answer to the client. Returns false after the last one. */
 static bool copy_answer(struct ocre_bridge *bridge)
 {
 	char data[512];
 
+	if (is_complete(bridge)) {
+		return false;
+	}
+
 	if (bridge->answer) {
-		const size_t left = bridge->answer_len - bridge->answer_sent;
-
-		bridge->answer_sent +=
-			ocre_ipc_channel_send(&bridge->channel, bridge->answer + bridge->answer_sent, left);
-
-		return left;
+		send_answer(bridge, bridge->answer + bridge->answer_sent, bridge->answer_len - bridge->answer_sent);
+		return true;
 	}
 
 	ssize_t n = bridge->local < 0 ? 0 : recv(bridge->local, data, sizeof(data), MSG_DONTWAIT);
@@ -435,11 +533,80 @@ static bool copy_answer(struct ocre_bridge *bridge)
 		return false;
 	}
 
-	/* This is only called if nothing else has to be sent, so there is enough space */
-
-	ocre_ipc_channel_send(&bridge->channel, data, n);
+	send_answer(bridge, data, n);
 
 	return true;
+}
+
+/* The client has the answer, or all that there is of it */
+static void finish_answer(struct ocre_bridge *bridge, int64_t now)
+{
+	const bool complete = is_complete(bridge);
+
+	free(bridge->answer);
+	bridge->answer = NULL;
+
+	if (!complete || !bridge->ops->keeps_server) {
+		close_fd(&bridge->local);
+	}
+
+	if (bridge->closing) {
+		/* The client maybe waits for nothing now, so it would not close the connection */
+
+		ocre_ipc_channel_shutdown(&bridge->channel);
+		bridge->state = CLOSING;
+		bridge->deadline = now + REFUSE_TIMEOUT_MS;
+	} else if (!complete || !bridge->keep) {
+		bridge->state = FINISHED;
+		bridge->deadline = now + FINISH_TIMEOUT_MS;
+	} else if (bridge->single || (bridge->ops->keeps_server && (bridge->local < 0 || !bridge->asked))) {
+		/* Without any request, the server would not know that the client is idle now, and that it can give its
+		 * place to somebody else.
+		 */
+
+		refuse_next(bridge, now);
+	} else {
+		bridge->state = RECEIVING;
+		bridge->deadline = now + CLIENT_TIMEOUT_MS;
+	}
+}
+
+/* After an answer, the client has as much time as it wants to begin with the next request */
+static void check_idle(struct ocre_bridge *bridge, int64_t now)
+{
+	if (ocre_ipc_channel_is_receiving(&bridge->channel)) {
+		if (bridge->idle_since != INT64_MAX) {
+			bridge->idle_since = INT64_MAX;
+			bridge->deadline = now + CLIENT_TIMEOUT_MS;
+		}
+
+		return;
+	}
+
+	if (bridge->idle_since == INT64_MAX) {
+		bridge->idle_since = now;
+		bridge->deadline = INT64_MAX;
+	}
+
+	if (bridge->ending) {
+		refuse_next(bridge, now);
+	}
+}
+
+int64_t ocre_bridge_get_idle_since(const struct ocre_bridge *bridge)
+{
+	return bridge->idle_since;
+}
+
+bool ocre_bridge_end(struct ocre_bridge *bridge, int64_t now)
+{
+	bridge->ending = true;
+
+	if (bridge->idle_since != INT64_MAX) {
+		refuse_next(bridge, now);
+	}
+
+	return bridge->served;
 }
 
 bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCRE_BRIDGE_PFDS], int64_t now)
@@ -472,7 +639,8 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		}
 	}
 
-	if (rc && channel->tls && (bridge->state == ANSWERING || bridge->state == FINISHED)) {
+	if (rc && channel->tls &&
+	    (bridge->state == ANSWERING || bridge->state == FINISHED || bridge->idle_since != INT64_MAX)) {
 		/* The client has closed the encryption, but the end of the connection itself comes after that. Wait for
 		 * it, or we would still be the first one.
 		 */
@@ -480,7 +648,9 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		ocre_platform_tls_close(channel->tls);
 		channel->tls = NULL;
 		channel->out_len = 0;
+		ocre_ipc_channel_start(channel, NULL, false);
 		close_fd(&bridge->local);
+		bridge->idle_since = INT64_MAX;
 		bridge->state = FINISHED;
 		bridge->deadline = now + FINISH_TIMEOUT_MS;
 		return true;
@@ -507,7 +677,10 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		return false;
 	}
 
-	if (bridge->state == RECEIVING && channel->has_message) {
+	if (bridge->state == RECEIVING && pfds[OCRE_IPC_CHANNEL_PFDS].revents) {
+		close_fd(&bridge->local);
+		refuse_next(bridge, now);
+	} else if (bridge->state == RECEIVING && channel->has_message) {
 		handle_request(bridge, now);
 	}
 
@@ -522,7 +695,7 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 
 	if (bridge->state == WAITING && (pfds[OCRE_IPC_CHANNEL_PFDS].revents || channel->draining) &&
 	    ocre_ipc_channel_drain(channel)) {
-		start_answering(bridge, now);
+		start_answering(bridge, true, now);
 	}
 
 	if (bridge->state == ANSWERING) {
@@ -531,9 +704,12 @@ bool ocre_bridge_handle(struct ocre_bridge *bridge, const struct pollfd pfds[OCR
 		}
 
 		if (!channel->out_len && !copy_answer(bridge)) {
-			bridge->state = FINISHED;
-			bridge->deadline = now + FINISH_TIMEOUT_MS;
+			finish_answer(bridge, now);
 		}
+	}
+
+	if (bridge->state == RECEIVING && bridge->served) {
+		check_idle(bridge, now);
 	}
 
 	return true;

@@ -68,11 +68,24 @@ static void close_file(const struct ocre_ipc_channel *channel, struct ocre_ipc_s
 	stream->len = 0;
 }
 
-static void close_streams(struct ocre_ipc_channel *channel)
+/* The other end does not know yet that there is nothing to copy anymore. So it is still known what it can send. */
+static void end_streams(struct ocre_ipc_channel *channel)
 {
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		close_file(channel, &channel->streams[i]);
-		free(channel->streams[i].data);
+		struct ocre_ipc_stream *stream = &channel->streams[i];
+
+		close_file(channel, stream);
+		free(stream->data);
+		stream->data = NULL;
+		stream->send_end = false;
+	}
+}
+
+static void close_streams(struct ocre_ipc_channel *channel)
+{
+	end_streams(channel);
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
 		channel->streams[i] = (struct ocre_ipc_stream){.fd = -1};
 	}
 }
@@ -261,9 +274,9 @@ static int receive_line(struct ocre_ipc_channel *channel)
 		complete = c == '\n';
 		channel->line[channel->line_len++] = complete ? '\0' : c;
 
-		if (channel->is_client && channel->line_len == strlen(MAGIC) &&
+		if ((channel->is_client || channel->finished) && channel->line_len == strlen(MAGIC) &&
 		    !memcmp(channel->line, MAGIC, strlen(MAGIC))) {
-			/* This is the answer, so there are no more blocks */
+			/* This is the answer, or the next request, so there are no more blocks */
 
 			consume(channel->in, &channel->in_len, used);
 			channel->line_len = 0;
@@ -336,6 +349,7 @@ int ocre_ipc_channel_start(struct ocre_ipc_channel *channel, const int files[OCR
 	close_streams(channel);
 
 	channel->has_message = false;
+	channel->finished = false;
 	channel->is_client = is_client;
 	channel->state = OCRE_IPC_CHANNEL_IGNORE;
 
@@ -368,6 +382,33 @@ int ocre_ipc_channel_start(struct ocre_ipc_channel *channel, const int files[OCR
 	return 0;
 }
 
+void ocre_ipc_channel_finish(struct ocre_ipc_channel *channel)
+{
+	end_streams(channel);
+
+	/* A connection can wait for a long time for the next message */
+
+	free(channel->message);
+	channel->message = NULL;
+	channel->message_size = 0;
+	channel->message_len = 0;
+	channel->has_message = false;
+	channel->draining = false;
+	channel->collecting = false;
+	channel->read_little = false;
+	channel->write_error = 0;
+	channel->finished = true;
+
+	if (channel->state != OCRE_IPC_CHANNEL_BLOCKS) {
+		channel->state = OCRE_IPC_CHANNEL_MESSAGE;
+	}
+}
+
+bool ocre_ipc_channel_is_receiving(const struct ocre_ipc_channel *channel)
+{
+	return channel->message_len || channel->line_len || channel->block_left || channel->in_len;
+}
+
 /* How much of a stream still fits, next to all the lines that could be needed */
 static size_t get_room(const struct ocre_ipc_channel *channel)
 {
@@ -378,17 +419,19 @@ static size_t get_room(const struct ocre_ipc_channel *channel)
 
 void ocre_ipc_channel_get_events(const struct ocre_ipc_channel *channel, struct pollfd pfds[OCRE_IPC_CHANNEL_PFDS])
 {
-	/* After a message, the other end does not send anything before we go on. The client still has to write what
-	 * came before it, and the daemon could already have closed the connection.
+	/* After a message, the other end should not send anything before we go on. The client still has to write what
+	 * came before it, and the daemon could already have closed the connection. For the daemon, it can be the next
+	 * request, before the client has the complete answer to the last one.
 	 */
 
+	const bool paused = channel->state == OCRE_IPC_CHANNEL_PAUSED;
 	const bool wants_write = channel->tls_status == OCRE_PLATFORM_TLS_READY
 					 ? channel->out_len
 					 : channel->tls_status == OCRE_PLATFORM_TLS_WANT_WRITE;
 
 	pfds[0] = (struct pollfd){
-		.fd = channel->state == OCRE_IPC_CHANNEL_PAUSED ? -1 : channel->socket,
-		.events = wants_write ? POLLIN | POLLOUT : POLLIN,
+		.fd = paused && (channel->is_client || !wants_write) ? -1 : channel->socket,
+		.events = (paused ? 0 : POLLIN) | (wants_write ? POLLOUT : 0),
 	};
 
 	/* poll() always tells if the other end of a pipe is closed. This is only interesting for the files that we

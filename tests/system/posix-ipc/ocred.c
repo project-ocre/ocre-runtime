@@ -13,6 +13,7 @@
 #include <grp.h>
 #include <pty.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -91,26 +92,44 @@ static int raw_connect(void)
 	return s;
 }
 
-/* Receive an answer and close the socket */
-static struct ocre_ipc_message raw_answer(int s)
+static void assert_end_of_connection(int s)
+{
+	char byte;
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, recv(s, &byte, 1, 0), "The daemon did not close the connection");
+}
+
+/* Receive an answer. The socket stays open. */
+static struct ocre_ipc_message raw_next_answer(int s)
 {
 	static char buffer[65536];
 	size_t received = 0;
 	struct ocre_ipc_message answer;
 
-	/* The daemon should close it after the answer */
-
-	for (;;) {
+	while (!ocre_ipc_find_end(buffer, received)) {
 		ssize_t n = recv(s, buffer + received, sizeof(buffer) - received, 0);
-		TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, n, "No answer");
-		if (n == 0) {
-			break;
-		}
+		TEST_ASSERT_GREATER_THAN_INT_MESSAGE(0, n, "No answer");
 		received += n;
 	}
 
-	close(s);
+	TEST_ASSERT_EQUAL_size_t_MESSAGE(ocre_ipc_find_end(buffer, received), received, "There is more after it");
 	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_decode(buffer, received, true, &answer));
+
+	return answer;
+}
+
+/* Receive an answer and close the socket */
+static struct ocre_ipc_message raw_answer(int s)
+{
+	struct ocre_ipc_message answer = raw_next_answer(s);
+
+	/* After some errors, the daemon does not know where the next request would begin */
+
+	if (ocre_ipc_is_last(answer.error)) {
+		assert_end_of_connection(s);
+	}
+
+	close(s);
 
 	return answer;
 }
@@ -591,6 +610,289 @@ void test_idle_client(void)
 	close(incomplete);
 }
 
+/* Send one more request on a connection */
+static void raw_send(int s, const char *text)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(s, text, strlen(text), NULL, 0));
+}
+
+static void assert_next(int s, const char *text, enum ocre_ipc_error error)
+{
+	raw_send(s, text);
+
+	struct ocre_ipc_message answer = raw_next_answer(s);
+
+	TEST_ASSERT_EQUAL_MESSAGE(error, answer.error, text);
+	ocre_ipc_clear(&answer);
+}
+
+static void test_many_requests_on_a_connection(void)
+{
+	const int s = raw_connect();
+
+	assert_next(s, "ocre 1 create\nid=a\nimage=return1\n\n", OCRE_IPC_OK);
+	assert_next(s, "ocre 1 create\nid=a\nimage=return1\n\n", OCRE_IPC_ERROR_EXISTS);
+	assert_next(s, "ocre 1 pause\nid=a\n\n", OCRE_IPC_ERROR_NOT_RUNNING);
+
+	/* A request in several parts, and one with files */
+
+	raw_send(s, "ocre 1 cont");
+	usleep(50000);
+	assert_next(s, "ainers\n\n", OCRE_IPC_OK);
+
+	static const char start[] = "ocre 1 start\nid=a\n\n";
+	const int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+	const int fds[OCRE_IPC_STDIO_COUNT] = {null, null, null};
+
+	for (int i = 0; i < 3; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(s, start, strlen(start), fds, OCRE_IPC_STDIO_COUNT));
+
+		struct ocre_ipc_message answer = raw_next_answer(s);
+
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+		TEST_ASSERT_EQUAL_STRING("1", ocre_ipc_get(&answer, "exit_code"));
+		ocre_ipc_clear(&answer);
+	}
+
+	close(null);
+	assert_next(s, "ocre 1 wait\nid=a\n\n", OCRE_IPC_OK);
+	assert_next(s, "ocre 1 remove\nid=a\n\n", OCRE_IPC_OK);
+
+	/* It can shut down its side after the last one */
+
+	raw_send(s, "ocre 1 info\n\n");
+	TEST_ASSERT_EQUAL_INT(0, shutdown(s, SHUT_WR));
+	assert_error(s, OCRE_IPC_OK);
+
+	const int other = raw_connect();
+
+	assert_next(other, "ocre 1 info\n\n", OCRE_IPC_OK);
+	assert_next(other, "ocre 1 nothing\n\n", OCRE_IPC_ERROR_UNKNOWN_REQUEST);
+	assert_end_of_connection(other);
+	close(other);
+}
+
+/* All the places are taken, but not all of them by somebody who does something. The daemon has 1024. */
+static int count_daemon_children(void)
+{
+	char command[64];
+	char output[64];
+
+	snprintf(command, sizeof(command), "pgrep -c -P %d", (int)daemon_pid);
+	run(command, output, sizeof(output));
+
+	return atoi(output);
+}
+
+/* The daemon knows that a request has ended when its process has ended, which is after the answer */
+static void wait_for_daemon_children(int count)
+{
+	for (int i = 0; i < POLL_COUNT && count_daemon_children() != count; i++) {
+		usleep(POLL_INTERVAL_US);
+	}
+
+	TEST_ASSERT_EQUAL_INT(count, count_daemon_children());
+}
+
+/* The process of the request has started, and has ended */
+static void wait_for_answer_and_daemon_children(int s, int count)
+{
+	struct pollfd pfd = {.fd = s, .events = POLLIN};
+
+	TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 10000));
+	wait_for_daemon_children(count);
+}
+
+static void test_idle_clients_make_place(void)
+{
+	static int silent[1024];
+	struct rlimit limit;
+
+	/* We need more than the daemon, which has the same limit */
+
+	TEST_ASSERT_EQUAL_INT(0, getrlimit(RLIMIT_NOFILE, &limit));
+
+	if (limit.rlim_cur < 2048) {
+		TEST_IGNORE_MESSAGE("This needs 2048 open files. Check the hard limit with: ulimit -Hn");
+	}
+
+	const int waiting = raw_connect();
+	const int unread = raw_connect();
+	const int first = raw_connect();
+	const int second = raw_connect();
+	struct ocre_container *container = start_sleep("id");
+
+	/* The client library has a connection too, and the oldest request of all */
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+	wait_for_daemon_children(1); /* The supervisor of the container */
+	raw_send(waiting, "ocre 1 wait\nid=id\n\n");
+
+	/* This one reads its answer later, so the others go first */
+
+	raw_send(unread, "ocre 1 info\n\n");
+	wait_for_answer_and_daemon_children(unread, 2);
+	assert_next(first, "ocre 1 info\n\n", OCRE_IPC_OK);
+	wait_for_daemon_children(2);
+	assert_next(second, "ocre 1 info\n\n", OCRE_IPC_OK);
+	wait_for_daemon_children(2);
+
+	for (int i = 0; i < 1019; i++) {
+		silent[i] = raw_connect();
+	}
+
+	/* The one of the library is closed for this one, and the first one for the next. Both stay open. */
+
+	for (int i = 1019; i < 1021; i++) {
+		silent[i] = raw_connect();
+		assert_next(silent[i], "ocre 1 info\n\n", OCRE_IPC_OK);
+	}
+
+	struct ocre_ipc_message answer = raw_next_answer(first);
+
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_CLOSING, answer.error);
+	ocre_ipc_clear(&answer);
+	assert_end_of_connection(first);
+	answer = raw_next_answer(unread);
+	TEST_ASSERT_EQUAL(OCRE_IPC_OK, answer.error);
+	ocre_ipc_clear(&answer);
+	assert_next(second, "ocre 1 info\n\n", OCRE_IPC_OK);
+	assert_next(unread, "ocre 1 info\n\n", OCRE_IPC_OK);
+
+	/* The library does not notice anything */
+
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+
+	/* There are always enough that do nothing. Somebody who waits for an answer never has to go. */
+
+	for (int i = 1021; i < 1024; i++) {
+		silent[i] = raw_connect();
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
+	assert_error(waiting, OCRE_IPC_OK);
+
+	for (int i = 0; i < 1024; i++) {
+		close(silent[i]);
+	}
+
+	close(unread);
+	close(first);
+	close(second);
+	TEST_ASSERT_EQUAL_INT(1, ocre_context_get_container_count(context));
+}
+
+/* The clients that do nothing have all the files that the daemon can open. One in the network needs several. */
+static void test_idle_clients_give_files_back(void)
+{
+	char output[1024];
+	static const char script[] =
+		"import re, resource, socket, subprocess\n"
+		"daemon = subprocess.Popen(['" OCRED_PATH "', '-w', './other', '-H', './other.sock', '-H',\n"
+		"    'tcp://127.0.0.1:0', '--allow-tcp-without-key'], stderr=subprocess.PIPE, text=True,\n"
+		"    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64)))\n"
+		"port = None\n"
+		"while not port: port = re.search(r'tcp://127.0.0.1:([0-9]+)', daemon.stderr.readline())\n"
+		"def ask(s):\n"
+		"    s.settimeout(20); s.sendall(b'ocre 1 info\\n\\n')\n"
+		"    data = b''\n"
+		"    while not data.endswith(b'\\n\\n'):\n"
+		"        part = s.recv(1000)\n"
+		"        if not part: return 'closed'\n"
+		"        data += part\n"
+		"    return data.decode().split('\\n')[0]\n"
+		"clients = []\n"
+		"try:\n"
+		"    for i in range(80):\n"
+		"        clients.append(socket.socket(socket.AF_UNIX)); clients[-1].connect('./other.sock')\n"
+		"    print(ask(clients[-1]))\n"
+		"    for i in range(2):\n"
+		"        clients.append(socket.create_connection(('127.0.0.1', int(port[1]))))\n"
+		"        print(ask(clients[-1]))\n"
+		"    print(ask(clients[-1]))\n"
+		"finally: daemon.terminate(); print(daemon.wait())\n";
+
+	setenv("SCRIPT", script, 1);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(
+		0,
+		run("rm -rf ./other ./other.*; mkdir ./other && timeout 60 python3 -c \"$SCRIPT\" 2>&1", output,
+		    sizeof(output)),
+		output);
+	unsetenv("SCRIPT");
+	TEST_ASSERT_EQUAL_STRING("ocre 1 ok\nocre 1 ok\nocre 1 ok\nocre 1 ok\n0\n", output);
+}
+
+/* The same, but nobody has read the last answer yet. The number of files is not the same in each build. */
+static void test_reading_clients_give_files_back(void)
+{
+	char output[1024];
+	static const char script[] =
+		"import re, resource, select, socket, subprocess, time\n"
+		"def try_with(count):\n"
+		"    daemon = subprocess.Popen(['" OCRED_PATH "', '-w', './other', '-H', './other.sock', '-H',\n"
+		"        'tcp://127.0.0.1:0', '--allow-tcp-without-key'], stderr=subprocess.PIPE, text=True,\n"
+		"        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64)))\n"
+		"    port = None\n"
+		"    while not port: port = re.search(r'tcp://127.0.0.1:([0-9]+)', daemon.stderr.readline())\n"
+		"    try:\n"
+		"        readers = []\n"
+		"        for i in range(count):\n"
+		"            readers.append(socket.socket(socket.AF_UNIX)); readers[-1].connect('./other.sock')\n"
+		"            readers[-1].sendall(b'ocre 1 info\\n\\n'); select.select(readers[-1:], [], [], 20)\n"
+		"        children = '/proc/%d/task/%d/children' % (daemon.pid, daemon.pid)\n"
+		"        while open(children).read(): time.sleep(0.01)\n"
+		"        client = socket.create_connection(('127.0.0.1', int(port[1]))); client.settimeout(20)\n"
+		"        client.sendall(b'ocre 1 info\\n\\n')\n"
+		"        answers = [s.recv(1000)[:9] for s in [client] + readers]\n"
+		"        return answers == [b'ocre 1 ok'] * (count + 1)\n"
+		"    finally: daemon.terminate(); daemon.wait()\n"
+		"print([count for count in range(46, 61) if not try_with(count)])\n";
+
+	setenv("SCRIPT", script, 1);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(
+		0,
+		run("rm -rf ./other ./other.*; mkdir ./other && timeout 60 python3 -c \"$SCRIPT\" 2>&1", output,
+		    sizeof(output)),
+		output);
+	unsetenv("SCRIPT");
+	TEST_ASSERT_EQUAL_STRING("[]\n", output);
+}
+
+/* A connection can be there for a long time without a request, and then the daemon ends */
+static void test_connected_client_when_the_daemon_ends(void)
+{
+	char output[1024];
+	static const char script[] =
+		"import socket, subprocess, sys, time\n"
+		"daemon = subprocess.Popen(['" OCRED_PATH "', '-w', './other', '-H', './other.sock'], "
+		"stderr=subprocess.DEVNULL)\n"
+		"def connect():\n"
+		"    for _ in range(200):\n"
+		"        s = socket.socket(socket.AF_UNIX); s.settimeout(20)\n"
+		"        try: s.connect('./other.sock'); return s\n"
+		"        except OSError: time.sleep(0.1)\n"
+		"def ask(s, text):\n"
+		"    s.sendall(text)\n"
+		"    data = b''\n"
+		"    while not data.endswith(b'\\n\\n'): data += s.recv(1000)\n"
+		"    return data\n"
+		"s = connect(); silent = connect()\n"
+		"for _ in range(2): print(ask(s, b'ocre 1 containers\\n\\n'))\n"
+		"started = time.monotonic(); daemon.terminate(); print(daemon.wait())\n"
+		"print(time.monotonic() - started < 5)\n"
+		"for client in s, silent: print(client.recv(1000), client.recv(1000))\n";
+
+	setenv("SCRIPT", script, 1);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(
+		0,
+		run("rm -rf ./other ./other.*; mkdir ./other && python3 -c \"$SCRIPT\" 2>&1", output, sizeof(output)),
+		output);
+	unsetenv("SCRIPT");
+	TEST_ASSERT_EQUAL_STRING("b'ocre 1 ok\\n\\n'\nb'ocre 1 ok\\n\\n'\n0\nTrue\n"
+				 "b'ocre 1 error closing\\n\\n' b''\nb'ocre 1 error closing\\n\\n' b''\n",
+				 output);
+}
+
 /* What systemd does with a service that has "Type=notify" */
 void test_daemon_tells_when_it_is_ready(void)
 {
@@ -868,6 +1170,111 @@ void test_foreground_client_gone(void)
 
 	struct ocre_container *container = wait_for_status("fg", OCRE_CONTAINER_STATUS_STOPPED);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+}
+
+/* The client has another process, which does not use Ocre at all. The daemon still has to notice that the client is
+ * gone. */
+static void test_foreground_client_with_a_worker(void)
+{
+	int ready[2];
+	pid_t worker = -1;
+	struct ocre_container *container = ocre_context_create_container(context, SLEEP_IMAGE, "fg", false, NULL, NULL);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, pipe2(ready, O_CLOEXEC));
+
+	const pid_t client = fork();
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, client);
+
+	if (!client) {
+		/* Now there is a connection, and the next process gets a copy of it */
+
+		ocre_container_get_status(container);
+		worker = fork();
+
+		if (!worker) {
+			pause();
+			_exit(0);
+		}
+
+		_exit(worker < 0 || write(ready[1], &worker, sizeof(worker)) != sizeof(worker) ||
+		      ocre_container_start(container, NULL));
+	}
+
+	close(ready[1]);
+	TEST_ASSERT_EQUAL_INT(sizeof(worker), read(ready[0], &worker, sizeof(worker)));
+	wait_for_status("fg", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_EQUAL_INT(0, kill(client, SIGKILL));
+	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(client));
+	wait_for_status("fg", OCRE_CONTAINER_STATUS_STOPPED);
+
+	/* The other one was there all the time */
+
+	TEST_ASSERT_EQUAL_INT(0, kill(worker, SIGKILL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+	close(ready[0]);
+}
+
+static void *wait_for_container(void *container)
+{
+	ocre_container_wait(container, NULL, -1, NULL);
+
+	return NULL;
+}
+
+/* The same, but another thread is in the middle of a request when the client makes the other process */
+static void test_foreground_client_with_a_worker_during_a_request(void)
+{
+	int ready[2];
+	int go[2];
+	char byte = 0;
+	pid_t worker = -1;
+	struct ocre_container *other = start_sleep("other");
+	struct ocre_container *container = ocre_context_create_container(context, SLEEP_IMAGE, "fg", false, NULL, NULL);
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, pipe2(ready, O_CLOEXEC));
+	TEST_ASSERT_EQUAL_INT(0, pipe2(go, O_CLOEXEC));
+	wait_for_daemon_children(1); /* The supervisor of the container */
+
+	const pid_t client = fork();
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, client);
+
+	if (!client) {
+		pthread_t thread;
+
+		/* This is the only request until the thread ends, so its connection is the one for the next request */
+
+		if (pthread_create(&thread, NULL, wait_for_container, other) || read(go[0], &byte, 1) != 1) {
+			_exit(1);
+		}
+
+		worker = fork();
+
+		if (!worker) {
+			pause();
+			_exit(0);
+		}
+
+		_exit(worker < 0 || write(ready[1], &worker, sizeof(worker)) != sizeof(worker) ||
+		      pthread_join(thread, NULL) || ocre_container_start(container, NULL));
+	}
+
+	close(ready[1]);
+	wait_for_daemon_children(2); /* The request of the thread */
+	TEST_ASSERT_EQUAL_INT(1, write(go[1], &byte, 1));
+	TEST_ASSERT_EQUAL_INT(sizeof(worker), read(ready[0], &worker, sizeof(worker)));
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(other, NULL));
+	wait_for_status("fg", OCRE_CONTAINER_STATUS_RUNNING);
+	TEST_ASSERT_EQUAL_INT(0, kill(client, SIGKILL));
+	TEST_ASSERT_EQUAL_INT(-1, daemon_wait(client));
+	wait_for_status("fg", OCRE_CONTAINER_STATUS_STOPPED);
+	TEST_ASSERT_EQUAL_INT(0, kill(worker, SIGKILL));
+	close(ready[0]);
+	close(go[0]);
+	close(go[1]);
 }
 
 /* Who has started the container does not wait for it anymore, but wants it to go on */
@@ -1820,7 +2227,7 @@ void test_daemon_of_another_user(void)
 
 	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 	struct ocre_ipc_message answer;
-	int rc = ocre_ipc_call(path, &request, NULL, NULL, &answer, NULL);
+	int rc = ocre_ipc_call(path, NULL, &request, NULL, NULL, &answer, NULL);
 	int status = daemon_wait(pid);
 	unlink(path);
 
@@ -2607,17 +3014,6 @@ void test_download(void)
 	free(data);
 }
 
-static int count_daemon_children(void)
-{
-	char command[64];
-	char output[64];
-
-	snprintf(command, sizeof(command), "pgrep -c -P %d", (int)daemon_pid);
-	run(command, output, sizeof(output));
-
-	return atoi(output);
-}
-
 /* The process of a container is a child of the one that has started it, until this one ends. So a single child of the
  * daemon can also be the other one. But only the one of a container has its own session.
  */
@@ -2909,7 +3305,6 @@ static struct ocre_ipc_message read_streams(FILE *f, char output[3][4096])
 	} while (strcmp(line, "\n") && fgets(line, sizeof(line), f));
 
 	ocre_ipc_decode(text, strlen(text), true, &answer);
-	TEST_ASSERT_EQUAL_INT_MESSAGE(EOF, fgetc(f), "The connection is still open");
 
 	return answer;
 }
@@ -3151,6 +3546,15 @@ void test_slow_terminal(void)
 
 int main(void)
 {
+	struct rlimit limit;
+
+	/* The usual limit is 1024. This is not enough for test_idle_clients_make_place(). The daemon gets ours. */
+
+	if (!getrlimit(RLIMIT_NOFILE, &limit) && limit.rlim_cur < 2048) {
+		limit.rlim_cur = limit.rlim_max < 2048 ? limit.rlim_max : 2048;
+		setrlimit(RLIMIT_NOFILE, &limit);
+	}
+
 	UNITY_BEGIN();
 	RUN_TEST(test_error_not_found);
 	RUN_TEST(test_error_reasons);
@@ -3162,6 +3566,11 @@ int main(void)
 	RUN_TEST(test_invalid_lists);
 	RUN_TEST(test_partial_request);
 	RUN_TEST(test_idle_client);
+	RUN_TEST(test_many_requests_on_a_connection);
+	RUN_TEST(test_idle_clients_make_place);
+	RUN_TEST(test_idle_clients_give_files_back);
+	RUN_TEST(test_reading_clients_give_files_back);
+	RUN_TEST(test_connected_client_when_the_daemon_ends);
 	RUN_TEST(test_idle_client_when_the_daemon_ends);
 	RUN_TEST(test_daemon_tells_when_it_is_ready);
 	RUN_TEST(test_client_gone_before_response);
@@ -3175,6 +3584,8 @@ int main(void)
 	RUN_TEST(test_start_not_executed);
 	RUN_TEST(test_multiple_waiters);
 	RUN_TEST(test_foreground_client_gone);
+	RUN_TEST(test_foreground_client_with_a_worker);
+	RUN_TEST(test_foreground_client_with_a_worker_during_a_request);
 	RUN_TEST(test_foreground_cancelled);
 	RUN_TEST(test_foreground_client_crashed_with_keep);
 	RUN_TEST(test_half_closed_client);

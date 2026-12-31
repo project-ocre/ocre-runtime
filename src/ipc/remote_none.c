@@ -9,11 +9,12 @@
 
 #include <ocre/ipc/remote.h>
 
-int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key_file,
+int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key_file, struct ocre_ipc_remote **idle,
 			 const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
 			 struct ocre_ipc_message *answer, struct ocre_error *error)
 {
 	(void)key_file;
+	(void)idle;
 	(void)request;
 	(void)fds;
 	(void)wait;
@@ -23,4 +24,12 @@ int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key
 		       address->port);
 
 	return -1;
+}
+
+void ocre_ipc_remote_close(struct ocre_ipc_remote *remote, bool is_ours)
+{
+	/* There is never one */
+
+	(void)remote;
+	(void)is_ours;
 }

@@ -10,9 +10,12 @@
  * them.
  */
 
+#include <poll.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <ocre/ipc/transport.h>
@@ -20,11 +23,13 @@
 
 static int usage(void)
 {
-	fprintf(stderr, "Usage: request [-f COUNT] [-l SIZE] [-w MILLISECONDS] [-c] [TEXT]\n"
-			"  -f  Send this many files, up to 3\n"
-			"  -l  Add this many characters to the last line, and end the request\n"
-			"  -w  Wait before reading the answer, or before closing the connection\n"
-			"  -c  Do not read the answer\n");
+	fprintf(stderr,
+		"Usage: request [-f COUNT] [-l SIZE] [-w MILLISECONDS] [-c] [-k MILLISECONDS] [TEXT]\n"
+		"  -f  Send this many files, up to 3\n"
+		"  -l  Add this many characters to the last line, and end the request\n"
+		"  -w  Wait before reading the answer, or before closing the connection\n"
+		"  -c  Do not read the answer\n"
+		"  -k  Keep the connection for more requests, but leave after this time without anything to read\n");
 
 	return EXIT_FAILURE;
 }
@@ -36,11 +41,12 @@ int main(int argc, char *argv[])
 	int count = 0;
 	int padding = 0;
 	int delay_ms = 0;
+	int keep_ms = -1;
 	bool leave = false;
 	char data[256];
 	ssize_t len;
 
-	while ((opt = getopt(argc, argv, "f:l:w:c")) != -1) {
+	while ((opt = getopt(argc, argv, "f:l:w:ck:")) != -1) {
 		switch (opt) {
 			case 'f':
 				count = atoi(optarg);
@@ -53,6 +59,9 @@ int main(int argc, char *argv[])
 				break;
 			case 'c':
 				leave = true;
+				break;
+			case 'k':
+				keep_ms = atoi(optarg);
 				break;
 			default:
 				return usage();
@@ -90,10 +99,19 @@ int main(int argc, char *argv[])
 		ocre_platform_local_send(s, "\n\n", 2, NULL, 0);
 	}
 
+	/* This was the only request. Without this, ocred keeps the connection, and waits for the next one. */
+
+	if (size && !leave && keep_ms < 0) {
+		shutdown(s, SHUT_WR);
+	}
+
 	usleep(delay_ms * 1000);
 
-	while (!leave && (len = read(s, data, sizeof(data))) > 0) {
+	struct pollfd pfd = {.fd = s, .events = POLLIN};
+
+	while (!leave && poll(&pfd, 1, keep_ms) > 0 && (len = read(s, data, sizeof(data))) > 0) {
 		fwrite(data, 1, len, stdout);
+		fflush(stdout);
 	}
 
 	close(s);

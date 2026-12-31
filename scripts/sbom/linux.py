@@ -29,6 +29,10 @@ from spdx import ROOT, Sbom, SbomError, find_static_libraries, run, write
 SYSTEM_DIRECTORIES = (pathlib.Path("/usr"), pathlib.Path("/lib"))
 
 
+def is_from_system(path):
+    return any(directory in path.parents for directory in SYSTEM_DIRECTORIES)
+
+
 def find_units(program):
     """The source files that were compiled for this program, from its debug information"""
     units = set()
@@ -114,7 +118,9 @@ class Commands:
 
 
 def add_program(sbom, commands, program):
-    units = find_units(program)
+    # What comes from a static library of the system can have debug information too. Its library is in the map of the linker.
+    units = {unit for unit in find_units(program)
+             if unit in commands.files or not is_from_system(unit)}
     unknown = [str(unit) for unit in units if unit not in commands.files]
     if unknown:
         unknown = ", ".join(sorted(unknown))
@@ -123,9 +129,9 @@ def add_program(sbom, commands, program):
     with concurrent.futures.ThreadPoolExecutor() as executor:
         files = set().union(*executor.map(commands.find_headers, units))
     files = {path: None for path in files
-             if sbom.find_component(path) or not any(directory in path.parents for directory in SYSTEM_DIRECTORIES)}
+             if sbom.find_component(path) or not is_from_system(path)}
     static_libraries = find_static_libraries(
-        program.with_name(f"{program.name}.map"), sbom.build)
+        program.with_name(f"{program.name}.map"), sbom.build, (program.resolve().parent, sbom.build))
     package = sbom.add_program(
         program, files, static_libraries, find_shared_libraries(program))
     # It is also in the program without the debug information

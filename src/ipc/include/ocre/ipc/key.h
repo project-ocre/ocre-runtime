@@ -29,6 +29,17 @@
 int ocre_ipc_key_read(const char *path, const char *name, struct ocre_platform_tls_key *key, struct ocre_error *error);
 
 /**
+ * @brief Check that a file still has a key
+ *
+ * @param path The file
+ * @param key The key, with its name, as ocre_ipc_key_read() has given it
+ * @param error Why the file cannot be used. Check ocre_error_set().
+ *
+ * @return 0 if it is there, 1 if it is not there anymore or if it is another one now, and negative on failure
+ */
+int ocre_ipc_key_check(const char *path, const struct ocre_platform_tls_key *key, struct ocre_error *error);
+
+/**
  * @brief Remove a key from the memory
  */
 void ocre_ipc_key_clear(struct ocre_platform_tls_key *key);

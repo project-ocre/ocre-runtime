@@ -29,6 +29,7 @@ target_sources(OcrePlatform
     lock.c
     random.c
     random_try.c
+    ../linux/local_is_read.c
 )
 
 add_subdirectory(.. OcrePlatformBase)

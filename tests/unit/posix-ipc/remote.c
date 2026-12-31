@@ -26,11 +26,12 @@
 #include "../common/worker.h"
 
 /* The daemon is a thread that follows a script: first it waits for a text, then it sends the other one. Then it goes on
- * with the next step, or closes the connection.
+ * with the next step, on the same connection or on a new one, or closes the connection.
  */
 struct step {
 	const char *expected;
 	const char *answer;
+	bool reconnect;
 };
 
 static struct ocre_ipc_address address;
@@ -38,6 +39,9 @@ static int listener;
 static const struct step *steps;
 static struct worker daemon_thread;
 static char received[65536];
+
+static struct ocre_ipc_remote *idle;
+static int connections;
 
 static struct ocre_ipc_message request;
 static struct ocre_ipc_message answer;
@@ -50,8 +54,9 @@ static int output[2];
 static int run_daemon(void *arg)
 {
 	size_t len = 0;
-	const int s = accept4((int)(intptr_t)arg, NULL, NULL, SOCK_CLOEXEC);
+	int s = accept4((int)(intptr_t)arg, NULL, NULL, SOCK_CLOEXEC);
 
+	connections = 1;
 	memset(received, 0, sizeof(received));
 
 	for (const struct step *step = steps; s >= 0 && step->expected; step++) {
@@ -69,6 +74,14 @@ static int run_daemon(void *arg)
 		}
 
 		send(s, step->answer, strlen(step->answer), MSG_NOSIGNAL);
+
+		if (step->reconnect) {
+			close(s);
+			s = accept4((int)(intptr_t)arg, NULL, NULL, SOCK_CLOEXEC);
+			connections++;
+			len = 0;
+			memset(received, 0, sizeof(received));
+		}
 	}
 
 	close(s);
@@ -101,6 +114,8 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
+	ocre_ipc_remote_close(idle, true);
+	idle = NULL;
 	ocre_ipc_clear(&request);
 	ocre_ipc_clear(&answer);
 	ocre_error_clear(&error);
@@ -116,7 +131,7 @@ static int call(bool with_files, struct ocre_ipc_wait *wait)
 {
 	const int files[OCRE_IPC_STDIO_COUNT] = {input[0], output[1], output[1]};
 
-	return ocre_ipc_remote_call(&address, NULL, &request, with_files ? files : NULL, wait, &answer, &error);
+	return ocre_ipc_remote_call(&address, NULL, &idle, &request, with_files ? files : NULL, wait, &answer, &error);
 }
 
 static void check_lost(const char *reason)
@@ -198,6 +213,162 @@ static void test_direct_files(void)
 	ocre_ipc_add(&request, "direct_stdout", "1");
 	TEST_ASSERT_EQUAL_INT(-1, call(true, NULL));
 	TEST_ASSERT_EQUAL_STRING("A container cannot use the files of a remote client itself", error.text);
+}
+
+static void set_id(const char *id)
+{
+	ocre_ipc_clear(&answer);
+	ocre_ipc_clear(&request);
+	request.request = OCRE_IPC_START;
+	ocre_ipc_add(&request, "id", id);
+}
+
+/* Several requests on one connection, with and without files */
+static void test_many_requests(void)
+{
+	static const struct step script[] = {
+		{"id=a\nstreams=inside\n\n", "ocre 1 ok\n\nmore 0 3\n"},
+		{"data 0 3\nhel", "data 1 3\noneocre 1 ok\nexit_code=1\n\n"},
+		{"id=b\n\n", "ocre 1 error not_running\n\n"},
+		{"id=c\nstreams=inside\n\n", "ocre 1 ok\n\nmore 0 2\n"},
+		{"data 0 2\nlo", "data 1 3\ntwoocre 1 ok\nexit_code=3\n\n"},
+		{0},
+	};
+	char text[20] = {0};
+
+	/* What the first one does not take is for the next one */
+
+	TEST_ASSERT_EQUAL_INT(5, write(input[1], "hello", 5));
+	start_daemon(script);
+	set_id("a");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(true, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("1", ocre_ipc_get(&answer, "exit_code"));
+
+	struct ocre_ipc_remote *const first = idle;
+
+	TEST_ASSERT_NOT_NULL(first);
+	set_id("b");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_NOT_RUNNING, answer.error);
+	set_id("c");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(true, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("3", ocre_ipc_get(&answer, "exit_code"));
+	TEST_ASSERT_EQUAL_PTR(first, idle);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
+	TEST_ASSERT_EQUAL_INT(1, connections);
+	TEST_ASSERT_EQUAL_INT(6, read(output[0], text, sizeof(text)));
+	TEST_ASSERT_EQUAL_STRING("onetwo", text);
+}
+
+/* The daemon has closed the connection between two requests, before or after we have sent the next one */
+static void test_closed_between_requests(void)
+{
+	static const struct step before[] = {{"id=a\n", "ocre 1 ok\n\nocre 1 error closing\n\n", true},
+					     {"id=b\n", "ocre 1 ok\nexit_code=2\n\n"},
+					     {0}};
+	static const struct step after[] = {{"id=a\n", "ocre 1 ok\n\n"},
+					    {"id=b\n", "ocre 1 error closing\n\n", true},
+					    {"id=b\nstreams=inside\n\n", "ocre 1 ok\n\n"},
+					    {"more 2", "ocre 1 ok\nexit_code=2\n\n"},
+					    {0}};
+	static const struct step new[] = {
+		{"id=a\n", "ocre 1 error closing\n\n", true}, {"id=a\n", "ocre 1 ok\n\n"}, {0}};
+
+	start_daemon(before);
+	set_id("a");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	set_id("b");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("2", ocre_ipc_get(&answer, "exit_code"));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
+	TEST_ASSERT_EQUAL_INT(2, connections);
+	ocre_ipc_remote_close(idle, true);
+	idle = NULL;
+
+	start_daemon(after);
+	set_id("a");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	set_id("b");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(true, NULL), error.text);
+	TEST_ASSERT_EQUAL_STRING("2", ocre_ipc_get(&answer, "exit_code"));
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
+	TEST_ASSERT_EQUAL_INT(2, connections);
+	TEST_ASSERT_NOT_NULL(idle);
+	ocre_ipc_remote_close(idle, true);
+	idle = NULL;
+
+	/* A new connection can also be closed like this, if the daemon has no more files */
+
+	start_daemon(new);
+	set_id("a");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
+	TEST_ASSERT_EQUAL_INT(2, connections);
+}
+
+/* The daemon could have done what we want, a part of the input can be lost, or it could always say that it is closing.
+ * So there is no other try.
+ */
+static void test_lost_after_a_request(void)
+{
+	static const struct step script[] = {{"id=a\n", "ocre 1 ok\n\n"}, {"id=b\n", "ocre"}, {0}};
+	static const struct step accepted[] = {{"id=c\nstreams=inside\n\n", "ocre 1 ok\n\nmore 0 16384\n"},
+					       {"more 2", "end 0\nend 1\nend 2\nocre 1 error closing\n\n"},
+					       {0}};
+	static const struct step ending[] = {
+		{"id=d\n", "ocre 1 error closing\n\n", true}, {"id=d\n", "ocre 1 error closing\n\n", true},
+		{"id=d\n", "ocre 1 error closing\n\n", true}, {"id=d\n", "ocre 1 error closing\n\n", true},
+		{"id=d\n", "ocre 1 error closing\n\n"},	      {0}};
+
+	start_daemon(script);
+	set_id("a");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	set_id("b");
+	check_lost("It was closed before the answer");
+	TEST_ASSERT_EQUAL_INT(1, connections);
+	TEST_ASSERT_NULL(idle);
+
+	start_daemon(accepted);
+	set_id("c");
+	check_lost("It was closed before the answer");
+	TEST_ASSERT_EQUAL_INT(1, connections);
+	TEST_ASSERT_NULL(idle);
+
+	start_daemon(ending);
+	set_id("d");
+	check_lost("It was closed before the answer");
+	TEST_ASSERT_EQUAL_INT(OCRE_IPC_MAX_TRIES, connections);
+	TEST_ASSERT_NULL(idle);
+}
+
+/* The daemon closes the connection after this one, so it is not used again */
+static void test_last_answer(void)
+{
+	static const struct step script[] = {{"\n\n", "ocre 1 error busy\n\n"}, {0}};
+
+	start_daemon(script);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	TEST_ASSERT_EQUAL(OCRE_IPC_ERROR_BUSY, answer.error);
+	TEST_ASSERT_NULL(idle);
+	worker_join(&daemon_thread);
+}
+
+/* A request that cannot be sent does not use the connection */
+static void test_direct_files_between(void)
+{
+	static const struct step script[] = {{"id=a\n", "ocre 1 ok\n\n"}, {"id=b\n", "ocre 1 ok\n\n"}, {0}};
+
+	start_daemon(script);
+	set_id("a");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	set_id("x");
+	ocre_ipc_add(&request, "direct_stdin", "1");
+	TEST_ASSERT_EQUAL_INT(-1, call(true, NULL));
+	ocre_error_clear(&error);
+	set_id("b");
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, call(false, NULL), error.text);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&daemon_thread));
+	TEST_ASSERT_EQUAL_INT(1, connections);
 }
 
 /* An answer that is not complete is not an answer */
@@ -406,6 +577,11 @@ int main(void)
 	RUN_TEST(test_with_files);
 	RUN_TEST(test_refused);
 	RUN_TEST(test_direct_files);
+	RUN_TEST(test_many_requests);
+	RUN_TEST(test_closed_between_requests);
+	RUN_TEST(test_lost_after_a_request);
+	RUN_TEST(test_last_answer);
+	RUN_TEST(test_direct_files_between);
 	RUN_TEST(test_lost);
 	RUN_TEST(test_invalid_answer);
 	RUN_TEST(test_cancelled);

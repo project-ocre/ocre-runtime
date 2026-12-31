@@ -55,10 +55,15 @@ struct ocre_ipc_wait {
 /**
  * @brief Send a request to the daemon and wait for the answer
  *
+ * If the daemon has closed the connection of the last call before it has read this request, there is another try with a
+ * new one. A request that the daemon could have read is never sent again.
+ *
  * Besides the same user and root, at OCRE_IPC_DEFAULT_SOCKET_PATH the daemon can also be run by the user that owns the
  * directory of the socket. In the packages, only root can create this directory.
  *
  * @param path Path of the control socket
+ * @param[in,out] idle The connection of the last call, or negative if there is none. After this, the one for the next
+ * call, which should be closed when it is not needed anymore, or negative. NULL to use a connection only once.
  * @param request The request
  * @param fds OCRE_IPC_STDIO_COUNT file descriptors to be sent to the daemon, or NULL
  * @param wait What can end the wait for the answer. NULL if only the answer can.
@@ -67,7 +72,7 @@ struct ocre_ipc_wait {
  *
  * @return 0 if an answer was received, even if it reports an error. Negative otherwise.
  */
-int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
-		  struct ocre_ipc_message *answer, struct ocre_error *error);
+int ocre_ipc_call(const char *path, int *idle, const struct ocre_ipc_message *request, const int *fds,
+		  struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error);
 
 #endif /* OCRE_IPC_TRANSPORT_H */

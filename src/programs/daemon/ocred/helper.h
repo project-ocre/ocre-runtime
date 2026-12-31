@@ -12,19 +12,27 @@
 
 #include "../../common/local.h"
 
-/** A client that has connected, and what it can do */
-struct ocred_client {
-	int socket;
-	bool remote;	      /**< It is a TCP connection */
-	const char *key_file; /**< The keys for these. NULL if they need none. */
-	bool can_wait;	      /**< False to refuse the requests that can take as long as a container runs */
-};
+/**
+ * @brief Serve one request in this process, which was only started for this
+ *
+ * @param client The connection to the client, which has begun to send the request. It is closed here, but the daemon
+ * has another file descriptor for it.
+ * @param can_wait False to refuse the requests that can take as long as a container runs
+ *
+ * @return True if the client can send another request on the same connection
+ */
+bool ocred_helper_run(struct local *local, int client, bool can_wait, bool verbose);
 
 /**
- * @brief Serve one client in this process, which was only started for this
+ * @brief Serve a client in the network in this process, which was only started for this
  *
- * @param client The client. Its socket is closed.
+ * For the daemon, this process is a local client, which sends the requests of the actual one. After SIGTERM, it ends as
+ * soon as there is no request.
+ *
+ * @param client The TCP connection. It is closed.
+ * @param server The connection to the daemon. It is closed.
+ * @param key_file The keys for the clients in the network. NULL if they need none.
  */
-void ocred_helper_run(struct local *local, const struct ocred_client *client, bool verbose);
+void ocred_remote_run(int client, int server, const char *key_file, bool verbose);
 
 #endif /* OCRED_HELPER_H */
