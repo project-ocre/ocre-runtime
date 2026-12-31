@@ -184,15 +184,27 @@ int main(int argc, char *argv[])
 	size_t size = 0;
 
 	int fd = open(SERVER, O_RDWR | O_NONBLOCK);
-	if (fd < 0 || wait_for(fd, POLLOUT)) {
+	if (fd < 0) {
 		return failed();
 	}
 
-	/* If the connection failed, this tells it. The request is short, so it is written at once. */
+	/* If the connection failed, write() tells it. EAGAIN means to wait again: on a small device, another connection
+	 * can have used the memory for this in the meantime. */
 
 	int len = snprintf(text, sizeof(text), "GET %s HTTP/1.0\r\n\r\n", argc > 1 ? argv[1] : "/");
-	if (write(fd, text, len) != len) {
-		return failed();
+	int written = 0;
+
+	while (written < len) {
+		if (wait_for(fd, POLLOUT)) {
+			return failed();
+		}
+
+		ssize_t part = write(fd, text + written, len - written);
+		if (part < 0 && errno != EAGAIN) {
+			return failed();
+		}
+
+		written += part > 0 ? part : 0;
 	}
 
 	/* The line can arrive in several parts */
@@ -203,6 +215,10 @@ int main(int argc, char *argv[])
 		}
 
 		ssize_t part = read(fd, text + size, sizeof(text) - 1 - size);
+		if (part < 0 && errno == EAGAIN) {
+			continue;
+		}
+
 		if (part < 0) {
 			return failed();
 		}
