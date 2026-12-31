@@ -66,11 +66,6 @@ jobs:
           make -C build-system-thread -j "$(nproc)"
           make -C build-system-thread run-systests
 
-      - name: Leak checks
-        run: |
-          cmake -S tests/leaks -B build-leaks
-          make -C build-leaks
-
       - name: Build
         run: |
           cmake -S . -B build-samples
@@ -244,6 +239,89 @@ jobs:
 
       - name: Run cppcheck and clang-tidy
         run: sh scripts/check_static_analysis.sh
+
+  # The next jobs are short, and the longest ones decide when everything is ready. Only about 20 jobs run at the same time,
+  # so these wait for a quick one. Then the longer ones that are ready at the start are before them in the queue.
+  leaks:
+    name: Leaks
+    needs: static-analysis
+    # Also if it has found something
+    if: ${{ !cancelled() }}
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Leak checks
+        run: |
+          cmake -S tests/leaks -B build-leaks
+          make -C build-leaks
+
+  # On another processor, the compiler creates other code, and the threads see the memory in another order. So the normal
+  # builds are enough here. The other sanitizers and the coverage would mostly find the same again. The end-to-end tests of
+  # the daemon also run on arm64, in oci-image.yml.
+  arm:
+    name: ${{ matrix.name }} (arm64)
+    needs: static-analysis
+    if: ${{ !cancelled() }}
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        name:
+          - Library
+          - Daemonless
+    container:
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ inputs.devcontainer-tag }}
+    steps:
+      - name: Clean other workspace
+        run: rm -rf ../.west
+
+      - name: Clean workspace
+        run: find . -name . -o -prune -exec rm -rf -- {} +
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          submodules: true
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Unit tests
+        if: matrix.name == 'Library'
+        run: |
+          cmake -S tests/unit -B build-unit
+          make -C build-unit -j "$(nproc)" run-unittests
+
+      - name: System tests
+        if: matrix.name == 'Library'
+        run: |
+          cmake -S tests/system/posix -B build-system
+          make -C build-system -j "$(nproc)"
+          make -C build-system run-systests
+
+      - name: System and end-to-end tests
+        if: matrix.name == 'Daemonless'
+        run: |
+          cmake -S tests/system/posix-daemonless -B build
+          make -C build -j "$(nproc)"
+          make -C build run-systests
 
   coverage:
     name: Coverage
