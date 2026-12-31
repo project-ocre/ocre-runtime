@@ -58,26 +58,30 @@ static void test_no_directory(void)
 
 #ifndef OCRE_TEST_BOARD_DIRECTORY
 
-/* The code only sees the option if it has the same name as in the configuration of the system. With another one, a
+/* The code only sees an option if it has the same name as in the configuration of the system. With another one, a
  * firmware would accept everything. This only looks at two files of the repository, so it is not for the boards.
  */
 static void test_name_of_option(void)
 {
 	static const char *const files[] = {OCRE_ROOT "/nuttx/ocre/Kconfig", OCRE_ROOT "/zephyr/Kconfig"};
+	static const char *const names[] = {"config OCRE_ONLY_SIGNED_IMAGES\n", "config OCRE_SIGNATURE_P384\n",
+					    "config OCRE_SIGNATURE_P521\n"};
 
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		char line[256];
-		bool found = false;
+		unsigned int found = 0;
 		FILE *file = fopen(files[i], "r");
 
 		TEST_ASSERT_NOT_NULL_MESSAGE(file, files[i]);
 
 		while (fgets(line, sizeof(line), file)) {
-			found = found || !strcmp(line, "config OCRE_ONLY_SIGNED_IMAGES\n");
+			for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+				found |= !strcmp(line, names[k]) << k;
+			}
 		}
 
 		fclose(file);
-		TEST_ASSERT_TRUE_MESSAGE(found, files[i]);
+		TEST_ASSERT_EQUAL_UINT_MESSAGE(7, found, files[i]);
 	}
 }
 

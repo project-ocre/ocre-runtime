@@ -298,12 +298,47 @@ config OCRE_IMAGE_MAX_FILES
         An image with more files is refused. For each container that exists, each file of its image needs about 40 bytes
         and the length of its path.
 
+config OCRE_SIGNATURE_P384
+    bool "Signatures of the type ECDSA P-384"
+    depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
+    select PSA_WANT_ALG_SHA_384
+    select PSA_WANT_ECC_SECP_R1_384
+    default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE_TLS || OCRE_ONLY_SIGNED_IMAGES
+    help
+        Check the signatures of images that were made with a key of this type. It is the usual one. "ocre image inspect"
+        then shows whose key has signed an image.
+
+        Without this and OCRE_SIGNATURE_P521, the firmware does not know any signatures, and does not keep them for
+        "ocre save".
+
+        Mbed TLS checks them. So this is the default if the firmware already has it for https or the remote control, or
+        if it needs signed images. In the other ones, it is much larger.
+
+config OCRE_SIGNATURE_P521
+    bool "Signatures of the type ECDSA P-521"
+    depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
+    select PSA_WANT_ALG_SHA_512
+    select PSA_WANT_ECC_SECP_R1_521
+    default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE_TLS || OCRE_ONLY_SIGNED_IMAGES
+    help
+        The same for keys of this type. They are larger, and the check takes longer.
+
+config OCRE_SIGNATURES
+    def_bool OCRE_SIGNATURE_P384 || OCRE_SIGNATURE_P521
+    select PSA_CRYPTO
+    select MBEDTLS
+    select PSA_WANT_ALG_ECDSA
+    select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+    # Ocre has no private keys, but without this, Mbed TLS leaves out the fast calculation for these curves
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+
 config OCRE_ONLY_SIGNED_IMAGES
     bool "Only accept signed images"
     default n
     help
         Refuse all the images without a signature of a trusted key. The keys are in the directory "trust" of the working
         directory, or in the firmware, with OCRE_TRUST_FILES. Without any, or if one is not valid, no image is accepted.
+        The build fails without OCRE_SIGNATURE_P384 and OCRE_SIGNATURE_P521, which need Mbed TLS.
 
 config OCRE_IMAGE_GZIP
     bool "Images that are compressed with gzip"
@@ -802,15 +837,19 @@ config OCRE_TLS_EXTERNAL_RAM
 config MBEDTLS_SSL_IN_CONTENT_LEN
     default 16384
 
-# Otherwise, there is always RAM for 16 keys of the largest size
-config MBEDTLS_PSA_STATIC_KEY_SLOTS
-    default n
-
 # Otherwise, they need 8 KB of RAM
 config MBEDTLS_AES_ROM_TABLES
     default y
 
 endif # OCRE_DOWNLOAD_HTTPS
+
+if OCRE_DOWNLOAD_HTTPS || OCRE_SIGNATURES
+
+# Otherwise, there is always RAM for 16 keys of the largest size
+config MBEDTLS_PSA_STATIC_KEY_SLOTS
+    default n
+
+endif # OCRE_DOWNLOAD_HTTPS || OCRE_SIGNATURES
 
 config OCRE_TLS_TEST_RANDOM
     bool "Allow TLS with random numbers that can be predicted, only in a simulator"

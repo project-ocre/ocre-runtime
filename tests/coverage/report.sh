@@ -79,13 +79,14 @@ collect_one() {
     # version for each system, with #ifdef, stays separate for each line where it starts. Otherwise, nobody sees that one
     # of the versions is never executed.
     (cd "$SOURCES" && gcovr -r . --filter "${PREFIX}src/" --exclude "${PREFIX}src/uthash/" \
-        --exclude "${PREFIX}src/core_json/" --exclude "${PREFIX}src/miniz/" --exclude "${PREFIX}src/p256-m/" \
+        --exclude "${PREFIX}src/core_json/" --exclude "${PREFIX}src/miniz/" \
         --merge-mode-functions separate -j "$(nproc)" --json "$TEMPORARY/one.json" "$OBJECTS")
 
     # A file has the same name on all the systems, which is also the one in the repository. A function has the one in the
     # source: src/programs/common/CMakeLists.txt and nuttx/ocre/Makefile build some of them again with other names. Some
-    # unit tests do the same with #define, before they include a source file.
-    grep -rhE '^#define ocre_[a-z0-9_]+[[:space:]]+[a-z0-9_]+$' --include='*.c' "$ROOT/tests/unit" |
+    # tests do the same with #define, before they include a source file.
+    grep -rhE '^#define ocre_[a-z0-9_]+[[:space:]]+[a-z0-9_]+$' --include='*.[ch]' "$ROOT/tests/unit" \
+        "$ROOT/tests/signatures" |
         sed -E 's/^#define ([a-z0-9_]+)[[:space:]]+([a-z0-9_]+)$/s|"\2"|"\1"|g/' > "$TEMPORARY/names.sed"
     sed -E -f "$TEMPORARY/names.sed" -e "s|\"file\": *\"${PREFIX}src/|\"file\": \"src/|g" \
         -e 's/"ocre_(process|client)_((container|context)_|(create|destroy)_context"|(de)?initialize")/"ocre_\2/g' "$TEMPORARY/one.json" > "$1"

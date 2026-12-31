@@ -166,7 +166,8 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} --install ${CMAKE_BINARY_DIR} --prefix ${OCRE_INSTALLED}
     COMMAND ${CMAKE_C_COMPILER} ${OCRE_INSTALL_C_FLAGS} -I${OCRE_INSTALLED}/include
         ${CMAKE_CURRENT_LIST_DIR}/install.c -o test_install -L${OCRE_INSTALLED}/lib
-        -lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcreCommon -liwasm -lm -ldl -lpthread
+        -lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcrePlatformEcdsa -lOcreCommon
+        -liwasm -lcrypto -lm -ldl -lpthread
     COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/../../run_test.sh test_install ocre ../test_install
     DEPENDS
         install.c
@@ -174,6 +175,7 @@ add_custom_command(
         OcreRuntimeWamr
         OcreVfs
         OcrePlatform
+        OcrePlatformEcdsa
         OcreCommon
         OcrePull
         OcrePlatformDownload

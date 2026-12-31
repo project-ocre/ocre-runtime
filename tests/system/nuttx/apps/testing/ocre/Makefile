@@ -18,6 +18,7 @@ MAINSRC += tools/name_server.c
 endif
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/ipc/include
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/platform/include
+CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/platform/nuttx/include
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/ocre
 endif
 
@@ -84,7 +85,7 @@ KEY_FILES = $(UNIT)/ocre/oci/data/trusted.pem $(UNIT)/ocre/oci/data/other.pem
 
 generated/trusted_keys.inc: $(OCRE)/src/ocre/oci/trusted_keys.py $(KEY_FILES)
 	$(Q) mkdir -p generated
-	$(Q) python3 $< $@ $(KEY_FILES)
+	$(Q) python3 $< $@ "P-384 P-521" $(KEY_FILES)
 
 # The firmware has no remote control, so it also does not have these
 

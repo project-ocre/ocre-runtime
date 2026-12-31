@@ -53,8 +53,10 @@
 #define DEFAULT_SYSTEM	   "wasip1/"
 #define DEFAULT_PLATFORM   DEFAULT_SYSTEM "wasm"
 
-/* How many signatures are read to find a valid one. Somebody can sign the same image again and again. */
-#define MAX_SEARCHED	   64
+/* How many signatures are read to find a valid one. Somebody can sign the same image again and again. On a small
+ * device, each check takes almost a second.
+ */
+#define MAX_SEARCHED	   32
 
 /* A layer of the file that is in the storage now, so its part is not in the temporary directory anymore */
 struct moved_layer {
@@ -1352,6 +1354,8 @@ static bool was_left_out(const struct ocre_oci_load *load, const struct ocre_oci
 
 /* Signatures */
 
+#ifdef OCRE_PLATFORM_HAS_ECDSA
+
 /* Get the bundle of a signature, if it is for this image */
 static int read_signature(const struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
 			  const uint8_t *digest, struct ocre_oci_signatures *signatures, struct ocre_error *error)
@@ -1572,6 +1576,22 @@ static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_inde
 
 	return ret < 0 ? -1 : 0;
 }
+
+#else
+
+/* They are not kept, also not for "ocre save" */
+static int get_signatures(struct ocre_oci_load *load, const struct ocre_oci_index_entry *entry,
+			  const struct ocre_oci_index *index, struct ocre_error *error)
+{
+	(void)load;
+	(void)entry;
+	(void)index;
+	(void)error;
+
+	return 0;
+}
+
+#endif
 
 /* The memory of a small device can be in many pieces, so only an allocation tells if the program fits. It is loaded
  * later, and there can be more memory then. So this is not an error.

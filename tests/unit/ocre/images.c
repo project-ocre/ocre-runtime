@@ -15,11 +15,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <unity.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/ecdsa.h>
 
 #include "oci/info.h"
 #include "oci/store.h"
@@ -524,6 +526,63 @@ static void test_inspect_newer(void)
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "warning: The image needs a newer Ocre: "), text);
 }
 
+/* The library for the signatures fails */
+static bool cannot_check;
+
+enum ocre_platform_ecdsa_result __real_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash);
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash);
+
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash)
+{
+	return cannot_check ? OCRE_PLATFORM_ECDSA_NOT_CHECKED
+			    : __real_ocre_platform_ecdsa_verify(curve, key, signature, hash);
+}
+
+/* If it is not known who has signed it, this is an error, and not the same as an image without a signature */
+static void test_inspect_signature(void)
+{
+	static const char *const directories[] = {"src", "src/ocre", "src/ocre/etc", CONFIG_OCRE_CONFIG_DIRECTORY,
+						  CONFIG_OCRE_CONFIG_DIRECTORY "/trust"};
+	char old_directory[256];
+	struct bytes key = read_data("trusted.pem");
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, load_file("signed.tar.gz", "signed", NULL), error.text);
+
+	/* The configuration is in a relative directory in this build */
+
+	TEST_ASSERT_NOT_NULL(getcwd(old_directory, sizeof(old_directory)));
+	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_dir));
+
+	for (size_t i = 0; i < sizeof(directories) / sizeof(directories[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, mkdir(directories[i], 0755), directories[i]);
+	}
+
+	tmp_write("key", key.data, key.size);
+	TEST_ASSERT_EQUAL_INT(0, rename("key", CONFIG_OCRE_CONFIG_DIRECTORY "/trust/key.pem"));
+	bytes_free(&key);
+
+	cannot_check = true;
+
+	const int failed = ocre_context_inspect_image(context, "signed", add_field, text, &error);
+
+	cannot_check = false;
+	assert_error(failed, -1, OCRE_ERROR_FAILED,
+		     "The signature cannot be checked. Probably there is not enough memory");
+	TEST_ASSERT_NULL_MESSAGE(strstr(text, "signature: "), text);
+
+	const int rc = ocre_context_inspect_image(context, "signed", add_field, text, &error);
+
+	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "signature: "), text);
+}
+
 static void test_inspect_errors(void)
 {
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_inspect_image(context, "missing", add_field, text, &error));
@@ -757,6 +816,7 @@ int main(void)
 	RUN_TEST(test_inspect);
 	RUN_TEST(test_inspect_names);
 	RUN_TEST(test_inspect_newer);
+	RUN_TEST(test_inspect_signature);
 	RUN_TEST(test_inspect_errors);
 	RUN_TEST(test_tag);
 	RUN_TEST(test_remove);

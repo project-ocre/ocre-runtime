@@ -134,6 +134,28 @@ void *__wrap_ocre_platform_malloc(size_t size)
 	return size <= free_memory ? __real_ocre_platform_malloc(size) : NULL;
 }
 
+/* How often the library for the signatures has too little memory */
+static int checks_without_memory;
+
+enum ocre_platform_ecdsa_result __real_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash);
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash);
+
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash)
+{
+	if (checks_without_memory) {
+		checks_without_memory--;
+		return OCRE_PLATFORM_ECDSA_NOT_CHECKED;
+	}
+
+	return __real_ocre_platform_ecdsa_verify(curve, key, signature, hash);
+}
+
 int __wrap_ocre_platform_reserve_space(int fd, uint64_t size);
 
 int __wrap_ocre_platform_reserve_space(int fd, uint64_t size)
@@ -171,6 +193,7 @@ void setUp(void)
 	strcpy(dir + strlen(dir) - 6, "XXXXXX");
 	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
 	fail_write = 0;
+	checks_without_memory = 0;
 	ocre_oci_keys_require(false);
 	free_space = 0;
 	synced_files = 0;
@@ -627,8 +650,9 @@ static bool has_signature(void)
 	return !stat(path, &st);
 }
 
-#define NOT_SIGNED "The image is not signed, and this Ocre only accepts signed images"
-#define NOT_OURS   "The image is signed with a key that this Ocre does not trust"
+#define NOT_SIGNED  "The image is not signed, and this Ocre only accepts signed images"
+#define NOT_CHECKED "The signature cannot be checked. Probably there is not enough memory"
+#define NOT_OURS    "The image is signed with a key that this Ocre does not trust"
 
 /* Of ocre-image, and of cosign and oras */
 static void test_signature(void)
@@ -850,11 +874,60 @@ static void test_later_signature(void)
 	}
 }
 
+/* Then nobody knows if the image is signed, so it is refused, but not as one of somebody else */
+static void test_signature_without_memory(void)
+{
+	tar = read_archive("signed.tar.gz");
+	use_key("trusted.pem");
+	checks_without_memory = 2;
+	ASSERT_FAILS(NOT_CHECKED, load(tar.size));
+	TEST_ASSERT_EQUAL_STRING("", loaded);
+	TEST_ASSERT_FALSE(has_signature());
+
+	/* If it is not required, the image is stored with it, and can be checked later */
+
+	ocre_oci_keys_require(false);
+	ASSERT_WORKS(load(tar.size));
+	TEST_ASSERT_TRUE(has_signature());
+	TEST_ASSERT_EQUAL_INT(0, checks_without_memory);
+	ocre_oci_keys_require(true);
+
+	/* The stored one, and then the one in the file */
+
+	checks_without_memory = 2;
+	ASSERT_FAILS(NOT_CHECKED, load(tar.size));
+	ASSERT_WORKS(load(tar.size));
+	bytes_free(&tar);
+	tearDown();
+	setUp();
+
+	/* One of somebody else after it changes nothing */
+
+	sign_often("right", 1, "other key");
+	use_key("trusted.pem");
+	checks_without_memory = 1;
+	ASSERT_FAILS(NOT_CHECKED, load(tar.size));
+	ASSERT_WORKS(load(tar.size));
+}
+
+/* Each check takes a while on a small device, so an image cannot keep it busy for as long as it likes */
+static void test_too_many_signatures(void)
+{
+	sign_often("other key", 31, "right");
+	use_key("trusted.pem");
+	ASSERT_WORKS(load(tar.size));
+	tearDown();
+	setUp();
+	sign_often("other key", 32, "right");
+	use_key("trusted.pem");
+	ASSERT_FAILS(NOT_OURS, load(tar.size));
+}
+
 static void test_wrong_key(void)
 {
 	tar = read_archive("signed.tar.gz");
 	use_key("needs.txt");
-	ASSERT_FAILS("/trust/key.pem' is not a public key of the type ECDSA P-256", load(tar.size));
+	ASSERT_FAILS("/trust/key.pem' is not a public key of the type ECDSA P-384 or P-521", load(tar.size));
 	ocre_oci_keys_require(false);
 	ASSERT_WORKS(load(tar.size));
 	TEST_ASSERT_TRUE(has_signature());
@@ -1679,7 +1752,9 @@ int main(void)
 	RUN_TEST(test_zstd);
 	RUN_TEST(test_signature);
 	RUN_TEST(test_several_signatures);
+	RUN_TEST(test_too_many_signatures);
 	RUN_TEST(test_later_signature);
+	RUN_TEST(test_signature_without_memory);
 	RUN_TEST(test_wrong_key);
 	RUN_TEST(test_keys_that_are_not_required);
 	RUN_TEST(test_share);

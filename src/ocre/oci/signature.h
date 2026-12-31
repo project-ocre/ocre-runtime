@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <ocre/platform/ecdsa.h>
+
 #include "document.h"
 
 /**
@@ -18,8 +20,8 @@
  * @brief The signatures of an image, in the format of cosign 3 with a key pair
  *
  * A signature is a small image of its own, which names the signed one. Its only layer is a "bundle": a JSON document
- * with a text and its signature of the type ECDSA P-256. The text has the digest of the signed image. Nothing else of
- * it is believed, for example names and times.
+ * with a text and its signature of the type ECDSA. The text has the digest of the signed image. Nothing else of it is
+ * believed, for example names and times.
  */
 
 struct ocre_error;
@@ -41,6 +43,16 @@ struct ocre_oci_signatures {
 	size_t count;
 };
 
+/** What a check has found, the best one first */
+enum ocre_oci_signature_result {
+	OCRE_OCI_SIGNED,
+	OCRE_OCI_SIGNED_BY_OTHERS, /**< With a key that is not one of ours */
+	OCRE_OCI_NOT_SIGNED,
+	OCRE_OCI_NOT_CHECKED, /**< There was not enough memory, or the library for the check has failed */
+};
+
+#ifdef OCRE_PLATFORM_HAS_ECDSA
+
 /**
  * @brief Read the manifest of a signature
  *
@@ -60,19 +72,13 @@ int ocre_oci_signatures_add(struct ocre_oci_signatures *signatures, const char *
 /** @brief Read the ones of a stored image. Returns 0 on success, also if it has none. -1 on failure, with errno. */
 int ocre_oci_signatures_read(const char *images_dir, const char *dir, struct ocre_oci_signatures *signatures);
 
-/** What a check has found, the best one first */
-enum ocre_oci_signature_result {
-	OCRE_OCI_SIGNED,
-	OCRE_OCI_SIGNED_BY_OTHERS, /**< With a key that is not one of ours */
-	OCRE_OCI_NOT_SIGNED,
-	OCRE_OCI_NOT_CHECKED, /**< There was not enough memory */
-};
-
 /** @brief Free the memory */
 void ocre_oci_signatures_free(struct ocre_oci_signatures *signatures);
 
 /**
  * @brief Check if the owner of one of the keys has signed an image
+ *
+ * One valid signature is enough. A signature is only compared with the keys of its type.
  *
  * @param signatures The signatures
  * @param digest The digest of the image
@@ -87,5 +93,58 @@ enum ocre_oci_signature_result ocre_oci_signatures_check(const struct ocre_oci_s
 
 /** @brief Tell why an image is refused. Always returns -1. */
 int ocre_oci_signature_explain(enum ocre_oci_signature_result result, struct ocre_error *error);
+
+#else
+
+/* No image has a signature. The compiler then removes the code that uses these. */
+
+static inline int ocre_oci_signature_parse(const char *text, size_t size, uint8_t subject[OCRE_OCI_DIGEST_SIZE],
+					   struct ocre_oci_descriptor *bundle)
+{
+	(void)text;
+	(void)size;
+	(void)subject;
+	(void)bundle;
+
+	return -1;
+}
+
+static inline int ocre_oci_signatures_read(const char *images_dir, const char *dir,
+					   struct ocre_oci_signatures *signatures)
+{
+	(void)images_dir;
+	(void)dir;
+	*signatures = (struct ocre_oci_signatures){0};
+
+	return 0;
+}
+
+static inline void ocre_oci_signatures_free(struct ocre_oci_signatures *signatures)
+{
+	(void)signatures;
+}
+
+static inline enum ocre_oci_signature_result ocre_oci_signatures_check(const struct ocre_oci_signatures *signatures,
+								       const uint8_t digest[OCRE_OCI_DIGEST_SIZE],
+								       const struct ocre_oci_keys *keys,
+								       const char **name)
+{
+	(void)signatures;
+	(void)digest;
+	(void)keys;
+	(void)name;
+
+	return OCRE_OCI_NOT_SIGNED;
+}
+
+static inline int ocre_oci_signature_explain(enum ocre_oci_signature_result result, struct ocre_error *error)
+{
+	(void)result;
+	(void)error;
+
+	return -1;
+}
+
+#endif
 
 #endif /* OCRE_OCI_SIGNATURE_H */

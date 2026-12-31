@@ -96,6 +96,34 @@ config OCRE_HTTPS_CA_FILES
 		spaces, in the PEM or DER format. The build puts them into the
 		firmware. Without any, all the downloads with https fail.
 
+config OCRE_SIGNATURE_P384
+	bool "Signatures of the type ECDSA P-384"
+	default y if OCRE_DOWNLOAD_HTTPS || (OCRE_REMOTE && !OCRE_REMOTE_WITHOUT_KEY) || OCRE_ONLY_SIGNED_IMAGES
+	default n
+	depends on CRYPTO_MBEDTLS && MBEDTLS_ECDSA_C
+	depends on MBEDTLS_ECP_DP_SECP384R1_ENABLED && MBEDTLS_SHA384_C
+	---help---
+		Check the signatures of images that were made with a key of this
+		type. It is the usual one. "ocre image inspect" then shows whose key
+		has signed an image.
+
+		Without this and OCRE_SIGNATURE_P521, the firmware does not know any
+		signatures, and does not keep them for "ocre save".
+
+		Mbed TLS checks them. So this is the default if the firmware already
+		uses it for https or the remote control, or if it needs signed images.
+		In the other ones, it is much larger.
+
+config OCRE_SIGNATURE_P521
+	bool "Signatures of the type ECDSA P-521"
+	default y if OCRE_DOWNLOAD_HTTPS || (OCRE_REMOTE && !OCRE_REMOTE_WITHOUT_KEY) || OCRE_ONLY_SIGNED_IMAGES
+	default n
+	depends on CRYPTO_MBEDTLS && MBEDTLS_ECDSA_C
+	depends on MBEDTLS_ECP_DP_SECP521R1_ENABLED && MBEDTLS_SHA512_C
+	---help---
+		The same for keys of this type. They are larger, and the check takes
+		longer.
+
 config OCRE_ONLY_SIGNED_IMAGES
 	bool "Only accept signed images"
 	default n
@@ -103,14 +131,16 @@ config OCRE_ONLY_SIGNED_IMAGES
 		Refuse all the images without a signature of a trusted key. The
 		keys are in the directory "trust" of the working directory, or in
 		the firmware, with OCRE_TRUST_FILES. Without any, or if one is not
-		valid, no image is accepted.
+		valid, no image is accepted. The build fails without
+		OCRE_SIGNATURE_P384 and OCRE_SIGNATURE_P521, which need Mbed TLS.
 
 config OCRE_TRUST_FILES
 	string "Files with the public keys that sign the images"
 	default ""
 	---help---
-		Absolute paths of public keys of the type ECDSA P-256, separated by
-		spaces, in the PEM format. The build puts them into the firmware.
+		Absolute paths of public keys of the type ECDSA P-384 or P-521,
+		separated by spaces, in the PEM format. The build puts them into the
+		firmware, and fails if one has a type that is not enabled.
 		OCRE_ONLY_SIGNED_IMAGES then only accepts what they have signed.
 		More keys can be in the directory "trust" of the working directory.
 

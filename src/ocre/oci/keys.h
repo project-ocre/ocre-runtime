@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ecdsa.h"
+#include <ocre/platform/ecdsa.h>
 
 /**
  * @file
@@ -24,6 +24,8 @@
  * By default, they only tell who has signed an image, and an image without a signature is accepted too. After
  * ocre_oci_keys_require(true), or with CONFIG_OCRE_ONLY_SIGNED_IMAGES, only images with a signature of one of them are
  * accepted. Then no image is accepted if there is no key, or if one is not valid.
+ *
+ * The keys are of the type ECDSA P-384 or P-521. A firmware without both of them looks at no key.
  */
 
 struct ocre_error;
@@ -34,7 +36,8 @@ struct ocre_error;
 /** A public key */
 struct ocre_oci_key {
 	char *name; /**< The path of its file, or OCRE_OCI_FIRMWARE_KEY */
-	uint8_t point[OCRE_OCI_ECDSA_SIZE];
+	enum ocre_platform_ecdsa_curve curve;
+	uint8_t point[OCRE_PLATFORM_ECDSA_MAX_POINT_SIZE]; /**< As ocre_platform_ecdsa_verify() needs it */
 };
 
 /** All of them */
@@ -42,6 +45,8 @@ struct ocre_oci_keys {
 	size_t count;
 	struct ocre_oci_key *keys;
 };
+
+#ifdef OCRE_PLATFORM_HAS_ECDSA
 
 /**
  * @brief Read the keys
@@ -75,5 +80,44 @@ void ocre_oci_keys_warn(const char *config_dir);
 
 /** @brief Free the memory of the keys */
 void ocre_oci_keys_free(struct ocre_oci_keys *keys);
+
+#else
+
+#ifdef CONFIG_OCRE_ONLY_SIGNED_IMAGES
+#error CONFIG_OCRE_ONLY_SIGNED_IMAGES needs CONFIG_OCRE_SIGNATURE_P384 or CONFIG_OCRE_SIGNATURE_P521, and they need Mbed TLS
+#endif
+
+/* A firmware without signatures accepts all the images. The compiler then removes the code that uses these. */
+
+static inline int ocre_oci_keys_read(const char *config_dir, struct ocre_oci_keys *keys, struct ocre_error *error)
+{
+	(void)config_dir;
+	(void)error;
+	*keys = (struct ocre_oci_keys){0};
+
+	return 0;
+}
+
+static inline void ocre_oci_keys_require(bool required)
+{
+	(void)required;
+}
+
+static inline bool ocre_oci_keys_are_required(void)
+{
+	return false;
+}
+
+static inline void ocre_oci_keys_warn(const char *config_dir)
+{
+	(void)config_dir;
+}
+
+static inline void ocre_oci_keys_free(struct ocre_oci_keys *keys)
+{
+	(void)keys;
+}
+
+#endif
 
 #endif /* OCRE_OCI_KEYS_H */

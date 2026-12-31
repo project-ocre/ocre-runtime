@@ -384,8 +384,10 @@ static int read_entry(const struct document *document, const struct ocre_oci_jso
 		return -1;
 	}
 
+#ifdef OCRE_PLATFORM_HAS_ECDSA
 	entry->is_signature = entry->descriptor.media == OCRE_OCI_MEDIA_MANIFEST && found &&
 			      ocre_oci_json_is(&value, OCRE_OCI_SIGNATURE_TYPE);
+#endif
 	entry->is_image = (entry->descriptor.media == OCRE_OCI_MEDIA_INDEX ||
 			   entry->descriptor.media == OCRE_OCI_MEDIA_MANIFEST) &&
 			  (!found || !value.size || find_media(&value) == OCRE_OCI_MEDIA_WASM_CONFIG) &&

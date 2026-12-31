@@ -59,7 +59,8 @@ CSRCS += $(SRC)/runtime/wamr-wasip1/wamr.c
 
 # Images
 
-CSRCS += $(wildcard $(SRC)/ocre/oci/*.c) $(SRC)/platform/common/sha256.c $(SRC)/ocre/registry/settings.c
+CSRCS += $(filter-out %/keys.c %/signature.c,$(wildcard $(SRC)/ocre/oci/*.c))
+CSRCS += $(SRC)/platform/common/sha256.c $(SRC)/ocre/registry/settings.c
 CFLAGS += ${INCDIR_PREFIX}$(SRC)/core_json/include
 
 ifeq ($(CONFIG_OCRE_IMAGE_GZIP),y)
@@ -103,14 +104,23 @@ generated/ca_certificates.inc: ocre FORCE
 context:: generated/ca_certificates.inc
 endif
 
-# The public keys that sign the images, in the same way
+# The types of keys that can sign the images
+
+SIGNATURE_TYPES-$(CONFIG_OCRE_SIGNATURE_P384) += P-384
+SIGNATURE_TYPES-$(CONFIG_OCRE_SIGNATURE_P521) += P-521
+
+ifneq ($(SIGNATURE_TYPES-y),)
+CSRCS += $(SRC)/ocre/oci/keys.c $(SRC)/ocre/oci/signature.c $(SRC)/platform/nuttx/ecdsa.c
+endif
+
+# The public keys that sign the images, in the same way as the certificates
 
 TRUST_FILES = $(subst ",,$(CONFIG_OCRE_TRUST_FILES))
 CFLAGS += ${DEFINE_PREFIX}OCRE_HAS_FIRMWARE_KEYS
 
 generated/trusted_keys.inc: ocre FORCE
 	$(Q) mkdir -p generated
-	$(Q) python3 $(SRC)/ocre/oci/trusted_keys.py $@.new $(TRUST_FILES)
+	$(Q) python3 $(SRC)/ocre/oci/trusted_keys.py $@.new "$(SIGNATURE_TYPES-y)" $(TRUST_FILES)
 	$(Q) if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 context:: generated/trusted_keys.inc
