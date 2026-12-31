@@ -222,14 +222,50 @@ static const char *fail_remove; /* The name of a directory that cannot be remove
 static int open_directories;
 static int max_open_directories;
 
-int __real_rmdir(const char *path);
-int __real_rename(const char *from, const char *to);
-DIR *__real_opendir(const char *path);
-int __real_closedir(DIR *dir);
+/* When somebody else replaces "tree/a" by a link to "outside" */
+static enum {
+	SWAP_NEVER,
+	SWAP_BEFORE_OPEN,
+	SWAP_WHILE_OPEN,
+	SWAP_ROOT
+} swap;
 
-DIR *__wrap_opendir(const char *path)
+int __real_rmdir(const char *path);
+DIR *__real_fdopendir(int fd);
+int __real_closedir(DIR *dir);
+int __real_fstatat(int dir, const char *name, struct stat *st, int flags);
+int __real_unlinkat(int dir, const char *name, int flags);
+int __real_renameat(int dir, const char *name, int new_dir, const char *new_name);
+
+static void swap_directory(void)
 {
-	DIR *dir = __real_opendir(path);
+	char from[PATH_MAX];
+
+	swap = SWAP_NEVER;
+	snprintf(from, sizeof(from), "%s", tmp_path("tree/a"));
+	TEST_ASSERT_EQUAL_INT(0, rename(from, tmp_path("moved")));
+	TEST_ASSERT_EQUAL_INT(0, symlink("../outside", from));
+}
+
+int __wrap_rmdir(const char *path)
+{
+	const int rc = __real_rmdir(path);
+
+	/* It is not empty, so it is opened next */
+
+	if (rc && swap == SWAP_ROOT) {
+		swap = SWAP_NEVER;
+		TEST_ASSERT_EQUAL_INT(ENOTEMPTY, errno);
+		TEST_ASSERT_EQUAL_INT(0, rename(path, tmp_path("moved")));
+		TEST_ASSERT_EQUAL_INT(0, symlink("outside", path));
+	}
+
+	return rc;
+}
+
+DIR *__wrap_fdopendir(int fd)
+{
+	DIR *dir = __real_fdopendir(fd);
 
 	if (dir && ++open_directories > max_open_directories) {
 		max_open_directories = open_directories;
@@ -245,39 +281,59 @@ int __wrap_closedir(DIR *dir)
 	return __real_closedir(dir);
 }
 
-/* On Linux, this also works if the directory is open. Other systems refuse it. */
-int __wrap_rmdir(const char *path)
+int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags)
+{
+	const int rc = __real_fstatat(dir, name, st, flags);
+
+	if (swap == SWAP_BEFORE_OPEN && !strcmp(name, "a")) {
+		swap_directory();
+	}
+
+	return rc;
+}
+
+int __wrap_unlinkat(int dir, const char *name, int flags)
 {
 	struct stat st, opened;
 
-	/* More than the test ever opens */
+	if (swap == SWAP_WHILE_OPEN && !strcmp(name, "file")) {
+		swap_directory();
+	}
 
-	for (int fd = 0; fd < 256 && !stat(path, &st); fd++) {
+	/* On Linux, a directory can also be removed while it is open. Other systems refuse it. There are more numbers
+	 * here than the test ever opens.
+	 */
+
+	for (int fd = 0; fd < 256 && (flags & AT_REMOVEDIR) && !__real_fstatat(dir, name, &st, 0); fd++) {
 		if (!fstat(fd, &opened) && opened.st_dev == st.st_dev && opened.st_ino == st.st_ino) {
 			removed_while_open++;
 		}
 	}
 
-	const char *name = strrchr(path, '/');
-
-	if (fail_remove && name && !strcmp(name + 1, fail_remove)) {
+	if (fail_remove && !strcmp(name, fail_remove)) {
 		errno = EACCES;
 		return -1;
 	}
 
-	return __real_rmdir(path);
+	/* Somebody else was faster */
+
+	if (!strcmp(name, "gone")) {
+		TEST_ASSERT_EQUAL_INT(0, __real_unlinkat(dir, name, flags));
+		errno = ENOENT;
+		return -1;
+	}
+
+	return __real_unlinkat(dir, name, flags);
 }
 
-int __wrap_rename(const char *from, const char *to)
+int __wrap_renameat(int dir, const char *name, int new_dir, const char *new_name)
 {
-	const char *name = strrchr(from, '/');
-
-	if (fail_remove && name && !strcmp(name + 1, fail_remove)) {
+	if (fail_remove && !strcmp(name, fail_remove)) {
 		errno = EACCES;
 		return -1;
 	}
 
-	return __real_rename(from, to);
+	return __real_renameat(dir, name, new_dir, new_name);
 }
 
 static void reset_wrappers(void)
@@ -286,6 +342,7 @@ static void reset_wrappers(void)
 	fail_remove = NULL;
 	open_directories = 0;
 	max_open_directories = 0;
+	swap = SWAP_NEVER;
 }
 
 static void create_tree(void)
@@ -400,7 +457,7 @@ static bool find_name(const char *path, const char *name, int *count)
 		}
 	}
 
-	closedir(dir);
+	__real_closedir(dir); /* It was not counted */
 
 	return found;
 }
@@ -476,6 +533,68 @@ static void test_rm_rf_does_not_follow_links(void)
 	TEST_ASSERT_FALSE(tmp_exists("link"));
 
 	TEST_ASSERT_TRUE(tmp_exists("outside/file"));
+}
+
+/* The same if a directory becomes a link after Ocre has looked at it. It does not matter if this is an error. */
+static void test_rm_rf_directory_becomes_link(void)
+{
+	for (int when = SWAP_BEFORE_OPEN; when <= SWAP_WHILE_OPEN; when++) {
+		tmp_mkdir("outside");
+		tmp_write("outside/file", "x", 1);
+		tmp_mkdir("outside/directory");
+		tmp_write("outside/directory/file", "x", 1);
+		tmp_mkdir("tree");
+		tmp_mkdir("tree/a");
+		tmp_write("tree/a/file", "x", 1);
+		tmp_mkdir("tree/a/directory");
+		tmp_write("tree/a/directory/file", "x", 1);
+
+		swap = when;
+		(void)ocre_util_rm_rf(tmp_path("tree"));
+		TEST_ASSERT_EQUAL_INT(SWAP_NEVER, swap);
+		TEST_ASSERT_EQUAL_INT(0, open_directories);
+
+		TEST_ASSERT_TRUE(tmp_exists("outside/file"));
+		TEST_ASSERT_TRUE(tmp_exists("outside/directory/file"));
+
+		/* What was open is still the same directory */
+
+		TEST_ASSERT_EQUAL_INT(when == SWAP_BEFORE_OPEN, tmp_exists("moved/file"));
+
+		if (tmp_exists("tree")) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("moved")));
+		TEST_ASSERT_TRUE(tmp_exists("outside/file"));
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("outside")));
+	}
+}
+
+/* The same with the directory that has to be removed */
+static void test_rm_rf_root_becomes_link(void)
+{
+	tmp_mkdir("outside");
+	tmp_write("outside/file", "x", 1);
+	tmp_mkdir("tree");
+	tmp_write("tree/file", "x", 1);
+	swap = SWAP_ROOT;
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(SWAP_NEVER, swap);
+	TEST_ASSERT_TRUE(tmp_exists("outside/file"));
+	TEST_ASSERT_TRUE(tmp_exists("moved/file"));
+}
+
+/* What somebody else has removed is not the reason why something stays */
+static void test_rm_rf_with_somebody_else(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/a");
+	tmp_write("tree/a/gone", "x", 1);
+	fail_remove = "a";
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(EACCES, errno);
+	TEST_ASSERT_TRUE(tmp_exists("tree/a"));
 }
 
 static void test_rm_rf_without_memory(void)
@@ -590,6 +709,9 @@ int main(void)
 	RUN_TEST(test_rm_rf_file);
 	RUN_TEST(test_rm_rf_errors);
 	RUN_TEST(test_rm_rf_does_not_follow_links);
+	RUN_TEST(test_rm_rf_directory_becomes_link);
+	RUN_TEST(test_rm_rf_root_becomes_link);
+	RUN_TEST(test_rm_rf_with_somebody_else);
 	RUN_TEST(test_rm_rf_without_memory);
 	RUN_TEST(test_remove_container_directory);
 	RUN_TEST(test_remove_container_directory_with_leftovers);

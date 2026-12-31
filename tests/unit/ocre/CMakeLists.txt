@@ -150,7 +150,7 @@ ocre_add_unit_test(images
 ocre_add_unit_test(util
     SOURCES util.c
     LIBRARIES OcreTestLibrary
-    WRAP rmdir rename opendir closedir mkdir
+    WRAP mkdir rmdir fdopendir closedir fstatat unlinkat renameat
 )
 
 target_include_directories(test_util PRIVATE

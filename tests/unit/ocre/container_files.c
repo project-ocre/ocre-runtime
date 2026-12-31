@@ -509,6 +509,17 @@ static void test_read_error(void)
 		ocre_error_clear(&error);
 	}
 
+	/* The reason is not that the directory is not empty */
+
+	entries_before_error = 0;
+
+	const int removed = ocre_util_rm_rf(tmp_path("volumes/v"));
+	const int remove_errno = errno;
+
+	entries_before_error = -1;
+	TEST_ASSERT_EQUAL_INT(-1, removed);
+	TEST_ASSERT_EQUAL_INT(EIO, remove_errno);
+
 	/* This one could have files */
 
 	ocre_util_rm_rf(tmp_path("volumes/v"));
