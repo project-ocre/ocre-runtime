@@ -377,6 +377,16 @@ static int add_devices(struct ocre_container_config *config, const struct ocre_c
 	return 0;
 }
 
+/* Tell if one of the mounts is a volume, and not a path */
+static bool has_volume(char *const *mounts)
+{
+	while (mounts && *mounts && **mounts == '/') {
+		mounts++;
+	}
+
+	return mounts && *mounts;
+}
+
 /* This also completes the settings */
 static int create_container(const struct local *local, const char *chosen_id, struct ocre_container_config *config,
 			    struct ocre_ipc_message *answer, struct ocre_error *error)
@@ -407,11 +417,13 @@ static int create_container(const struct local *local, const char *chosen_id, st
 
 	clean_containers(local);
 
-	/* If two of them were created at the same time, none of them would find the settings of the other one */
+	/* If two of them were created at the same time, none of them would find the settings of the other one. And an
+	 * empty volume could get the files of both images.
+	 */
 
 	const bool has_exclusive = ocre_vfs_conflict((const char *const *)config->devices, NULL, NULL);
 
-	int lock = lock_containers(local, !has_exclusive, error);
+	int lock = lock_containers(local, !has_exclusive && !has_volume(config->mounts), error);
 	if (lock < 0) {
 		return -1;
 	}

@@ -1698,8 +1698,13 @@ void test_volume_lock(void)
 	static const char create_command[] = " create -n id -v test-lock:/data return0 2>&1";
 	static const char remove_command[] = " volume rm test-lock 2>&1";
 	char output[1024];
-	const char *const commands[] = {create_command, remove_command};
-	const int held[] = {LOCK_EX, LOCK_SH};
+	const char *const commands[] = {create_command, remove_command, create_command, remove_command};
+
+	/* The third one is while another container is created. If both could fill the volume, it would get the files of
+	 * two images.
+	 */
+
+	const int held[] = {LOCK_EX, LOCK_SH, LOCK_SH, LOCK_EX};
 
 	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
 		char command[256];
@@ -1717,7 +1722,7 @@ void test_volume_lock(void)
 
 		snprintf(command, sizeof(command), TIMEOUT OCRE_PATH "%s", commands[i]);
 
-		if (i == 1) {
+		if (commands[i] == remove_command) {
 			/* The container still uses it */
 
 			TEST_ASSERT_NOT_EQUAL_INT(0, run(command, output, sizeof(output)));
