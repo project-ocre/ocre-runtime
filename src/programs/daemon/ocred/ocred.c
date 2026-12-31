@@ -30,6 +30,7 @@
 #include <ocre/ipc/key.h>
 #include <ocre/ipc/tcp.h>
 #include <ocre/ipc/transport.h>
+#include <ocre/platform/local.h>
 #include <ocre/platform/process_name.h>
 
 #include "../../../ocre/oci/keys.h"
@@ -41,11 +42,11 @@
 #include "pid_file.h"
 #include "server.h"
 
-/* Each client has a helper for as long as it is connected. Half of them can wait for containers. */
-#define MAX_HELPERS	    1024
+/* Each one has a helper while there is a request. Half of the helpers can wait for containers. */
+#define MAX_CONNECTIONS	    1024
 
 /* Of these, the ones for clients in the network. So they cannot take the places of the local ones. */
-#define MAX_REMOTE_HELPERS  64
+#define MAX_REMOTE	    64
 
 #define MAX_LISTENERS	    8
 
@@ -277,52 +278,128 @@ static int add_address(struct listeners *listeners, const char *text)
 	return 0;
 }
 
-struct helper {
-	pid_t pid;
-	bool remote; /* The client is in the network */
+/* A new client gives its place back after the others that do nothing, because its request is maybe on the way. But if
+ * it never sends one, it must not keep the place. For the ones in the network, their bridge has a limit for this.
+ */
+#define NEW_CLIENT_MS 10000
+
+/* A client. If it is in the network, this is the connection to its bridge, which is another process of ours. */
+struct connection {
+	int socket;
+	pid_t helper;	    /* The process with the current request, or zero */
+	int64_t idle_since; /* When the last request ended. Zero for a new one in the network. */
+	bool remote;
+	pid_t bridge;	  /* Zero if it has already ended */
+	int64_t end_time; /* When the bridge was told to end, or zero */
 };
 
-/* The other children are the supervisors of the containers, which have lost their parent */
-struct helpers {
-	struct helper items[MAX_HELPERS];
+/* How long a bridge can take to end if its client does nothing. This is more than what it gives the client. */
+#define END_TIMEOUT_MS 1000
+
+struct connections {
+	struct connection items[MAX_CONNECTIONS];
 	int count;
 	int remote_count;
+	int helper_count;
+	bool ending; /* No more requests */
 };
 
-static void collect_children(struct helpers *helpers)
+static void remove_connection(struct connections *connections, int i)
+{
+	close(connections->items[i].socket);
+	connections->remote_count -= connections->items[i].remote;
+	connections->items[i] = connections->items[--connections->count];
+}
+
+/* How long a client can take to read the answer before it can lose its place. It still gets all of it. */
+#define READ_TIMEOUT_MS 1000
+
+/* Returns true if this connection has no request, but its client did not read the last answer yet. Then there is maybe
+ * no space for the message that the connection is closed. The ones in the network are for their bridge.
+ */
+static bool is_reading(const struct connection *connection)
+{
+	return !connection->helper && !connection->remote && !ocre_platform_local_is_read(connection->socket);
+}
+
+/* Close a connection without a helper. If there is a request already, nobody has read it, and this is the answer. */
+static void refuse_connection(struct connections *connections, int i, const struct ocre_ipc_message *answer)
+{
+	char *data;
+	size_t len;
+
+	if (!ocre_ipc_encode(answer, true, &data, &len)) {
+		/* This only fails if the client is gone, or if it did not read the last answer for a long time */
+
+		send(connections->items[i].socket, data, len, MSG_NOSIGNAL | MSG_DONTWAIT);
+		free(data);
+	}
+
+	remove_connection(connections, i);
+}
+
+/* Close a connection between two requests. Then the client knows that it can send the next one again. */
+static void end_connection(struct connections *connections, int i)
+{
+	const struct ocre_ipc_message answer = {.error = OCRE_IPC_ERROR_CLOSING};
+
+	refuse_connection(connections, i, &answer);
+}
+
+/* The bridge ends as soon as its client does not wait for an answer. Its connection is removed after that. */
+static void end_bridge(struct connection *connection)
+{
+	if (connection->bridge) {
+		kill(connection->bridge, SIGTERM);
+	}
+
+	connection->end_time = ocred_server_now();
+}
+
+/* The other children are the supervisors of the containers, which have lost their parent */
+static void collect_children(struct connections *connections)
 {
 	pid_t pid;
+	int status;
 
-	while ((pid = waitpid(-1, NULL, WNOHANG)) > 0) {
-		for (int i = 0; i < helpers->count; i++) {
-			if (helpers->items[i].pid == pid) {
-				helpers->remote_count -= helpers->items[i].remote;
-				helpers->items[i] = helpers->items[--helpers->count];
+	while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+		for (int i = 0; i < connections->count; i++) {
+			struct connection *connection = &connections->items[i];
+
+			if (connection->bridge == pid) {
+				/* We see the end of its connection, but maybe there is still a helper */
+
+				connection->bridge = 0;
 				break;
 			}
+
+			if (connection->helper != pid) {
+				continue;
+			}
+
+			connection->helper = 0;
+			connection->idle_since = ocred_server_now();
+			connections->helper_count--;
+
+			if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+				remove_connection(connections, i);
+			} else if (connections->ending) {
+				end_connection(connections, i);
+			}
+
+			break;
 		}
 	}
 }
 
-static void start_helper(const struct listeners *listeners, struct local *local, struct helpers *helpers,
-			 const sigset_t *wait_mask, int client, bool remote)
+/* A new process only needs one connection. The others would stay open if we close them. */
+static void start_child(const struct listeners *listeners, struct local *local, const struct connections *connections,
+			int socket)
 {
-	/* Leave some for the clients that can kill the containers */
-
-	const bool can_wait = helpers->count < MAX_HELPERS / 2;
-
-	fflush(NULL);
-
-	pid_t pid = fork();
-	if (pid < 0) {
-		perror("fork");
-		return;
-	}
-
-	if (pid) {
-		helpers->items[helpers->count++] = (struct helper){.pid = pid, .remote = remote};
-		helpers->remote_count += remote;
-		return;
+	for (int i = 0; i < connections->count; i++) {
+		if (connections->items[i].socket != socket) {
+			close(connections->items[i].socket);
+		}
 	}
 
 	/* A new daemon can use the directory and the socket, even if we are still waiting for a container */
@@ -336,70 +413,318 @@ static void start_helper(const struct listeners *listeners, struct local *local,
 
 	setpgid(0, 0);
 	signal(SIGINT, SIG_IGN);
+}
 
-	/* Until there is a request. Check stop_containers(). */
+/* Start the process for a request, which is already there. If this fails, the connection is removed. */
+static void start_helper(const struct listeners *listeners, struct local *local, struct connections *connections,
+			 const sigset_t *wait_mask, int i)
+{
+	struct connection *connection = &connections->items[i];
+
+	/* Leave some for the clients that can kill the containers */
+
+	const bool can_wait = connections->helper_count < MAX_CONNECTIONS / 2;
+
+	fflush(NULL);
+
+	const pid_t pid = fork();
+
+	if (pid < 0) {
+		struct ocre_ipc_message answer = {.error = OCRE_IPC_ERROR_FAILED};
+
+		perror("fork");
+		ocre_ipc_add(&answer, "message", "The daemon cannot start a process for the request");
+		refuse_connection(connections, i, &answer);
+		ocre_ipc_clear(&answer);
+		return;
+	}
+
+	if (pid) {
+		connection->helper = pid;
+		connections->helper_count++;
+		return;
+	}
+
+	start_child(listeners, local, connections, connection->socket);
+
+	/* Until it has the whole request. Check stop_containers(). */
 
 	signal(SIGTERM, SIG_DFL);
 	signal(SIGCHLD, SIG_DFL);
 	pthread_sigmask(SIG_SETMASK, wait_mask, NULL);
 
-	const struct ocred_client info = {
-		.socket = client, .remote = remote, .key_file = key_file, .can_wait = can_wait};
+	const bool keep = ocred_helper_run(local, connection->socket, can_wait, verbose);
 
-	ocred_helper_run(local, &info, verbose);
 	ocre_local_close(local);
-
-	exit(0);
+	exit(keep ? 0 : 1);
 }
 
-/* Returns false if we have to wait before the next try */
-static bool accept_client(const struct listeners *listeners, const struct listener *listener, struct local *local,
-			  struct helpers *helpers, const sigset_t *wait_mask)
+/* Returns true if the bridge gives its place back soon. It does not if its client still receives the output of the last
+ * request, and maybe does not read it at all. We do not know this.
+ */
+static bool is_ending(const struct connection *connection, int64_t now)
 {
-	const int client = accept4(listener->fd, NULL, NULL, SOCK_CLOEXEC);
+	return connection->end_time && !connection->helper && now - connection->end_time < END_TIMEOUT_MS;
+}
 
-	if (client >= 0) {
-		start_helper(listeners, local, helpers, wait_mask, client, !listener->address.path);
-		close(client);
-		return true;
+/* If there are too many in the network, it does not help if a local one goes */
+static bool needs_remote_place(const struct connections *connections, bool remote)
+{
+	return remote && connections->remote_count == MAX_REMOTE;
+}
+
+/* Returns true if somebody can give a place back soon, but nothing wakes us up for this */
+static bool expects_place(const struct connections *connections, bool remote, int64_t now)
+{
+	const bool only_remote = needs_remote_place(connections, remote);
+
+	for (int i = 0; i < connections->count; i++) {
+		const struct connection *connection = &connections->items[i];
+
+		/* It is no reason to wait if somebody reads for longer than this, because find_idle() takes them */
+
+		if (is_ending(connection, now) ||
+		    (!only_remote && now - connection->idle_since < READ_TIMEOUT_MS && is_reading(connection))) {
+			return true;
+		}
 	}
-
-	if (errno == EAGAIN || errno == EINTR || errno == ECONNABORTED) {
-		return true;
-	}
-
-	/* Probably out of file descriptors. Avoid a busy loop. */
-
-	perror("accept");
 
 	return false;
 }
 
-static void serve(const struct listeners *listeners, struct local *local, struct helpers *helpers,
+/* Find the connection that did not have a request for the longest time. One whose client still reads the last answer,
+ * and that for at least this time, is only for when there is no other one. Returns -1 if there is none, or if one is
+ * ending already.
+ */
+static int find_idle(const struct connections *connections, bool remote, int64_t now, int read_ms)
+{
+	int found = -1;
+	int reading = -1;
+
+	for (int i = 0; i < connections->count; i++) {
+		const struct connection *connection = &connections->items[i];
+
+		if (connection->remote != remote || connection->helper || !connection->idle_since) {
+			continue;
+		}
+
+		if (is_ending(connection, now)) {
+			return -1;
+		}
+
+		if (connection->end_time) {
+			continue;
+		}
+
+		if (found >= 0 && connection->idle_since >= connections->items[found].idle_since) {
+			continue;
+		}
+
+		if (!is_reading(connection)) {
+			found = i;
+		} else if (now - connection->idle_since >= read_ms &&
+			   (reading < 0 || connection->idle_since < connections->items[reading].idle_since)) {
+			reading = i;
+		}
+	}
+
+	return found >= 0 ? found : reading;
+}
+
+/* If there are too many open files, close a connection that nobody uses now. This cannot wait until somebody has read
+ * an answer, because the new client is already there. Returns false if this does not help.
+ */
+static bool give_file_back(struct connections *connections)
+{
+	const bool full = errno == EMFILE || errno == ENFILE;
+	const int idle = full ? find_idle(connections, false, ocred_server_now(), 0) : -1;
+
+	if (idle >= 0) {
+		end_connection(connections, idle);
+	}
+
+	return idle >= 0;
+}
+
+/* Start the process for a client in the network. For us, it is the client. Returns its connection. */
+static int start_bridge(const struct listeners *listeners, struct local *local, struct connections *connections,
+			const sigset_t *wait_mask, int client, pid_t *bridge)
+{
+	int ends[2];
+
+	while (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends)) {
+		if (!give_file_back(connections)) {
+			perror("socketpair");
+			return -1;
+		}
+	}
+
+	fflush(NULL);
+
+	*bridge = fork();
+
+	if (*bridge < 0) {
+		perror("fork");
+		close(ends[0]);
+		close(ends[1]);
+		return -1;
+	}
+
+	if (!*bridge) {
+		start_child(listeners, local, connections, -1);
+		ocre_local_close(local);
+		close(ends[0]);
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		pthread_sigmask(SIG_SETMASK, wait_mask, NULL);
+		ocred_remote_run(client, ends[1], key_file, verbose);
+		exit(0);
+	}
+
+	close(ends[1]);
+
+	return ends[0];
+}
+
+static bool is_full(const struct connections *connections, bool remote)
+{
+	return connections->count == MAX_CONNECTIONS || (remote && connections->remote_count == MAX_REMOTE);
+}
+
+/* If there is no place for a new client, find who has to give one back. Returns -1 if this is not possible now. */
+static int find_place(const struct connections *connections, bool remote, int64_t now)
+{
+	const bool only_remote = needs_remote_place(connections, remote);
+	const int local = only_remote ? -1 : find_idle(connections, false, now, READ_TIMEOUT_MS);
+
+	return local >= 0 ? local : find_idle(connections, true, now, READ_TIMEOUT_MS);
+}
+
+/* Returns false if we have to wait before the next try */
+static bool accept_client(const struct listeners *listeners, const struct listener *listener, struct local *local,
+			  struct connections *connections, const sigset_t *wait_mask)
+{
+	const bool remote = !listener->address.path;
+
+	if (is_full(connections, remote)) {
+		const int i = find_place(connections, remote, ocred_server_now());
+
+		if (i < 0 || connections->items[i].remote) {
+			/* The new client has to wait until the bridge has ended */
+
+			if (i >= 0) {
+				end_bridge(&connections->items[i]);
+			}
+
+			return true;
+		}
+
+		end_connection(connections, i);
+	}
+
+	int s;
+
+	do {
+		s = accept4(listener->fd, NULL, NULL, SOCK_CLOEXEC);
+	} while (s < 0 && give_file_back(connections));
+
+	if (s < 0) {
+		if (errno == EAGAIN || errno == EINTR || errno == ECONNABORTED) {
+			return true;
+		}
+
+		/* Probably out of file descriptors. Avoid a busy loop. */
+
+		perror("accept");
+
+		return false;
+	}
+
+	struct connection connection = {
+		.socket = s,
+		.remote = remote,
+		.idle_since = remote ? 0 : ocred_server_now() + NEW_CLIENT_MS,
+	};
+
+	if (remote) {
+		connection.socket = start_bridge(listeners, local, connections, wait_mask, s, &connection.bridge);
+		close(s);
+	}
+
+	if (connection.socket >= 0) {
+		connections->items[connections->count++] = connection;
+		connections->remote_count += remote;
+	}
+
+	return true;
+}
+
+/* A connection without a request has something to read. This is the next request, or the end. */
+static void handle_connection(const struct listeners *listeners, struct local *local, struct connections *connections,
+			      const sigset_t *wait_mask, int i)
+{
+	char byte;
+	const ssize_t n = recv(connections->items[i].socket, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+
+	if (n > 0) {
+		start_helper(listeners, local, connections, wait_mask, i);
+	} else if (!n || (errno != EAGAIN && errno != EINTR)) {
+		remove_connection(connections, i);
+	}
+}
+
+static void serve(const struct listeners *listeners, struct local *local, struct connections *connections,
 		  const sigset_t *wait_mask)
 {
 	bool wait = false;
+	static struct pollfd pfds[MAX_LISTENERS + MAX_CONNECTIONS];
 
 	while (!stop_requested) {
+		bool retry_soon = wait;
+		const int64_t now = ocred_server_now();
+		const int count = connections->count;
+		struct pollfd *clients = pfds + listeners->count;
 		const struct timespec retry = {.tv_nsec = ACCEPT_RETRY_MS * 1000000};
-		struct pollfd pfds[MAX_LISTENERS];
 
 		for (int i = 0; i < listeners->count; i++) {
 			const struct listener *listener = &listeners->items[i];
-			const bool full = helpers->count == MAX_HELPERS ||
-					  (!listener->address.path && helpers->remote_count == MAX_REMOTE_HELPERS);
+			const bool remote = !listener->address.path;
+			const bool full = is_full(connections, remote) && find_place(connections, remote, now) < 0;
 
+			/* If the place does not come, somebody else has to give one back */
+
+			retry_soon = retry_soon || (full && expects_place(connections, remote, now));
 			pfds[i] = (struct pollfd){.fd = full || wait ? -1 : listener->fd, .events = POLLIN};
 		}
 
-		const int rc = ppoll(pfds, listeners->count, wait ? &retry : NULL, wait_mask);
+		for (int i = 0; i < count; i++) {
+			const struct connection *connection = &connections->items[i];
 
-		collect_children(helpers);
+			clients[i] = (struct pollfd){
+				.fd = connection->helper ? -1 : connection->socket,
+				.events = POLLIN,
+			};
+		}
+
+		const int rc = ppoll(pfds, listeners->count + count, retry_soon ? &retry : NULL, wait_mask);
+
 		wait = false;
 
-		for (int i = 0; rc > 0 && i < listeners->count && helpers->count < MAX_HELPERS; i++) {
+		/* From the last one, because the last one takes the place of one that is removed. So this is before
+		 * anything else that removes or adds some.
+		 */
+
+		for (int i = count - 1; rc > 0 && i >= 0; i--) {
+			if (clients[i].revents) {
+				handle_connection(listeners, local, connections, wait_mask, i);
+			}
+		}
+
+		collect_children(connections);
+
+		for (int i = 0; rc > 0 && i < listeners->count; i++) {
 			if (pfds[i].revents &&
-			    !accept_client(listeners, &listeners->items[i], local, helpers, wait_mask)) {
+			    !accept_client(listeners, &listeners->items[i], local, connections, wait_mask)) {
 				wait = true;
 			}
 		}
@@ -444,16 +769,33 @@ static void notify_ready(void)
 	unsetenv("NOTIFY_SOCKET");
 }
 
-/* Ask the helpers that still wait for a request to end. The others ignore the signal. */
-static void end_helpers(const struct helpers *helpers)
+/* From now on, no request begins. The clients that wait for an answer still get it. */
+static void end_connections(struct connections *connections)
 {
-	for (int i = 0; i < helpers->count; i++) {
-		kill(helpers->items[i].pid, SIGTERM);
+	connections->ending = true;
+
+	for (int i = connections->count - 1; i >= 0; i--) {
+		if (connections->items[i].remote) {
+			end_bridge(&connections->items[i]);
+		}
+
+		if (!connections->items[i].helper) {
+			end_connection(connections, i);
+		}
 	}
 }
 
-/* The clients that are waiting still get a response */
-static void stop_containers(struct local *local, struct helpers *helpers)
+/* Ask the helpers that did not get the whole request yet to end. The others ignore the signal. */
+static void end_helpers(const struct connections *connections)
+{
+	for (int i = 0; i < connections->count; i++) {
+		if (connections->items[i].helper) {
+			kill(connections->items[i].helper, SIGTERM);
+		}
+	}
+}
+
+static void stop_containers(struct local *local, struct connections *connections)
 {
 	const int helpers_end = HELPERS_TIMEOUT_MS / KILL_RETRY_MS;
 	int failures = 0;
@@ -462,26 +804,26 @@ static void stop_containers(struct local *local, struct helpers *helpers)
 		/* A helper could be about to start one, but do not wait long for a client that sends nothing */
 
 		if (i == helpers_end) {
-			end_helpers(helpers);
+			end_helpers(connections);
 		}
 
 		const int running = ocre_local_shut_down(local, false);
 
-		if (!running && (!helpers->count || i > helpers_end)) {
+		if (!running && (!connections->count || i > helpers_end)) {
 			return;
 		}
 
 		failures += running < 0;
 
 		usleep(KILL_RETRY_MS * 1000);
-		collect_children(helpers);
+		collect_children(connections);
 	}
 
 	/* If the containers are not known, the helpers did not get the signal yet. None of them must wait for a request
 	 * after us.
 	 */
 
-	end_helpers(helpers);
+	end_helpers(connections);
 	ocre_local_shut_down(local, true);
 }
 
@@ -653,9 +995,9 @@ int main(int argc, char *argv[])
 			"daemon\n");
 	}
 
-	static struct helpers helpers;
+	static struct connections connections;
 
-	serve(&listeners, local, &helpers, &wait_mask);
+	serve(&listeners, local, &connections, &wait_mask);
 
 	fprintf(stderr, "Ocre daemon stopping\n");
 
@@ -666,7 +1008,8 @@ int main(int argc, char *argv[])
 	/* The containers can take some seconds to stop, and nobody should start another one */
 
 	stop_listening(&listeners);
-	stop_containers(local, &helpers);
+	end_connections(&connections);
+	stop_containers(local, &connections);
 
 	ocre_local_close(local);
 	ocred_pid_file_release();

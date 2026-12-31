@@ -125,7 +125,16 @@ static int open_pipe(void *arg, int ends[2], bool terminal)
 	return pipe2(ends, O_CLOEXEC);
 }
 
-static const struct ocre_bridge_ops ops = {connect_server, open_pipe, NULL, &bridge};
+static bool has_key;
+
+static bool is_allowed(void *arg)
+{
+	TEST_ASSERT_EQUAL_PTR(&bridge, arg);
+
+	return has_key;
+}
+
+static struct ocre_bridge_ops ops = {.connect = connect_server, .open_pipe = open_pipe, .arg = &bridge};
 
 void setUp(void)
 {
@@ -140,6 +149,8 @@ void setUp(void)
 	pipes_before_failure = OCRE_IPC_STDIO_COUNT;
 	pipe_count = 0;
 	file_count = 0;
+	ops.keeps_server = false;
+	ops.is_allowed = NULL;
 	memset(files, -1, sizeof(files));
 }
 
@@ -214,15 +225,6 @@ static void assert_closed(int fd)
 	TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(0, read(fd, &byte, 1), "There is something to read");
 }
 
-/* The client has the answer. If it does not close the connection, the bridge does it after a moment. */
-static void assert_finished(void)
-{
-	assert_received(client, "");
-	now += 500;
-	TEST_ASSERT_TRUE(run());
-	assert_closed(client);
-}
-
 /* What the server gets from any local client */
 static void receive_request(const char *expected)
 {
@@ -233,6 +235,38 @@ static void receive_request(const char *expected)
 	data[n] = '\0';
 	TEST_ASSERT_EQUAL_STRING(expected, data);
 	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_decode(data, n, false, &request));
+}
+
+/* The client has the answer, and has no limit for how long it waits before the next request */
+static void assert_next_request(void)
+{
+	assert_received(client, "");
+	TEST_ASSERT_EQUAL_INT64(now, ocre_bridge_get_idle_since(bridge));
+	now += 1000000000;
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT64(now - 1000000000, ocre_bridge_get_idle_since(bridge));
+	close_fd(&server);
+	fail_connect = false;
+	file_count = 0;
+	ocre_ipc_clear(&request);
+	send_to(client, "ocre 1 pause\nid=next\n\n");
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT64(INT64_MAX, ocre_bridge_get_idle_since(bridge));
+	receive_request("ocre 1 pause\nid=next\n\n");
+	TEST_ASSERT_EQUAL_INT(0, file_count);
+	send_to(server, "ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 ok\n\n");
+	assert_closed(server);
+}
+
+/* The client has the last answer. If it does not close the connection, the bridge does it after a moment. */
+static void assert_finished(void)
+{
+	assert_received(client, "");
+	now += 500;
+	TEST_ASSERT_TRUE(run());
+	assert_closed(client);
 }
 
 /* The server ends its work as for any client: it closes its files, and then answers */
@@ -364,7 +398,279 @@ static void test_streams(void)
 	send_to(client, "more 1 100\n");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "data 1 6\noutputend 1\nocre 1 ok\nexit_code=3\n\n");
-	assert_finished();
+	assert_next_request();
+}
+
+/* The client did not know yet that the container has ended, and has sent more. This is not for the next container. */
+static void test_input_after_the_end(void)
+{
+	for (int i = 0; i < 3; i++) {
+		pipes_before_failure = OCRE_IPC_STDIO_COUNT;
+		pipe_count = 0;
+		file_count = 0;
+
+		if (!i) {
+			connect_client(NULL);
+		}
+
+		send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\n");
+		TEST_ASSERT_TRUE(run());
+		ocre_ipc_clear(&request);
+		receive_request("ocre 1 start\nid=web\n\n");
+		assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+		send_to(client, "more 1 100\nmore 2 100\ndata 0 9\ninput");
+		TEST_ASSERT_TRUE(run());
+		assert_received(files[0], "input");
+		answer("ocre 1 ok\nexit_code=0\n\n");
+		TEST_ASSERT_TRUE(run());
+		assert_received(client, "end 0\nend 1\nend 2\nocre 1 ok\nexit_code=0\n\n");
+
+		/* It cannot stop in the middle of a block. After that, there is no limit. */
+
+		TEST_ASSERT_EQUAL_INT64(INT64_MAX, ocre_bridge_get_idle_since(bridge));
+		send_to(client, "moredata 0 4\nlostend 0\n");
+		TEST_ASSERT_TRUE(run());
+		TEST_ASSERT_EQUAL_INT64(now, ocre_bridge_get_idle_since(bridge));
+		now += 1000000;
+		TEST_ASSERT_TRUE(run());
+	}
+
+	/* The next request does not come completely */
+
+	send_to(client, "ocre 1 star");
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT64(INT64_MAX, ocre_bridge_get_idle_since(bridge));
+	now += 9999;
+	TEST_ASSERT_TRUE(run());
+	now++;
+	TEST_ASSERT_FALSE(run());
+	assert_closed(client);
+}
+
+/* It does not wait for the end of the answer. This is not allowed, but it must not wait forever. */
+static void test_next_request_too_early(void)
+{
+	connect_client(NULL);
+	send_to(client, "ocre 1 volumes\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 volumes\n\n");
+	send_to(server, "ocre 1 ok\n");
+	TEST_ASSERT_TRUE(run());
+	send_to(client, "ocre 1 info\n\n");
+	TEST_ASSERT_TRUE(run());
+	send_to(server, "\n");
+
+	const int first = server;
+
+	TEST_ASSERT_TRUE(run());
+	close(first);
+	ocre_ipc_clear(&request);
+	receive_request("ocre 1 info\n\n");
+	assert_received(client, "ocre 1 ok\n\n");
+}
+
+/* Somebody else needs the place, or the server ends */
+static void test_end(void)
+{
+	static const char closing[] = "ocre 1 error closing\n\n";
+
+	/* Between two requests, the client knows it at once. It has some time to read this. */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 info\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 info\n\n");
+	answer("ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(ocre_bridge_end(bridge, now));
+	TEST_ASSERT_EQUAL_INT64(INT64_MAX, ocre_bridge_get_idle_since(bridge));
+
+	/* This request is not read, so the client can send it again */
+
+	send_to(client, "ocre 1 kill\nid=a\n\n");
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT(-1, server);
+	assert_received(client, closing);
+	assert_closed(client);
+	now += 299;
+	TEST_ASSERT_TRUE(run());
+	now++;
+	TEST_ASSERT_FALSE(run());
+	tearDown();
+	setUp();
+
+	/* With a request, it first gets the answer */
+
+	connect_client(NULL);
+	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 9\nmore 2 9\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 start\nid=web\n\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	TEST_ASSERT_TRUE(ocre_bridge_end(bridge, now));
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "");
+	send_to(files[1], "out");
+	answer("ocre 1 ok\nexit_code=0\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "data 1 3\noutend 0\nend 2\nend 1\nocre 1 ok\nexit_code=0\n\n"
+				"ocre 1 error closing\n\n");
+	assert_closed(client);
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+	tearDown();
+	setUp();
+
+	/* The client is in the middle of something: of the next request, or of input that nobody reads anymore. Then
+	 * the next request comes too late.
+	 */
+
+	for (int i = 0; i < 2; i++) {
+		pipes_before_failure = OCRE_IPC_STDIO_COUNT;
+		connect_client(NULL);
+		send_to(client, i ? "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 9\nmore 2 9\n" : "ocre 1 info\n\n");
+		TEST_ASSERT_TRUE(run());
+		receive_request(i ? "ocre 1 start\nid=web\n\n" : "ocre 1 info\n\n");
+		assert_received(client, i ? "ocre 1 ok\n\nmore 0 16384\n" : "");
+
+		if (i) {
+			send_to(client, "data 0 5\nab");
+			TEST_ASSERT_TRUE(run());
+		}
+
+		answer("ocre 1 ok\n\n");
+		TEST_ASSERT_TRUE(run());
+		assert_received(client, i ? "end 0\nend 1\nend 2\nocre 1 ok\n\n" : "ocre 1 ok\n\n");
+
+		if (!i) {
+			send_to(client, "ocre 1 ki");
+			TEST_ASSERT_TRUE(run());
+		}
+
+		TEST_ASSERT_TRUE(ocre_bridge_end(bridge, now));
+		TEST_ASSERT_TRUE(run());
+		assert_received(client, "");
+		send_to(client, i ? "cdeocre 1 kill\nid=a\n\n" : "ll\nid=a\n\n");
+		TEST_ASSERT_TRUE(run());
+		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, server, "The server got the request");
+		assert_received(client, closing);
+		assert_closed(client);
+		tearDown();
+		setUp();
+	}
+
+	/* There was no request yet */
+
+	connect_client(NULL);
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT64(INT64_MAX, ocre_bridge_get_idle_since(bridge));
+	TEST_ASSERT_FALSE(ocre_bridge_end(bridge, now));
+}
+
+/* The user removes the key of a client that is connected */
+static void test_removed_key(void)
+{
+	ops.is_allowed = is_allowed;
+	has_key = true;
+	connect_client(NULL);
+
+	for (int i = 0; i < 2; i++) {
+		send_to(client, "ocre 1 pause\nid=a\n\n");
+		TEST_ASSERT_TRUE(run());
+		ocre_ipc_clear(&request);
+		receive_request("ocre 1 pause\nid=a\n\n");
+		has_key = i == 0;
+
+		/* It still gets the answer to what the server does already */
+
+		answer("ocre 1 ok\n\n");
+		TEST_ASSERT_TRUE(run());
+		assert_received(client, "ocre 1 ok\n\n");
+	}
+
+	send_to(client, "ocre 1 kill\nid=a\n\n");
+	TEST_ASSERT_TRUE(run());
+	TEST_ASSERT_EQUAL_INT(-1, server);
+	assert_received(client, "ocre 1 error closing\n\n");
+	assert_closed(client);
+}
+
+/* On Linux, the server also keeps its connection to the bridge */
+static void test_server_keeps_connection(void)
+{
+	ops.keeps_server = true;
+	connect_client(NULL);
+
+	for (int i = 0; i < 3; i++) {
+		pipes_before_failure = OCRE_IPC_STDIO_COUNT;
+		pipe_count = 0;
+		file_count = 0;
+		ocre_ipc_clear(&request);
+
+		/* A new one would fail */
+
+		fail_connect = i > 0;
+		send_to(client,
+			i % 2 ? "ocre 1 info\n\n" : "ocre 1 logs\nid=a\nstreams=inside\n\nmore 1 9\nmore 2 9\n");
+		TEST_ASSERT_TRUE(run());
+		receive_request(i % 2 ? "ocre 1 info\n\n" : "ocre 1 logs\nid=a\n\n");
+		assert_received(client, i % 2 ? "" : "ocre 1 ok\n\nmore 0 16384\n");
+
+		for (int j = 0; j < OCRE_IPC_STDIO_COUNT; j++) {
+			close_fd(&files[j]);
+		}
+
+		send_to(server, "ocre 1 ok\n\n");
+		TEST_ASSERT_TRUE(run());
+		assert_received(client, i % 2 ? "ocre 1 ok\n\n" : "end 0\nend 1\nend 2\nocre 1 ok\n\n");
+		TEST_ASSERT_EQUAL_INT64(now, ocre_bridge_get_idle_since(bridge));
+	}
+
+	/* An answer of the bridge itself does not wait for the server. The connection stays, because the server knows
+	 * it. */
+
+	pipes_before_failure = 0;
+	send_to(client, "ocre 1 logs\nid=a\nstreams=inside\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 error failed\nmessage=Failed to create a pipe\n\n");
+
+	/* The server ends between two requests */
+
+	close_fd(&server);
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 error closing\n\n");
+	assert_closed(client);
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+	tearDown();
+	setUp();
+
+	/* The client goes */
+
+	ops.keeps_server = true;
+	connect_client(NULL);
+	send_to(client, "ocre 1 info\n\n");
+	TEST_ASSERT_TRUE(run());
+	receive_request("ocre 1 info\n\n");
+	send_to(server, "ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(run());
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
+	assert_closed(server);
+	tearDown();
+	setUp();
+
+	/* If the server did not get any request, it does not know when the client is idle. So the client cannot stay.
+	 */
+
+	ops.keeps_server = true;
+	pipes_before_failure = 0;
+	connect_client(NULL);
+	send_to(client, "ocre 1 logs\nid=a\nstreams=inside\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "ocre 1 error failed\nmessage=Failed to create a pipe\n\n"
+				"ocre 1 error closing\n\n");
+	assert_closed(client);
 }
 
 /* Many short lines must not need a packet for each one */
@@ -570,6 +876,17 @@ static void test_received_request(void)
 	receive_request("ocre 1 load\nname=a:1\nurl=http://x/a.tar\n\n");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+
+	/* This bridge is only for one request, and tells it */
+
+	send_to(client, "more 1 9\nmore 2 9\n");
+	TEST_ASSERT_TRUE(run());
+	answer("ocre 1 ok\n\n");
+	TEST_ASSERT_TRUE(run());
+	assert_received(client, "end 0\nend 1\nend 2\nocre 1 ok\n\nocre 1 error closing\n\n");
+	assert_closed(client);
+	close_fd(&client);
+	TEST_ASSERT_FALSE(run());
 }
 
 static void check_refused(const char *text, const char *expected)
@@ -578,7 +895,15 @@ static void check_refused(const char *text, const char *expected)
 	send_to(client, text);
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, expected);
-	assert_finished();
+
+	/* If the request was not valid, the client maybe sees another beginning of the next one */
+
+	if (strstr(expected, "error failed")) {
+		assert_next_request();
+	} else {
+		assert_finished();
+	}
+
 	tearDown();
 	setUp();
 }
@@ -754,17 +1079,15 @@ static void test_timeouts(void)
 	tearDown();
 	setUp();
 
-	/* It has everything, but does not close the connection */
+	/* It has the last answer, but does not close the connection */
 
 	connect_client(NULL);
-	send_to(client, "ocre 1 info\n\n");
-	TEST_ASSERT_TRUE(run());
-	receive_request("ocre 1 info\n\n");
-	answer("ocre 1 ok\n\n");
+	send_to(client, "ocre 2 info\n\n");
 	TEST_ASSERT_TRUE(run());
 	now += 499;
 	TEST_ASSERT_TRUE(run());
-	assert_received(client, "ocre 1 ok\n\n");
+	assert_received(client, "ocre 1 error version\nmessage=ocred speaks version 1 of the protocol, and the client "
+				"speaks version 2\n\n");
 	assert_received(client, "");
 	now++;
 	TEST_ASSERT_TRUE(run());
@@ -781,6 +1104,11 @@ int main(void)
 	RUN_TEST(test_without_streams);
 	RUN_TEST(test_server_is_busy);
 	RUN_TEST(test_streams);
+	RUN_TEST(test_input_after_the_end);
+	RUN_TEST(test_next_request_too_early);
+	RUN_TEST(test_end);
+	RUN_TEST(test_removed_key);
+	RUN_TEST(test_server_keeps_connection);
 	RUN_TEST(test_short_output);
 	RUN_TEST(test_files_stay_open);
 	RUN_TEST(test_client_gone);

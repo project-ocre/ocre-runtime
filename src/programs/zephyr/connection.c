@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdlib.h>
+#include <unistd.h>
+
 #include <ocre/ipc/transport.h>
 
 #include "../daemon/client/connection.h"
@@ -13,18 +16,24 @@
 
 #define SERVER_NAME "ocre"
 
+/* Each command has its own, so no other thread uses it */
 struct connection {
-	char unused;
+	int idle; /* The connection between two requests, or negative */
 };
-
-static struct connection server;
 
 struct connection *ocre_connection_open(const char *workdir, struct ocre_error *error)
 {
 	(void)workdir;
-	(void)error;
 
-	return &server;
+	struct connection *connection = malloc(sizeof(struct connection));
+
+	if (connection) {
+		connection->idle = -1;
+	} else {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	}
+
+	return connection;
 }
 
 bool ocre_connection_is_local(const struct connection *connection)
@@ -43,13 +52,15 @@ bool ocre_connection_is_private(const struct connection *connection)
 
 void ocre_connection_close(struct connection *connection)
 {
-	(void)connection;
+	if (connection->idle >= 0) {
+		close(connection->idle);
+	}
+
+	free(connection);
 }
 
 int ocre_connection_call(struct connection *connection, const struct ocre_ipc_message *request, const int *fds,
 			 struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
-	(void)connection;
-
-	return ocre_ipc_call(SERVER_NAME, request, fds, wait, answer, error);
+	return ocre_ipc_call(SERVER_NAME, &connection->idle, request, fds, wait, answer, error);
 }

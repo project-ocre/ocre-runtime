@@ -31,16 +31,24 @@
 /* While we are in the background, look so often if this has changed */
 #define BACKGROUND_INTERVAL_MS 500
 
+/* It has the buffers, so it is large for the stack of a thread */
+struct ocre_ipc_remote {
+	int socket;
+	struct ocre_ipc_channel channel;
+};
+
 struct call {
 	const struct ocre_ipc_address *address;
 	struct ocre_ipc_wait *wait;
 	struct ocre_error *error;
-	struct ocre_ipc_channel channel;
+	struct ocre_ipc_channel *channel;
 
 	/* The request, and how much of it was sent */
 	char *data;
 	size_t len;
 	size_t sent;
+
+	bool accepted; /* From now on, the input can be used */
 };
 
 static int64_t get_time(void)
@@ -154,17 +162,17 @@ static int fail(const struct call *call)
 {
 	const char *host = call->address->host;
 	const char *port = call->address->port;
-	const char *reason = call->channel.error == EPROTO ? "The daemon has sent something that is not valid"
-			     : call->channel.error	   ? strerror(call->channel.error)
-							   : "It was closed before the answer";
+	const char *reason = call->channel->error == EPROTO ? "The daemon has sent something that is not valid"
+			     : call->channel->error	    ? strerror(call->channel->error)
+							    : "It was closed before the answer";
 
-	if (call->channel.tls_status == OCRE_PLATFORM_TLS_REFUSED) {
+	if (call->channel->tls_status == OCRE_PLATFORM_TLS_REFUSED) {
 		ocre_error_set(call->error, OCRE_ERROR_FAILED, "The daemon at 'tcp://%s:%s' has another key", host,
 			       port);
-	} else if (call->channel.tls_status == OCRE_PLATFORM_TLS_NO_TLS) {
+	} else if (call->channel->tls_status == OCRE_PLATFORM_TLS_NO_TLS) {
 		ocre_error_set(call->error, OCRE_ERROR_FAILED, "The daemon at 'tcp://%s:%s' does not use a key", host,
 			       port);
-	} else if (call->channel.tls_status == OCRE_PLATFORM_TLS_READY) {
+	} else if (call->channel->tls_status == OCRE_PLATFORM_TLS_READY) {
 		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Lost the connection to 'tcp://%s:%s': %s", host, port,
 			       reason);
 	} else {
@@ -177,7 +185,7 @@ static int fail(const struct call *call)
 /* Copy everything until there is a message, and until what came before it is written */
 static int wait_for_message(struct call *call)
 {
-	struct ocre_ipc_channel *channel = &call->channel;
+	struct ocre_ipc_channel *channel = call->channel;
 	const sigset_t *mask = call->wait ? call->wait->mask : NULL;
 	bool first = true;
 
@@ -241,7 +249,7 @@ static int wait_for_message(struct call *call)
 
 static int decode_answer(const struct call *call, struct ocre_ipc_message *answer)
 {
-	if (ocre_ipc_decode(call->channel.message, call->channel.message_len, true, answer)) {
+	if (ocre_ipc_decode(call->channel->message, call->channel->message_len, true, answer)) {
 		const char *reason = ocre_ipc_get(answer, "message");
 
 		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Invalid answer: %s",
@@ -319,17 +327,19 @@ static int exchange(struct call *call, const struct ocre_ipc_message *request, c
 
 	/* The request was accepted. Now the streams come, and then the actual answer. */
 
+	call->accepted = true;
+
 	const int files[OCRE_IPC_STDIO_COUNT] = {has_input ? fds[0] : -1, fds[1], fds[2]};
 
 	ocre_ipc_clear(answer);
 
-	if (ocre_ipc_channel_start(&call->channel, files, true)) {
+	if (ocre_ipc_channel_start(call->channel, files, true)) {
 		ocre_error_set(call->error, OCRE_ERROR_FAILED, "Not enough memory");
 		return -1;
 	}
 
 	const int rc = wait_for_message(call) || decode_answer(call, answer) ? -1 : 0;
-	const int reason = call->channel.write_error;
+	const int reason = call->channel->write_error;
 
 	/* Without this, a file on a full disk looks complete. The daemon only knows that we do not take more. For the
 	 * others, the output is not the result of the command.
@@ -363,60 +373,158 @@ static struct ocre_platform_tls *open_tls(int socket, const char *key_file, stru
 	return tls;
 }
 
-int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key_file,
+static struct ocre_ipc_remote *open_remote(const struct ocre_ipc_address *address, const char *key_file,
+					   struct ocre_ipc_wait *wait, struct ocre_error *error)
+{
+	struct ocre_platform_tls *tls = NULL;
+	struct ocre_ipc_remote *remote = calloc(1, sizeof(struct ocre_ipc_remote));
+
+	if (!remote) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		return NULL;
+	}
+
+	remote->socket = connect_daemon(address, wait, error);
+
+	if (remote->socket < 0 || (key_file && !(tls = open_tls(remote->socket, key_file, error)))) {
+		if (remote->socket >= 0) {
+			close(remote->socket);
+		}
+
+		free(remote);
+		return NULL;
+	}
+
+	ocre_ipc_channel_open(&remote->channel, remote->socket, tls, ANSWER_MAX);
+
+	return remote;
+}
+
+/* The caller has blocked SIGPIPE */
+static void close_remote(struct ocre_ipc_remote *remote, bool is_ours)
+{
+	if (is_ours) {
+		ocre_ipc_channel_shutdown(&remote->channel);
+	}
+
+	ocre_ipc_channel_close(&remote->channel);
+	close(remote->socket);
+	free(remote);
+}
+
+/* Between two requests, the daemon only sends something if it does not want another one. This can also have come
+ * together with the last answer.
+ */
+static bool was_closed(const struct ocre_ipc_remote *remote)
+{
+	struct pollfd pfd = {.fd = remote->socket, .events = POLLIN};
+	const struct ocre_ipc_channel *channel = &remote->channel;
+
+	return channel->in_len || (channel->tls && ocre_platform_tls_has_data(channel->tls)) || poll(&pfd, 1, 0) != 0;
+}
+
+/* Send a request on this connection. Returns true if the connection can be used again. */
+static bool use_remote(struct ocre_ipc_remote *remote, struct call *call, const struct ocre_ipc_message *request,
+		       const int *fds, struct ocre_ipc_message *answer, int *rc)
+{
+	call->channel = &remote->channel;
+	call->sent = 0;
+	call->accepted = false;
+	*rc = exchange(call, request, fds, answer);
+	free(call->data);
+	call->data = NULL;
+
+	/* If a part of the input was not sent, the next request would be behind it, and nobody needs it anymore */
+
+	if (*rc || ocre_ipc_is_last(answer->error) || remote->channel.out_len) {
+		return false;
+	}
+
+	ocre_ipc_channel_finish(&remote->channel);
+
+	return true;
+}
+
+int ocre_ipc_remote_call(const struct ocre_ipc_address *address, const char *key_file, struct ocre_ipc_remote **idle,
 			 const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
 			 struct ocre_ipc_message *answer, struct ocre_error *error)
 {
-	int ret = -1;
-	struct ocre_platform_tls *tls = NULL;
+	int rc = -1;
+	int tries = 0;
+	bool again = true;
 	sigset_t signals, old_signals;
+	struct ocre_ipc_remote *remote = *idle;
+	struct call call = {.address = address, .wait = wait, .error = error};
 
+	*idle = NULL;
 	*answer = (struct ocre_ipc_message){0};
 
 	if (ocre_ipc_get(request, "direct_stdin") || ocre_ipc_get(request, "direct_stdout") ||
 	    ocre_ipc_get(request, "direct_stderr")) {
+		*idle = remote;
 		ocre_error_set(error, OCRE_ERROR_FAILED, "A container cannot use the files of a remote client itself");
 		return -1;
 	}
-
-	/* It has the buffers, so it is large for the stack of a thread */
-
-	struct call *call = calloc(1, sizeof(struct call));
-	if (!call) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		return -1;
-	}
-
-	const int s = connect_daemon(address, wait, error);
-	if (s < 0 || (key_file && !(tls = open_tls(s, key_file, error)))) {
-		if (s >= 0) {
-			close(s);
-		}
-
-		free(call);
-		return -1;
-	}
-
-	call->address = address;
-	call->wait = wait;
-	call->error = error;
-	ocre_ipc_channel_open(&call->channel, s, tls, ANSWER_MAX);
 
 	sigemptyset(&signals);
 	sigaddset(&signals, SIGPIPE);
 	pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
 
-	ret = exchange(call, request, fds, answer);
+	if (remote && was_closed(remote)) {
+		close_remote(remote, true);
+		remote = NULL;
+	}
 
-	ocre_ipc_channel_shutdown(&call->channel);
+	while (again) {
+		again = false;
+
+		if (!remote && !(remote = open_remote(address, key_file, wait, error))) {
+			break;
+		}
+
+		if (use_remote(remote, &call, request, fds, answer, &rc)) {
+			*idle = remote;
+			break;
+		}
+
+		close_remote(remote, true);
+		remote = NULL;
+
+		if (!rc && answer->error == OCRE_IPC_ERROR_CLOSING) {
+			/* Nobody has read the request. But after it was accepted, a part of the input can be lost. */
+
+			ocre_ipc_clear(answer);
+			again = !call.accepted && ++tries < OCRE_IPC_MAX_TRIES;
+			rc = -1;
+
+			if (!again) {
+				ocre_error_set(error, OCRE_ERROR_FAILED,
+					       "Lost the connection to 'tcp://%s:%s': It was closed before the answer",
+					       address->host, address->port);
+			}
+		}
+	}
+
 	discard_sigpipe();
-
 	pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
 
-	ocre_ipc_channel_close(&call->channel);
-	free(call->data);
-	free(call);
-	close(s);
+	return rc;
+}
 
-	return ret;
+void ocre_ipc_remote_close(struct ocre_ipc_remote *remote, bool is_ours)
+{
+	sigset_t signals, old_signals;
+
+	if (!remote) {
+		return;
+	}
+
+	sigemptyset(&signals);
+	sigaddset(&signals, SIGPIPE);
+	pthread_sigmask(SIG_BLOCK, &signals, &old_signals);
+
+	close_remote(remote, is_ours);
+
+	discard_sigpipe();
+	pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
 }

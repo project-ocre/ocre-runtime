@@ -42,6 +42,10 @@ struct client {
 	struct ocre_bridge *bridge; /* NULL if this place is free */
 	struct ocre_bridge_ops ops;
 	char address[INET6_ADDRSTRLEN];
+	bool closing; /* It gets no other answer after the current one */
+#ifndef CONFIG_OCRE_REMOTE_WITHOUT_KEY
+	struct ocre_platform_tls_key key;
+#endif
 };
 
 /* On NuttX, these keep their values after the program ends, so they are initialized each time that it starts */
@@ -94,11 +98,24 @@ static void print_client(void *arg, enum ocre_platform_tls_status status)
 
 #ifdef CONFIG_OCRE_REMOTE_WITHOUT_KEY
 
-static struct ocre_platform_tls *open_tls(int s)
+static struct ocre_platform_tls *open_tls(int s, struct client *client)
 {
 	(void)s;
+	(void)client;
 
 	return NULL;
+}
+
+static void forget_key(struct client *client)
+{
+	(void)client;
+}
+
+static bool is_allowed(void *arg)
+{
+	(void)arg;
+
+	return true;
 }
 
 static bool needs_tls(void)
@@ -115,25 +132,46 @@ static int check_key_file(struct ocre_error *error)
 
 #else
 
-/* The file is read each time. So a key that was removed does not work anymore, without a restart. */
-static int find_key(void *arg, const char *name, struct ocre_platform_tls_key *key)
+/* Returns the result of the function, and tells the user why the file cannot be used */
+static int check_result(int rc, struct ocre_error *error)
 {
-	(void)arg;
-
-	struct ocre_error error = {0};
-	const int rc = ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, name, key, &error);
-
 	if (rc < 0) {
-		LOG_ERR("%s", error.text);
-		ocre_error_clear(&error);
+		LOG_ERR("%s", error->text);
+		ocre_error_clear(error);
 	}
 
 	return rc;
 }
 
-static struct ocre_platform_tls *open_tls(int s)
+/* The file is read each time. So a key that was removed does not work anymore, without a restart. */
+static int find_key(void *arg, const char *name, struct ocre_platform_tls_key *key)
 {
-	return ocre_platform_tls_open(s, NULL, find_key, NULL);
+	struct client *client = arg;
+	struct ocre_error error = {0};
+	const int rc = check_result(ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, name, key, &error), &error);
+
+	client->key = *key;
+
+	return rc;
+}
+
+/* The same for a client that is already connected */
+static bool is_allowed(void *arg)
+{
+	const struct client *client = arg;
+	struct ocre_error error = {0};
+
+	return !check_result(ocre_ipc_key_check(CONFIG_OCRE_REMOTE_KEY_FILE, &client->key, &error), &error);
+}
+
+static struct ocre_platform_tls *open_tls(int s, struct client *client)
+{
+	return ocre_platform_tls_open(s, NULL, find_key, client);
+}
+
+static void forget_key(struct client *client)
+{
+	ocre_ipc_key_clear(&client->key);
 }
 
 static bool needs_tls(void)
@@ -170,15 +208,18 @@ static bool accept_client(struct client *client)
 	ocre_ipc_tcp_prepare(s);
 
 	if (needs_tls()) {
-		tls = open_tls(s);
+		tls = open_tls(s, client);
 	}
 
 	client->ops = (struct ocre_bridge_ops){
 		.connect = connect_server,
 		.open_pipe = open_pipe,
 		.checked = print_client,
+		.is_allowed = is_allowed,
 		.arg = client,
 	};
+
+	client->closing = false;
 
 	if (tls || !needs_tls()) {
 		client->bridge = ocre_bridge_create(&client->ops, s, tls, NULL, get_time_ms());
@@ -192,11 +233,42 @@ static bool accept_client(struct client *client)
 	return true;
 }
 
+/* Get the one of the two that waits for the next request for a longer time. The first one can be NULL. */
+static struct client *get_longer_idle(struct client *a, struct client *b)
+{
+	const int64_t since = ocre_bridge_get_idle_since(b->bridge);
+
+	if (since == INT64_MAX) {
+		return a;
+	}
+
+	return a && ocre_bridge_get_idle_since(a->bridge) <= since ? a : b;
+}
+
+static void free_client(struct client *client)
+{
+	ocre_bridge_destroy(client->bridge);
+	client->bridge = NULL;
+	forget_key(client);
+}
+
+/* Do not take another request from this client */
+static void close_client(struct client *client, int64_t now)
+{
+	client->closing = true;
+
+	if (!ocre_bridge_end(client->bridge, now)) {
+		free_client(client);
+	}
+}
+
 /* Wait until something happens, and take care of it. Returns false when there is nothing more to do. */
 static bool process(void)
 {
 	bool active = false;
 	struct client *free_place = NULL;
+	struct client *idle = NULL;
+	bool closing = false;
 	int64_t deadline = INT64_MAX;
 	struct pollfd pfds[2 + PLACES * OCRE_BRIDGE_PFDS];
 
@@ -206,7 +278,14 @@ static bool process(void)
 	for (int i = 0; i < PLACES; i++) {
 		struct pollfd *own = &pfds[2 + i * OCRE_BRIDGE_PFDS];
 
+		if (end && clients[i].bridge && !clients[i].closing) {
+			close_client(&clients[i], now);
+		}
+
 		if (clients[i].bridge) {
+			closing |= clients[i].closing;
+			idle = get_longer_idle(idle, &clients[i]);
+
 			const int64_t next = ocre_bridge_get_events(clients[i].bridge, own, now);
 
 			deadline = next < deadline ? next : deadline;
@@ -224,9 +303,13 @@ static bool process(void)
 		return false;
 	}
 
-	/* If there is no place, new clients have to wait */
+	/* One at a time: it is maybe enough */
 
-	pfds[0] = (struct pollfd){.fd = free_place && !end ? listener : -1, .events = POLLIN};
+	idle = closing ? NULL : idle;
+
+	/* If there is no place, new clients have to wait, unless a client only keeps its connection for later */
+
+	pfds[0] = (struct pollfd){.fd = (free_place || idle) && !end ? listener : -1, .events = POLLIN};
 	pfds[1] = (struct pollfd){.fd = end ? -1 : wake, .events = POLLIN};
 
 	const int64_t left = deadline == INT64_MAX ? -1 : deadline - get_time_ms();
@@ -243,13 +326,22 @@ static bool process(void)
 	for (int i = 0; i < PLACES; i++) {
 		if (clients[i].bridge &&
 		    !ocre_bridge_handle(clients[i].bridge, &pfds[2 + i * OCRE_BRIDGE_PFDS], get_time_ms())) {
-			ocre_bridge_destroy(clients[i].bridge);
-			clients[i].bridge = NULL;
+			free_client(&clients[i]);
 		}
 	}
 
 	if (pfds[1].revents) {
 		ocre_platform_event_drain(wake);
+	}
+
+	if (pfds[0].revents && !free_place) {
+		/* It could be gone, or have sent a request in the meantime. Then look again. */
+
+		if (idle->bridge && ocre_bridge_get_idle_since(idle->bridge) != INT64_MAX) {
+			close_client(idle, get_time_ms());
+		}
+
+		return true;
 	}
 
 	/* Without memory, the listener stays ready, and nothing else would run */

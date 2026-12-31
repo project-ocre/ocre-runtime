@@ -194,3 +194,17 @@ int ocre_ipc_key_read(const char *path, const char *name, struct ocre_platform_t
 
 	return count < 0 ? -1 : count == 0;
 }
+
+int ocre_ipc_key_check(const char *path, const struct ocre_platform_tls_key *key, struct ocre_error *error)
+{
+	struct ocre_platform_tls_key current = {0};
+	int rc = key->name[0] != '\0' ? ocre_ipc_key_read(path, key->name, &current, error) : 1;
+
+	if (!rc && memcmp(key->key, current.key, sizeof(current.key)) != 0) {
+		rc = 1;
+	}
+
+	wipe(&current, sizeof(current));
+
+	return rc;
+}

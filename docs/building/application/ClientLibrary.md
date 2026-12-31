@@ -59,6 +59,14 @@ Two more details:
 - `struct ocre_container_args` can have file descriptors for the standard streams, but these are only sent to `ocred` in `ocre_container_start()`. Keep them open until then. If they are set, they are also used for detached containers. They are only for the run that you start: what the container writes to them is not in its log, and if it starts again because of its restart policy, it does not have them anymore.
 - `ocre_container_attach()` returns -1 if the thread gets `SIGTERM`, `SIGHUP` or `SIGINT`. The handlers that the program has for other signals run after it returns.
 
+### The connection to `ocred`
+
+Each context keeps one connection to `ocred`, from its first request until `ocre_destroy_context()`. If several threads use the context at the same time, each one gets its own connection for its request. You do not have to do anything for this:
+
+- If `ocred` closes the connection because it needs the place for somebody else, the next call opens a new one.
+- After a `fork()`, the new process does not use the connection of the old one. It can use the context, and then gets its own connection. The old process should not call `fork()` while one of its threads waits for a container, unless the new process starts another program with `exec()`: otherwise, the new process has a copy of the connection, and `ocred` does not notice that the old one has crashed.
+- If a device has restarted since the last call, the next call can fail once with `Lost the connection`. The library does not send the request again by itself, because it does not know if the device has done it.
+
 ### A program that waits for its container
 
 `ocre_container_start()` and `ocre_container_start_and_wait()` only return when a container that is not detached has ended. If your program ends or crashes in the meantime, `ocred` kills this container, because nobody waits for it anymore.

@@ -35,6 +35,9 @@
 /** stdin, stdout and stderr */
 #define OCRE_IPC_STDIO_COUNT 3
 
+/** How often a client sends a request at most, if the answer is always that the daemon closes the connection */
+#define OCRE_IPC_MAX_TRIES   5
+
 /** What a client can ask for. docs/how-it-works/ControlProtocol.md describes each request. */
 enum ocre_ipc_request {
 	OCRE_IPC_NONE, /**< Not a request, but for example an answer */
@@ -74,6 +77,7 @@ enum ocre_ipc_error {
 	OCRE_IPC_ERROR_UNKNOWN_FIELD,
 	OCRE_IPC_ERROR_TOO_LARGE,
 	OCRE_IPC_ERROR_BUSY,
+	OCRE_IPC_ERROR_CLOSING, /**< The connection is closed, and nobody has read the request */
 	OCRE_IPC_ERROR_NOT_FOUND,
 	OCRE_IPC_ERROR_EXISTS,
 	OCRE_IPC_ERROR_IN_USE,
@@ -94,6 +98,14 @@ struct ocre_ipc_message {
 
 	bool failed; /**< There was no memory for a field */
 };
+
+/**
+ * @brief Tell if the connection cannot be used for another request after this answer. Then the daemon closes it.
+ */
+static inline bool ocre_ipc_is_last(enum ocre_ipc_error error)
+{
+	return error != OCRE_IPC_OK && error <= OCRE_IPC_ERROR_CLOSING;
+}
 
 /** What there is to know about a request */
 struct ocre_ipc_info {

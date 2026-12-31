@@ -12,6 +12,7 @@ images come from a web server of the test. Check docs/contributing/tests/EndToEn
 
 import argparse
 import base64
+import collections
 import contextlib
 import faulthandler
 import functools
@@ -3511,6 +3512,30 @@ class NuttxDaemon(TestCase):
         first.wait(3)
         first.synchronize()
 
+    @needs("has_test_options")
+    def test_client_reads_the_answer_later(self):
+        # It has the oldest connection, but the one of a client that has read everything goes first
+        self.ok("ocre run -d -n c cli wait")
+        first.run('request -c -w 60000 "ocre 1 info%%" &')
+        first.wait(0.5)
+        first.run('request -k 60000 "ocre 1 info%%" > /tmp/read.txt &')
+        for _ in range(6):
+            first.run("ocre wait c &")
+        # Until all of them are connected, there is still a place
+        deadline = time.monotonic() + 20
+        while "ocre 1 error closing" not in first.run("cat /tmp/read.txt")[0]:
+            self.assertLess(time.monotonic(), deadline)
+            self.assertStatus("RUNNING", "c")
+        # Now it is the only one, and it cannot keep its place
+        first.run("ocre wait c &")
+        first.wait(0.5)
+        self.assertStatus("RUNNING", "c")
+        self.ok("ocre kill c")
+        self.ok("pkill -9 request")
+        self.ok("rm /tmp/read.txt")
+        first.wait(0.5)
+        first.synchronize()
+
     def test_messages(self):
         # What ocred has to tell goes to its standard error. The reason of a failure is only for who sent the command.
         self.stop_daemon()
@@ -3608,6 +3633,10 @@ class NuttxDaemon(TestCase):
         self.assertLess(self.used_memory() - before, 2048)
 
 
+# A client that only knows the protocol: two functions, and the file that is ready for select() if there is an answer
+Connection = collections.namedtuple("Connection", "send receive file")
+
+
 @needs("remote_address")
 class Remote(TestCase):
     """What only happens to clients in the network. Everything else is tested through the same address."""
@@ -3695,27 +3724,146 @@ class Remote(TestCase):
         self.assertGreater(elapsed, limit - 1)
         self.assertLess(elapsed, limit + 3)
 
-    def test_client_does_not_close(self):
-        # Our client closes the connection after the answer. If another one does not, the daemon has to do it.
-        request = b"ocre 1 info\n\n"
-        if target.remote_key:
-            name, key = target.remote_key
-            command = ("openssl", "s_client", "-quiet", "-tls1_3", "-connect", target.remote_address.removeprefix("tcp://"),
-                       "-psk_identity", name, "-psk", key)
-            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL) as client:
-                self.addCleanup(client.kill)
-                client.stdin.write(request)
-                client.stdin.flush()
-                # This is until the end of the connection. The input of the program is still open.
-                output = client.stdout.read()
-        else:
+    def connect_with_key(self):
+        """A connection that knows the key, if there is one"""
+        if not target.remote_key:
             client = self.connect()
-            client.sendall(request)
-            output = b""
-            while data := client.recv(1000):
-                output += data
-        self.assertTrue(output.startswith(b"ocre 1 ok\n"), output)
+            return Connection(client.sendall, lambda: client.recv(1000), client)
+        name, key = target.remote_key
+        client = subprocess.Popen(
+            ("openssl", "s_client", "-quiet", "-tls1_3", "-connect", target.remote_address.removeprefix("tcp://"),
+             "-psk_identity", name, "-psk", key),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+        def close():
+            client.kill()
+            client.communicate()
+
+        def receive():
+            ready, _, _ = select_module.select([client.stdout], [], [], 20)
+            self.assertTrue(ready, "There is no answer")
+            return client.stdout.read(1000)
+
+        self.addCleanup(close)
+        return Connection(client.stdin.write, receive, client.stdout)
+
+    def ask(self, connection, request):
+        """Send a request, and wait for the answer. The connection stays open."""
+        connection.send(request)
+        answer = b""
+        while not answer.endswith(b"\n\n"):
+            data = connection.receive()
+            self.assertTrue(data, answer)
+            answer += data
+        return answer
+
+    def test_several_requests(self):
+        # The time between two requests is longer than the limit for a client that sends a part of one
+        self.ok("ocre create -n c cli")
+        connection = self.connect_with_key()
+        for _ in range(2):
+            self.assertTrue(self.ask(
+                connection, b"ocre 1 info\n\n").startswith(b"ocre 1 ok\nversion="))
+        first.wait(11)
+        self.assertIn(b"\nid=c\n", self.ask(connection,
+                      b"ocre 1 containers\n\n"))
+        self.assertEqual(b"ocre 1 ok\n\n", self.ask(
+            connection, b"ocre 1 remove\nid=c\n\n"))
+        # Our client closes the connection after this. If another one does not, the daemon has to do it.
+        self.assertTrue(self.ask(connection, b"ocre 1 nothing\n\n").startswith(
+            b"ocre 1 error unknown_request\n"))
+        self.assertEqual(b"", connection.receive())
+
+    def test_connection_without_a_request(self):
+        # It takes a place, and has to give it back if somebody else needs it
+        count = min(target.remote_places, 4)
+        connections = []
+        for _ in range(count):
+            # At once, because a client that sends nothing after it has connected has to leave
+            connections.append(self.connect_with_key())
+            self.ask(connections[-1], b"ocre 1 info\n\n")
+        # These are the last ones, because they only have a few seconds for their first request
+        others = [self.connect()
+                  for _ in range(target.remote_places - count)]
+        self.assertIn("ID", self.ok("ocre ps"))
+        # Two of them have to go if the last command before this test still had its place. And the first one is the one
+        # that did nothing for the longest time, but this begins when the process of its request has ended, which the
+        # test does not see. So test_idle_clients_make_place checks the order.
+        closed, _, _ = select_module.select(
+            [connection.file for connection in connections], [], [], 20)
+        self.assertTrue(closed, "Nobody has given a place back")
+        for connection in connections:
+            if connection.file in closed:
+                self.assertEqual(b"ocre 1 error closing\n\n",
+                                 self.ask(connection, b""))
+                self.assertEqual(b"", connection.receive())
+                continue
+            # The second one can have to go a moment later. Then nobody reads this request.
+            with contextlib.suppress(ConnectionError):
+                connection.send(b"ocre 1 info\n\n")
+            self.assertRegex(self.ask(connection, b""),
+                             rb"^ocre 1 (ok\n|error closing\n)")
+        del others
+
+    def test_connection_that_does_not_receive(self):
+        # Its request has ended, but the client does not take the output. So it cannot give its place back, and somebody
+        # else has to do it.
+        if target.remote_places < 2:
+            self.skipTest("There is only one place")
+        self.ok("ocre run -d -n c cli out hello")
+        self.ok("ocre wait c")
+        connections = [self.connect_with_key() for _ in range(2)]
+        connections[0].send(b"ocre 1 logs\nid=c\nstreams=inside\n\n")
+        answer = b""
+        while b"\n\n" not in answer:
+            data = connections[0].receive()
+            self.assertTrue(data, answer)
+            answer += data
+        self.assertTrue(answer.startswith(b"ocre 1 ok\n\n"), answer)
+        self.ask(connections[1], b"ocre 1 info\n\n")
+        others = [self.connect()
+                  for _ in range(target.remote_places - len(connections))]
+        started = time.monotonic()
+        self.ok("ocre ps")
+        # Before the others have to leave, because they do not send anything
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(b"ocre 1 error closing\n\n",
+                         self.ask(connections[1], b""))
+        del others
+        # Without the output, the next test could find its place still taken for a moment. After the answer, there can be
+        # "closing", because the daemon has asked this client too.
+        connections[0].send(b"more 1 100\nmore 2 100\n")
+        while answer.count(b"ocre 1 ok\n\n") < 2:
+            data = connections[0].receive()
+            self.assertTrue(data, answer)
+            answer += data
+        self.assertIn(b"hello\n", answer)
+
+    def test_requests_while_others_wait(self):
+        # Each request has a place, also if all the others are taken, and the last request was only a moment ago
+        self.ok("ocre run -d -n c cli wait")
+        waiting = [self.connect_with_key()
+                   for _ in range(min(target.remote_places, 4) - 1)]
+        for client in waiting:
+            client.send(b"ocre 1 wait\nid=c\n\n")
+        connection = self.connect_with_key()
+        for _ in range(20):
+            answer = self.ask(connection, b"ocre 1 info\n\n")
+            self.assertTrue(answer.startswith(b"ocre 1 ok\n"), answer)
+        self.assertEqual(b"ocre 1 ok\n\n", self.ask(
+            connection, b"ocre 1 kill\nid=c\nwait=1\n\n"))
+        for client in waiting:
+            self.assertTrue(self.ask(client, b"").startswith(b"ocre 1 ok\n"))
+
+    @needs("remote_key")
+    def test_removed_key_of_a_connected_client(self):
+        connection = self.connect_with_key()
+        self.ask(connection, b"ocre 1 info\n\n")
+        self.addCleanup(target.write_device_keys, target.remote_key)
+        target.write_device_keys(("new", secrets.token_hex(32)))
+        self.assertEqual(b"ocre 1 error closing\n\n",
+                         self.ask(connection, b"ocre 1 info\n\n"))
+        self.assertEqual(b"", connection.receive())
 
     def test_all_places(self):
         # Then the others in the network have to wait, but not the ones on the device

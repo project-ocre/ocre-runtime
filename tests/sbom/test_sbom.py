@@ -123,8 +123,11 @@ class SbomTest(unittest.TestCase):
         libraries = [name.replace("/", "_") + ".o" for name in self.files if name.startswith("other/")
                      and not name.endswith(".h")]
         run("ar", "rcs", "other.a", *libraries, directory=self.build)
+        self.link()
+
+    def link(self, *libraries):
         result = run("cc", "-Wl,-u,code", "-Wl,-z,noexecstack", "-Wl,-Map=%.map",
-                     "-o", "program", "src_main.c.o", "other.a", directory=self.build)
+                     "-o", "program", "src_main.c.o", "other.a", *libraries, directory=self.build)
         self.assertEqual(0, result.returncode, result.stdout)
 
     def create(self, *arguments, message=None):
@@ -495,6 +498,34 @@ class SbomTest(unittest.TestCase):
             self.licenses.write_text(LICENSES.replace(
                 f"[library {name}]", "[library other]"))
             self.create(message="which is not in licenses.conf")
+
+    def test_static_library_of_the_system(self):
+        # On Fedora, the one of the C library has debug information, with the names of files that nobody has
+        self.compile()
+        source = self.root / "system.c"
+        source.write_text("int from_system(void) { return 1; }\n")
+        for command in (("cc", "-g", f"-fdebug-prefix-map={self.root}=/usr/src/debug/system", "-c", "system.c"),
+                        ("ar", "rcs", "libsystem.a", "system.o")):
+            result = run(*command, directory=self.root)
+            self.assertEqual(0, result.returncode, result.stdout)
+        # The map has a table with several spaces between two names
+        spaces = self.root / "two  spaces"
+        spaces.mkdir()
+        shutil.copy(self.root / "libsystem.a", spaces)
+        for path in ("../libsystem.a", self.root / "libsystem.a", spaces / "libsystem.a"):
+            self.link("-Wl,-u,from_system", path)
+            self.assertIn("/usr/src/debug/system",
+                          run("readelf", "--debug-dump=info", self.build / "program").stdout)
+            self.create(
+                message="libsystem.a, which is not in licenses.conf")
+        self.licenses.write_text(
+            f"{LICENSES}\n[library libsystem.a]\nname = system\nlicense = MIT\nreason = In every program\n")
+        document = self.create()
+        self.assertEqual({"./src/main.c", "./other/macro.h", "./other/used.c", "./other/code.s"},
+                         {file["fileName"] for file in document["files"]})
+        names = [package["name"] for package in document["packages"]]
+        self.assertIn("system", names)
+        self.check()
 
     def test_no_map(self):
         self.compile()

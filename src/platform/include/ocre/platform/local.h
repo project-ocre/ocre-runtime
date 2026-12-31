@@ -10,6 +10,7 @@
 
 #include <poll.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -55,6 +56,15 @@ int ocre_platform_local_connect(const char *path);
  * @return 0 on success, negative on failure. In this case errno is set.
  */
 int ocre_platform_local_send(int s, const void *data, size_t len, const int *fds, size_t fd_count);
+
+/**
+ * @brief Check if the other end has received everything that was sent
+ *
+ * Then the buffer of the connection is empty, so a short message fits, and send() does not have to wait.
+ *
+ * @return true if nothing is left. Also false if the system cannot tell it.
+ */
+bool ocre_platform_local_is_read(int s);
 
 /**
  * @brief Receive available bytes and file descriptors

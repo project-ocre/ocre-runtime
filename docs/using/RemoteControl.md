@@ -62,7 +62,7 @@ Each line is `NAME:KEY`. The name can have letters, digits, `.`, `_` and `-`. Th
 
 - The daemon can have several keys in its file. The one of a client has only one.
 - The file has to belong to the user who runs the program, or to root, and nobody else may read it (`chmod 600`). Otherwise it is refused.
-- To remove a client, delete its line. This works at once for new connections. The ones that are open stay open.
+- To remove a client, delete its line. This works at once, without a restart. Only a command that already runs goes on, such as `ocre logs -f`.
 - Everybody in the network can see the name of the key, but not the key.
 - Whoever gets the key later cannot decrypt what was recorded before.
 
@@ -117,9 +117,9 @@ ocre -H tcp://192.0.2.7:7376 -K ocre.key ps
 - Use the serial console for the key, and not the network. The console and the history of your terminal then show it.
 - The key is in the flash without encryption, so somebody who can open the device can read it. Use another key for each device.
 - Everybody with a shell on the device can read and change the file.
-- `CONFIG_OCRE_REMOTE_MAX_CLIENTS` commands can run at the same time, including the ones that wait for a container. The default is 2. The others wait until one of them has finished. The shell of the device always works.
+- `CONFIG_OCRE_REMOTE_MAX_CLIENTS` commands can run at the same time, including the ones that wait for a container. The default is 2. The others wait until one of them has finished. A program that stays connected without a command does not keep the others out. The shell of the device always works.
 - Each of them needs about 45 KB of memory for the encryption. Without enough memory, the device cannot check the key, and the client shows `The daemon at '...' has another key`, although the key is right. If this only happens with several commands at the same time, use a smaller number.
-- Each command is a new connection, and the device needs some time to check the key.
+- Each command connects once, and the device needs some time to check the key.
 - On Zephyr, do not use SSH or a download with https [at the same moment](../building/application/ZephyrConfiguration.md#remote-control).
 
 ## Without a key
@@ -146,7 +146,7 @@ There is no encryption and no password. **Everybody who can reach this port cont
 | `tcp://192.0.2.7` | The port is 7376 |
 | `tcp://192.0.2.7:0` | The daemon chooses a port that is free, and shows it when it starts |
 
-At most 64 clients can be connected to the daemon on Linux over TCP. The others wait. So somebody in the network without a key can keep the others out, but cannot do anything else. A firewall helps against this. The local socket always works.
+At most 64 clients can be connected to the daemon on Linux over TCP. The others wait, except if one of these does nothing at the moment. So somebody in the network without a key can keep the others out, but cannot do anything else. A firewall helps against this. The local socket always works.
 
 ## Images
 

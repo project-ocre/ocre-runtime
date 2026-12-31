@@ -12,6 +12,9 @@
  * Each request has its own thread, because it can take as long as a container runs. The main thread waits for new
  * clients, and for the ones that are gone.
  *
+ * A client can send one request after the other. Between two of them, its connection has one of the places, but no
+ * thread waits for it. If somebody else needs the place, the connection is closed.
+ *
  * A thread stays for the next request, so there are as many as there were requests at the same time. Otherwise, each
  * request would allocate and free a stack, and the stacks of the containers that start in between would divide the
  * memory into parts that are too small for another one.
@@ -64,15 +67,21 @@
 #define START_DELAY_MS 0
 #endif
 
-#define NEVER INT64_MAX
+#define NEVER		INT64_MAX
+
+/* How long a client can take to read the answer before it can lose its place. It still gets all of it. */
+#define READ_TIMEOUT_MS 1000
 
 struct client {
 	bool has_thread; /* It waits for work if there is no request */
 	pthread_t thread;
 
-	/* The rest is for one request */
 	bool used;
 	int socket;
+	int64_t idle_since; /* INT64_MAX if there is a request */
+	bool continued;	    /* It was idle, and then it has sent something, or is gone */
+
+	/* The rest is for one request */
 	int fds[OCRE_IPC_STDIO_COUNT]; /* Negative if it did not send them, or if they are closed */
 
 	/* These are known after the request was received */
@@ -83,6 +92,7 @@ struct client {
 
 	bool gone;     /* Nobody waits for the answer anymore */
 	bool finished; /* The thread does not need this anymore */
+	bool keep;     /* It has the answer, so there can be another request */
 
 	struct ocre_container *foreground; /* The container that it waits for. It is killed if the user is gone. */
 	bool killing;			   /* The main thread uses it now, so it must stay valid */
@@ -282,8 +292,8 @@ static void execute(struct client *client, const struct ocre_ipc_message *reques
 	close(execution.input);
 }
 
-/* This is also for a client that does not read. If it fails, the client is gone. */
-static void send_answer(int s, const struct ocre_ipc_message *answer)
+/* This is also for a client that does not read. Returns false if it does not have all of it. */
+static bool send_answer(int s, const struct ocre_ipc_message *answer)
 {
 	char *data = NULL;
 	size_t len = 0;
@@ -294,7 +304,7 @@ static void send_answer(int s, const struct ocre_ipc_message *answer)
 	/* Without memory for it, the client only sees that the connection is closed */
 
 	if (ocre_ipc_encode(answer, true, &data, &len)) {
-		return;
+		return false;
 	}
 
 	while (sent < len) {
@@ -313,10 +323,13 @@ static void send_answer(int s, const struct ocre_ipc_message *answer)
 	}
 
 	free(data);
+
+	return sent == len;
 }
 
 static void serve_client(struct client *client)
 {
+	bool keep = false;
 	struct ocre_ipc_message request;
 	struct ocre_ipc_message answer = {0};
 
@@ -345,7 +358,7 @@ static void serve_client(struct client *client)
 	pthread_mutex_unlock(&mutex);
 
 	if (client->received) {
-		send_answer(client->socket, result);
+		keep = send_answer(client->socket, result) && !ocre_ipc_is_last(result->error);
 	}
 
 	ocre_ipc_clear(&answer);
@@ -353,8 +366,15 @@ static void serve_client(struct client *client)
 
 	pthread_mutex_lock(&mutex);
 	client->finished = true;
+	client->keep = keep;
 	pthread_mutex_unlock(&mutex);
 	wake_up();
+}
+
+/* The mutex must be locked */
+static bool has_work(const struct client *client)
+{
+	return client->used && client->idle_since == INT64_MAX && !client->finished;
 }
 
 static void *client_thread(void *arg)
@@ -364,11 +384,11 @@ static void *client_thread(void *arg)
 	for (;;) {
 		pthread_mutex_lock(&mutex);
 
-		while (!ending && (!client->used || client->finished)) {
+		while (!ending && !has_work(client)) {
 			pthread_cond_wait(&work, &mutex);
 		}
 
-		const bool end = !client->used || client->finished;
+		const bool end = !has_work(client);
 
 		pthread_mutex_unlock(&mutex);
 
@@ -396,27 +416,117 @@ static struct client *find_free_client(void)
 	return found;
 }
 
+/* Prepare a place for the next request. The mutex must be locked. */
+static void reset_client(struct client *client, int s, int64_t idle_since)
+{
+	*client = (struct client){
+		.has_thread = client->has_thread,
+		.thread = client->thread,
+		.used = true,
+		.socket = s,
+		.idle_since = idle_since,
+		.fds = {-1, -1, -1},
+	};
+}
+
+/* Close a connection between two requests. Its thread does not know it. */
+static void close_idle(struct client *client)
+{
+	const struct ocre_ipc_message answer = {.error = OCRE_IPC_ERROR_CLOSING};
+
+	/* If there is a request already, nobody has read it, so the client sends it again. But if the client did not
+	 * read the last answer yet, this could have to wait, and the main thread must not do that. It still gets that
+	 * answer, and then the end.
+	 */
+
+	if (ocre_platform_local_is_read(client->socket)) {
+		send_answer(client->socket, &answer);
+	}
+
+	close(client->socket);
+
+	pthread_mutex_lock(&mutex);
+	client->used = false;
+	pthread_mutex_unlock(&mutex);
+}
+
+/* If there is no free place, use the one of the client that did not send a request for the longest time. One that still
+ * reads the last answer is only for when there is no other one.
+ */
+static void make_place(void)
+{
+	struct client *oldest = NULL;
+	struct client *reading = NULL;
+
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		struct client *client = &clients[i];
+
+		if (!client->used) {
+			return;
+		}
+
+		if (client->idle_since == INT64_MAX) {
+			continue;
+		}
+
+		struct client **found = ocre_platform_local_is_read(client->socket) ? &oldest : &reading;
+
+		if (!*found || client->idle_since < (*found)->idle_since) {
+			*found = client;
+		}
+	}
+
+	if (oldest || reading) {
+		close_idle(oldest ? oldest : reading);
+	}
+}
+
+/* Returns true if all the places are taken, but maybe not for long. One of the clients can be reading the last answer.
+ * Or it was idle, and is possibly gone: its thread finds out if this is the end or a request.
+ */
+static bool is_place_uncertain(void)
+{
+	bool uncertain = false;
+	bool available = false;
+	const int64_t now = get_time_ms();
+
+	pthread_mutex_lock(&mutex);
+
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		const struct client *client = &clients[i];
+		const bool idle = client->used && client->idle_since != INT64_MAX;
+		const bool reading = idle && now - client->idle_since < READ_TIMEOUT_MS &&
+				     !ocre_platform_local_is_read(client->socket);
+
+		available = available || !client->used || (idle && !reading);
+		uncertain = uncertain || reading || (client->continued && !client->received);
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	return uncertain && !available;
+}
+
 /* Returns false if we have to wait before the next try */
 static bool accept_client(void)
 {
+	if (is_place_uncertain()) {
+		return false;
+	}
+
 	const int s = ocre_platform_local_accept(listener);
 	if (s < 0) {
 		return errno == EAGAIN || errno == EINTR || errno == ECONNABORTED;
 	}
 
+	make_place();
 	pthread_mutex_lock(&mutex);
 
 	struct client *client = find_free_client();
 	const bool busy = !client;
 
 	if (client) {
-		*client = (struct client){
-			.has_thread = client->has_thread,
-			.thread = client->thread,
-			.used = true,
-			.socket = s,
-			.fds = {-1, -1, -1},
-		};
+		reset_client(client, s, INT64_MAX);
 
 		if (client->has_thread) {
 			pthread_cond_broadcast(&work);
@@ -497,17 +607,53 @@ static bool kill_foreground(struct client *client)
 	return again;
 }
 
+/* The thread is ready with a request */
+static void finish_client(struct client *client)
+{
+	if (client->fds[STDIN_FILENO] >= 0) {
+		close(client->fds[STDIN_FILENO]);
+	}
+
+	if (!client->keep) {
+		close(client->socket);
+	}
+
+	pthread_mutex_lock(&mutex);
+
+	if (client->keep) {
+		reset_client(client, client->socket, get_time_ms());
+	} else {
+		client->used = false;
+	}
+
+	pthread_mutex_unlock(&mutex);
+
+	if (stopping && client->used) {
+		close_idle(client);
+	}
+}
+
+/* A client between two requests has sent something, or is gone. Its thread finds out which one it is. */
+static void continue_client(struct client *client)
+{
+	pthread_mutex_lock(&mutex);
+	client->idle_since = INT64_MAX;
+	client->continued = true;
+	pthread_cond_broadcast(&work);
+	pthread_mutex_unlock(&mutex);
+}
+
 /* Wait until something happens, and take care of it */
 static void process(int timeout_ms)
 {
-	static bool no_memory;
+	static bool must_wait;
 
 	struct pollfd pfds[2 + CONFIG_OCRE_MAX_COMMANDS] = {
-		/* While it stops, new clients have to wait. Without memory for one, the listener would always be ready,
-		 * and then no container could run and give memory back.
+		/* While it stops, new clients have to wait. Without memory or a place for one, the listener would
+		 * always be ready, and then nothing else could run and give it back.
 		 */
 
-		{.fd = stopping || no_memory ? -1 : listener, .events = POLLIN},
+		{.fd = stopping || must_wait ? -1 : listener, .events = POLLIN},
 		{.fd = wake, .events = POLLIN},
 	};
 
@@ -516,16 +662,21 @@ static void process(int timeout_ms)
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
 		const struct client *client = &clients[i];
 		const bool active = client->used && client->received && !client->gone && !client->finished;
+		const bool idle = client->used && client->idle_since != INT64_MAX;
 
-		/* This only tells if it was closed at the other end. A client can shut down its side after the request.
+		/* With a request, this only tells if it was closed at the other end. A client can shut down its side
+		 * after the last one.
 		 */
 
-		pfds[2 + i] = (struct pollfd){.fd = active ? client->socket : -1};
+		pfds[2 + i] = (struct pollfd){
+			.fd = active || idle ? client->socket : -1,
+			.events = idle ? POLLIN : 0,
+		};
 	}
 
 	pthread_mutex_unlock(&mutex);
 
-	bool again = no_memory;
+	bool again = must_wait;
 
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
 		again = kill_foreground(&clients[i]) || again;
@@ -536,7 +687,7 @@ static void process(int timeout_ms)
 		timeout_ms = RETRY_INTERVAL_MS;
 	}
 
-	no_memory = false;
+	must_wait = false;
 
 	if (poll(pfds, 2 + CONFIG_OCRE_MAX_COMMANDS, timeout_ms) < 0) {
 		if (errno == EINTR) {
@@ -559,6 +710,14 @@ static void process(int timeout_ms)
 	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
 		struct client *client = &clients[i];
 
+		if (client->used && client->idle_since != INT64_MAX) {
+			if (pfds[2 + i].revents) {
+				continue_client(client);
+			}
+
+			continue;
+		}
+
 		pthread_mutex_lock(&mutex);
 
 		if (pfds[2 + i].revents & (POLLHUP | POLLERR)) {
@@ -570,20 +729,12 @@ static void process(int timeout_ms)
 		pthread_mutex_unlock(&mutex);
 
 		if (finished) {
-			close(client->socket);
-
-			if (client->fds[STDIN_FILENO] >= 0) {
-				close(client->fds[STDIN_FILENO]);
-			}
-
-			pthread_mutex_lock(&mutex);
-			client->used = false;
-			pthread_mutex_unlock(&mutex);
+			finish_client(client);
 		}
 	}
 
 	if (pfds[0].revents) {
-		no_memory = !accept_client();
+		must_wait = !accept_client();
 	}
 }
 
@@ -600,6 +751,12 @@ static bool has_clients(void)
 
 void ocred_server_finish(void)
 {
+	for (int i = 0; i < CONFIG_OCRE_MAX_COMMANDS; i++) {
+		if (clients[i].used && clients[i].idle_since != INT64_MAX) {
+			close_idle(&clients[i]);
+		}
+	}
+
 	ocre_context_stop_containers(context, STOP_TIMEOUT_MS);
 
 	/* The ones who only show output could wait forever for somebody who reads it */

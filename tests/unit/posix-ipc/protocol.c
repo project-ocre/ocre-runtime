@@ -116,6 +116,7 @@ static void test_encode_errors(void)
 		[OCRE_IPC_ERROR_UNKNOWN_FIELD] = "unknown_field",
 		[OCRE_IPC_ERROR_TOO_LARGE] = "too_large",
 		[OCRE_IPC_ERROR_BUSY] = "busy",
+		[OCRE_IPC_ERROR_CLOSING] = "closing",
 		[OCRE_IPC_ERROR_NOT_FOUND] = "not_found",
 		[OCRE_IPC_ERROR_EXISTS] = "exists",
 		[OCRE_IPC_ERROR_IN_USE] = "in_use",

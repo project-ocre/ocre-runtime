@@ -66,16 +66,20 @@ static int wait_for_answer(int socket, int client, struct ocre_ipc_wait *wait, s
 	}
 }
 
-/* With a mask, one of its signals also ends this if the rest of the answer does not come */
-static int receive_answer(int socket, const sigset_t *mask, struct ocre_ipc_message *answer, struct ocre_error *error)
+/* With a mask, one of its signals also ends this if the rest of the answer does not come. The connection can only be
+ * used again if it was the last thing that has come.
+ */
+static int receive_answer(int socket, const sigset_t *mask, struct ocre_ipc_message *answer, bool *again,
+			  struct ocre_error *error)
 {
 	struct ocre_ipc_wait rest = {.mask = mask, .cancel_fd = -1};
 	int ret = -1;
 	char *data = NULL;
 	size_t size = 0;
 	size_t len = 0;
+	size_t end;
 
-	while (!ocre_ipc_find_end(data, len)) {
+	while (!(end = ocre_ipc_find_end(data, len))) {
 		if (len == size) {
 			size = size ? 2 * size : RECEIVE_SIZE;
 
@@ -110,7 +114,7 @@ static int receive_answer(int socket, const sigset_t *mask, struct ocre_ipc_mess
 		len += n;
 	}
 
-	if (ocre_ipc_decode(data, len, true, answer)) {
+	if (ocre_ipc_decode(data, end, true, answer)) {
 		const char *reason = ocre_ipc_get(answer, "message");
 
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Invalid answer: %s", reason ? reason : "not enough memory");
@@ -118,6 +122,7 @@ static int receive_answer(int socket, const sigset_t *mask, struct ocre_ipc_mess
 		goto finish;
 	}
 
+	*again = len == end && !ocre_ipc_is_last(answer->error);
 	ret = 0;
 
 finish:
@@ -126,9 +131,9 @@ finish:
 	return ret;
 }
 
-/* The path is only set if it is the one of the system. Check ocre_platform_check_peer(). */
-static int exchange(int socket, const char *system_path, const struct ocre_ipc_message *request, const int *fds,
-		    int client, struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
+/* On success, this also tells if the connection can be used again */
+static int exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
+		    struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, bool *again, struct ocre_error *error)
 {
 	int ret = -1;
 	char *data = NULL;
@@ -143,10 +148,6 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 		return -1;
 	}
 
-	if (ocre_platform_check_peer(socket, system_path, error)) {
-		goto finish;
-	}
-
 	/* If the other end has closed the connection without reading everything, its answer tells why */
 
 	if (ocre_platform_local_send(socket, data, len, fds, fds ? OCRE_IPC_STDIO_COUNT : 0) &&
@@ -159,7 +160,7 @@ static int exchange(int socket, const char *system_path, const struct ocre_ipc_m
 		goto finish;
 	}
 
-	ret = receive_answer(socket, wait ? wait->mask : NULL, answer, error);
+	ret = receive_answer(socket, wait ? wait->mask : NULL, answer, again, error);
 
 finish:
 	free(data);
@@ -170,16 +171,20 @@ finish:
 int ocre_ipc_exchange(int socket, const struct ocre_ipc_message *request, const int *fds, int client,
 		      const sigset_t *mask, struct ocre_ipc_message *answer, struct ocre_error *error)
 {
+	bool again;
 	struct ocre_ipc_wait wait = {.mask = mask, .cancel_fd = -1};
 
-	return exchange(socket, NULL, request, fds, client, mask ? &wait : NULL, answer, error);
-}
-
-int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, const int *fds, struct ocre_ipc_wait *wait,
-		  struct ocre_ipc_message *answer, struct ocre_error *error)
-{
 	*answer = (struct ocre_ipc_message){0};
 
+	if (ocre_platform_check_peer(socket, NULL, error)) {
+		return -1;
+	}
+
+	return exchange(socket, request, fds, client, mask ? &wait : NULL, answer, &again, error);
+}
+
+static int connect_daemon(const char *path, struct ocre_error *error)
+{
 	int s = ocre_platform_local_connect(path);
 	if (s < 0) {
 		const int saved_errno = errno;
@@ -197,13 +202,82 @@ int ocre_ipc_call(const char *path, const struct ocre_ipc_message *request, cons
 
 	const bool is_default = !strcmp(path, OCRE_IPC_DEFAULT_SOCKET_PATH);
 
-	int rc = exchange(s, is_default ? path : NULL, request, fds, -1, wait, answer, error);
-	if (rc > 0) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "The connection was closed before the answer");
-		rc = -1;
+	if (ocre_platform_check_peer(s, is_default ? path : NULL, error)) {
+		close(s);
+		return -1;
 	}
 
-	close(s);
+	return s;
+}
 
-	return rc;
+/* If we do not wait for the answer anymore, the daemon has to know it, also if another process has a copy of the socket
+ */
+static void end_connection(int socket)
+{
+	shutdown(socket, SHUT_RDWR);
+	close(socket);
+}
+
+/* Between two requests, the daemon only sends something if it does not want another one */
+static bool was_closed(int socket)
+{
+	struct pollfd pfd = {.fd = socket, .events = POLLIN};
+
+	return poll(&pfd, 1, 0) != 0;
+}
+
+int ocre_ipc_call(const char *path, int *idle, const struct ocre_ipc_message *request, const int *fds,
+		  struct ocre_ipc_wait *wait, struct ocre_ipc_message *answer, struct ocre_error *error)
+{
+	int s = idle ? *idle : -1;
+
+	*answer = (struct ocre_ipc_message){0};
+
+	if (idle) {
+		*idle = -1;
+	}
+
+	if (s >= 0 && was_closed(s)) {
+		end_connection(s);
+		s = -1;
+	}
+
+	for (int tries = 1;; tries++) {
+		bool again = false;
+
+		if (s < 0 && (s = connect_daemon(path, error)) < 0) {
+			return -1;
+		}
+
+		int rc = exchange(s, request, fds, -1, wait, answer, &again, error);
+
+		if (!rc && again && idle) {
+			*idle = s;
+			return 0;
+		}
+
+		end_connection(s);
+		s = -1;
+
+		if (!rc && answer->error == OCRE_IPC_ERROR_CLOSING) {
+			/* Nobody has read the request. If the daemon ends, there is no other connection. But a busy one
+			 * can also do this with a new one, if it has no more files.
+			 */
+
+			ocre_ipc_clear(answer);
+
+			if (tries < OCRE_IPC_MAX_TRIES) {
+				continue;
+			}
+
+			rc = 1;
+		}
+
+		if (rc > 0) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "The connection was closed before the answer");
+			rc = -1;
+		}
+
+		return rc;
+	}
 }

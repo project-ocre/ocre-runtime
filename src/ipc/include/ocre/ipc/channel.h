@@ -110,6 +110,11 @@ struct ocre_ipc_channel {
 	bool is_client;
 	bool draining;
 
+	/** On the daemon: the streams have ended, but the blocks that were on their way can still come. The next
+	 * message is behind them.
+	 */
+	bool finished;
+
 	/* The current block */
 	char line[32];
 	size_t line_len;
@@ -156,6 +161,18 @@ void ocre_ipc_channel_close(struct ocre_ipc_channel *channel);
  * @return 0 on success. If there is no memory, negative, and the files still belong to the caller.
  */
 int ocre_ipc_channel_start(struct ocre_ipc_channel *channel, const int files[OCRE_IPC_STDIO_COUNT], bool is_client);
+
+/**
+ * @brief Say that the last message was answered, and that the next one follows. This ends the streams.
+ *
+ * The files that belong to the channel are closed.
+ */
+void ocre_ipc_channel_finish(struct ocre_ipc_channel *channel);
+
+/**
+ * @brief Check if there is a part of a message or of a block, or a message that was not used yet
+ */
+bool ocre_ipc_channel_is_receiving(const struct ocre_ipc_channel *channel);
 
 /**
  * @brief Get what to wait for before ocre_ipc_channel_handle()

@@ -52,21 +52,34 @@ def read_cache(build):
     return dict(re.findall(r"^([\w-]+):\w+=(.*)$", text, re.MULTILINE))
 
 
-def find_libraries(path):
-    """The objects and the archives with an absolute path that the linker took, according to its map"""
+def find_libraries(path, directories=()):
+    """The objects and the archives that the linker took, according to its map. The ones with a relative path are only in
+    the result if there are directories for them."""
     if not path.exists():
         raise SbomError(
             f"There is no {path}. Use -DOCRE_SBOM=ON for the build.")
     text = path.read_text(encoding="utf-8", errors="replace")
+    # This table has the shared libraries, each with the file that needs it in the same line
+    table = r"^As-needed library included .*\n\n(?:.+\n)*"
+    text = re.sub(table, "", text, flags=re.MULTILINE)
     objects = re.findall(r"^LOAD (\S.*\.o)$", text, re.MULTILINE)
     # An archive is in the list of the files also if nothing in it was necessary
     archives = re.findall(r"^(\S[^()\n]*\.a)\([^)\n]+\)", text, re.MULTILINE)
-    return {pathlib.Path(os.path.realpath(name)) for name in objects + archives if os.path.isabs(name)}
+    libraries = set()
+    for name in objects + archives:
+        # With an absolute path, the directory does not matter
+        found = [directory / name for directory in directories or [pathlib.Path("/")]
+                 if os.path.isabs(name) or (directory / name).exists()]
+        if found:
+            libraries.add(pathlib.Path(os.path.realpath(found[0])))
+        elif directories:
+            raise SbomError(f"{path} has {name}, which does not exist")
+    return libraries
 
 
-def find_static_libraries(path, build):
+def find_static_libraries(path, build, directories=()):
     """What the linker took from outside of the build: parts of the compiler and the C library"""
-    return sorted(library for library in find_libraries(path) if build not in library.parents)
+    return sorted(library for library in find_libraries(path, directories) if build not in library.parents)
 
 
 def sha256(path):

@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -159,9 +160,12 @@ static void test_receive_in_parts(void)
 	size_t fd_count = 0;
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
+	TEST_ASSERT_FALSE(ocre_platform_local_is_read(sockets[0]));
 	TEST_ASSERT_EQUAL_INT(2, ocre_platform_local_receive(sockets[1], buffer, 2, fds, &fd_count));
+	TEST_ASSERT_FALSE(ocre_platform_local_is_read(sockets[0]));
 	TEST_ASSERT_EQUAL_INT(3,
 			      ocre_platform_local_receive(sockets[1], buffer + 2, sizeof(buffer) - 2, fds, &fd_count));
+	TEST_ASSERT_TRUE(ocre_platform_local_is_read(sockets[0]));
 	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
 }
 
@@ -526,7 +530,7 @@ static int call(const char *text, const int *fds, struct daemon *d, struct ocre_
 	d->answer = text;
 
 	worker_start(&server, daemon_worker, d);
-	int result = ocre_ipc_call(tmp_path("socket"), &request, fds, NULL, answer, error);
+	int result = ocre_ipc_call(tmp_path("socket"), NULL, &request, fds, NULL, answer, error);
 	int server_result = worker_join(&server);
 	close(d->listener);
 	unlink(tmp_path("socket"));
@@ -747,7 +751,8 @@ static void test_call_ended_by_a_signal(void)
 
 		struct ocre_error error = {0};
 
-		TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer, &error));
+		TEST_ASSERT_LESS_THAN_INT(
+			0, ocre_ipc_call(tmp_path("socket"), NULL, &request, NULL, &wait, &answer, &error));
 		ASSERT_ERROR("Interrupted by a signal", &error);
 		TEST_ASSERT_FALSE(wait.cancelled);
 		ocre_ipc_clear(&answer);
@@ -819,7 +824,7 @@ static void test_half_an_answer_and_a_signal(void)
 
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, slow_daemon, &daemon));
 	setitimer(ITIMER_REAL, &soon, NULL);
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer, &error));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), NULL, &request, NULL, &wait, &answer, &error));
 	ASSERT_ERROR("Interrupted by a signal", &error);
 	pthread_join(thread, NULL);
 	ocre_ipc_clear(&answer);
@@ -864,7 +869,7 @@ static void test_call_cancelled(void)
 		TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, slow_daemon, &daemon));
 
 		struct ocre_error error = {0};
-		const int rc = ocre_ipc_call(tmp_path("socket"), &request, NULL, &wait, &answer, &error);
+		const int rc = ocre_ipc_call(tmp_path("socket"), NULL, &request, NULL, &wait, &answer, &error);
 
 		pthread_join(thread, NULL);
 
@@ -887,6 +892,246 @@ static void test_call_cancelled(void)
 	close(listener);
 }
 
+/* A daemon with several connections. "answers" has what it sends after each request, one connection after the other. A
+ * NULL closes the connection, and a second one is the end.
+ */
+struct long_daemon {
+	int listener;
+	const char *const *answers;
+	int requests[OCRE_IPC_MAX_TRIES]; /* How many each connection had */
+};
+
+static int long_daemon(void *arg)
+{
+	struct long_daemon *d = arg;
+	const char *const *answer = d->answers;
+
+	for (int i = 0; *answer; i++, answer++) {
+		const int s = accept(d->listener, NULL, NULL);
+
+		for (; *answer; answer++) {
+			char buffer[1000];
+			size_t len = 0;
+
+			/* An empty text is for a connection that is closed before the request */
+
+			while (**answer && !ocre_ipc_find_end(buffer, len)) {
+				const ssize_t n = recv(s, buffer + len, sizeof(buffer) - len, 0);
+
+				if (n <= 0) {
+					close(s);
+					return 1;
+				}
+
+				len += n;
+			}
+
+			d->requests[i] += **answer != '\0';
+			TEST_ASSERT_EQUAL_INT(strlen(*answer), send(s, *answer, strlen(*answer), MSG_NOSIGNAL));
+		}
+
+		close(s);
+	}
+
+	return 0;
+}
+
+static struct long_daemon served;
+static struct worker long_daemon_thread;
+
+static void start_long_daemon(const char *const *answers)
+{
+	served = (struct long_daemon){.listener = listen_at(tmp_path("socket")), .answers = answers};
+	worker_start(&long_daemon_thread, long_daemon, &served);
+}
+
+static void end_long_daemon(void)
+{
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&long_daemon_thread));
+	close(served.listener);
+	unlink(tmp_path("socket"));
+}
+
+/* Returns the number of the answer. Negative if it failed, and then there is an error. */
+static int call_again(int *idle, struct ocre_error *error)
+{
+	int number = -1;
+	struct ocre_ipc_message answer;
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+
+	if (!ocre_ipc_call(tmp_path("socket"), idle, &request, NULL, NULL, &answer, error)) {
+		const char *text = ocre_ipc_get(&answer, "version");
+
+		number = text ? atoi(text) : 0;
+	}
+
+	ocre_ipc_clear(&answer);
+
+	return number;
+}
+
+static void wait_until_closed(int s)
+{
+	struct pollfd pfd = {.fd = s, .events = POLLIN};
+
+	TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 5000));
+}
+
+static void test_many_requests(void)
+{
+	static const char *const answers[] = {"ocre 1 ok\nversion=1\n\n", "ocre 1 error not_found\n\n",
+					      "ocre 1 ok\nversion=3\n\n", NULL, NULL};
+	int idle = -1;
+	struct ocre_error error = {0};
+
+	start_long_daemon(answers);
+	TEST_ASSERT_EQUAL_INT(1, call_again(&idle, &error));
+
+	const int first = idle;
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, first);
+	TEST_ASSERT_EQUAL_INT(0, call_again(&idle, &error));
+	TEST_ASSERT_EQUAL_INT(first, idle);
+	TEST_ASSERT_EQUAL_INT(3, call_again(&idle, &error));
+	TEST_ASSERT_EQUAL_INT(first, idle);
+	close(idle);
+	end_long_daemon();
+	TEST_ASSERT_EQUAL_INT(3, served.requests[0]);
+}
+
+/* The daemon does not want another request on this connection. The client sees it before or after it has sent one. */
+static void test_closed_between_requests(void)
+{
+	static const char *const before[] = {"ocre 1 ok\nversion=1\n\n", NULL, "ocre 1 ok\nversion=2\n\n", NULL, NULL};
+	static const char *const after[] = {
+		"ocre 1 ok\nversion=1\n\n", "ocre 1 error closing\n\n", NULL, "ocre 1 ok\nversion=2\n\n", NULL, NULL};
+
+	for (int i = 0; i < 2; i++) {
+		int idle = -1;
+		struct ocre_error error = {0};
+
+		start_long_daemon(i ? after : before);
+		TEST_ASSERT_EQUAL_INT(1, call_again(&idle, &error));
+
+		if (!i) {
+			wait_until_closed(idle);
+		}
+
+		TEST_ASSERT_EQUAL_INT(2, call_again(&idle, &error));
+		TEST_ASSERT_NULL(error.text);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, idle);
+		close(idle);
+		end_long_daemon();
+		TEST_ASSERT_EQUAL_INT(1, served.requests[1]);
+	}
+}
+
+/* Without the answer that it is closing, the daemon could have done what we want. So there is no other try. */
+static void test_lost_after_a_request(void)
+{
+	static const char *const lost[] = {"ocre 1 ok\nversion=1\n\n", "ocre 1", NULL, NULL};
+	static const char *const ending[] = {"ocre 1 error closing\n\n",
+					     NULL,
+					     "ocre 1 error closing\n\n",
+					     NULL,
+					     "ocre 1 error closing\n\n",
+					     NULL,
+					     "ocre 1 error closing\n\n",
+					     NULL,
+					     "ocre 1 error closing\n\n",
+					     NULL,
+					     NULL};
+	static const char *const busy[] = {"ocre 1 error closing\n\n", NULL, "ocre 1 ok\nversion=2\n\n", NULL, NULL};
+	int idle = -1;
+	struct ocre_error error = {0};
+
+	start_long_daemon(lost);
+	TEST_ASSERT_EQUAL_INT(1, call_again(&idle, &error));
+	TEST_ASSERT_EQUAL_INT(-1, call_again(&idle, &error));
+	ASSERT_ERROR("The connection was closed before the answer", &error);
+	TEST_ASSERT_EQUAL_INT(-1, idle);
+	end_long_daemon();
+	TEST_ASSERT_EQUAL_INT(2, served.requests[0]);
+
+	/* A connection can also be closed like this when it is new. But do not try again forever. */
+
+	start_long_daemon(busy);
+	TEST_ASSERT_EQUAL_INT(2, call_again(&idle, &error));
+	close(idle);
+	idle = -1;
+	end_long_daemon();
+
+	start_long_daemon(ending);
+	TEST_ASSERT_EQUAL_INT(-1, call_again(&idle, &error));
+	ASSERT_ERROR("The connection was closed before the answer", &error);
+	TEST_ASSERT_EQUAL_INT(-1, idle);
+	end_long_daemon();
+
+	for (int i = 0; i < OCRE_IPC_MAX_TRIES; i++) {
+		TEST_ASSERT_EQUAL_INT(1, served.requests[i]);
+	}
+}
+
+/* Another process can have a copy of the connection. The daemon has to know that we do not wait anymore. */
+static void test_cancelled_with_a_copy(void)
+{
+	int ends[2];
+	int cancel[2];
+	char buffer[100];
+	struct ocre_error error = {0};
+	struct ocre_ipc_message answer;
+	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
+
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+	TEST_ASSERT_EQUAL_INT(0, pipe(cancel));
+	close(cancel[1]);
+
+	int idle = ends[0];
+	const int copy = dup(idle);
+	struct ocre_ipc_wait wait = {.cancel_fd = cancel[0]};
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_call(tmp_path("socket"), &idle, &request, NULL, &wait, &answer, &error));
+	TEST_ASSERT_TRUE(wait.cancelled);
+	TEST_ASSERT_EQUAL_INT(-1, idle);
+	TEST_ASSERT_EQUAL_INT(13, recv(ends[1], buffer, sizeof(buffer), MSG_DONTWAIT));
+	TEST_ASSERT_EQUAL_INT(0, recv(ends[1], buffer, sizeof(buffer), MSG_DONTWAIT));
+	close(copy);
+	close(ends[1]);
+	close(cancel[0]);
+}
+
+/* After these, the daemon closes the connection */
+static void test_last_answers(void)
+{
+	static const char *const answers[] = {
+		"ocre 1 error malformed\n\n",
+		"ocre 1 error version\n\n",
+		"ocre 1 error unknown_request\n\n",
+		"ocre 1 error unknown_field\n\n",
+		"ocre 1 error too_large\n\n",
+		"ocre 1 error busy\n\n",
+		"ocre 1 ok\n\nocre 1 error closing\n\n",
+	};
+
+	for (size_t i = 0; i < sizeof(answers) / sizeof(answers[0]); i++) {
+		int idle = -1;
+		struct ocre_error error = {0};
+		const char *const script[] = {answers[i], NULL, NULL};
+
+		start_long_daemon(script);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(0, call_again(&idle, &error), answers[i]);
+		end_long_daemon();
+
+		/* The last one can also come later. Then the next call sees it. */
+
+		if (i + 1 < sizeof(answers) / sizeof(answers[0])) {
+			TEST_ASSERT_EQUAL_INT_MESSAGE(-1, idle, answers[i]);
+		} else if (idle >= 0) {
+			close(idle);
+		}
+	}
+}
+
 static void test_call_cannot_be_sent(void)
 {
 	struct ocre_ipc_message request = {.request = OCRE_IPC_KILL};
@@ -898,7 +1143,7 @@ static void test_call_cannot_be_sent(void)
 	/* Nobody is listening */
 
 	ocre_ipc_add(&request, "id", "my-id");
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), &request, NULL, NULL, &answer, &error));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), NULL, &request, NULL, NULL, &answer, &error));
 	snprintf(expected, sizeof(expected),
 		 "Failed to connect to the daemon at '%s': No such file or directory. Is it running?",
 		 tmp_path("missing"));
@@ -913,7 +1158,7 @@ static void test_call_cannot_be_sent(void)
 	ocre_ipc_add(&request, "id", large);
 
 	int listener = listen_at(tmp_path("socket"));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), &request, NULL, NULL, &answer, &error));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), NULL, &request, NULL, NULL, &answer, &error));
 	ASSERT_ERROR("Failed to send the request: it is too large", &error);
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
@@ -946,6 +1191,11 @@ int main(void)
 	RUN_TEST(test_call_ended_by_a_signal);
 	RUN_TEST(test_half_an_answer_and_a_signal);
 	RUN_TEST(test_call_cancelled);
+	RUN_TEST(test_many_requests);
+	RUN_TEST(test_closed_between_requests);
+	RUN_TEST(test_lost_after_a_request);
+	RUN_TEST(test_cancelled_with_a_copy);
+	RUN_TEST(test_last_answers);
 	RUN_TEST(test_call_cannot_be_sent);
 	return UNITY_END();
 }

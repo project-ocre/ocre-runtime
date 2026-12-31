@@ -105,6 +105,31 @@ static void test_several_keys(void)
 	check_error(text, NULL, "The key file '" PATH "' has more than one key");
 }
 
+/* The user changes the file while somebody is connected */
+static void test_check(void)
+{
+	static const char other[] = "b:" ONES "\na:" ZEROS "\n";
+	static const char removed[] = "b:" ONES "\n";
+	static const char changed[] = "a:" ONES "\n";
+
+	write_file(other, strlen(other));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_key_read(PATH, "a", &key, &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_key_check(PATH, &key, &error));
+	write_file(removed, strlen(removed));
+	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_key_check(PATH, &key, &error));
+	write_file(changed, strlen(changed));
+	TEST_ASSERT_EQUAL_INT(1, ocre_ipc_key_check(PATH, &key, &error));
+	TEST_ASSERT_NULL(error.text);
+	unlink(PATH);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_check(PATH, &key, &error));
+	TEST_ASSERT_EQUAL_STRING("Failed to open the key file '" PATH "': No such file or directory", error.text);
+
+	/* The key of the caller is still there */
+
+	TEST_ASSERT_EQUAL_STRING("a", key.name);
+	TEST_ASSERT_EACH_EQUAL_UINT8(0, key.key, sizeof(key.key));
+}
+
 static void test_invalid(void)
 {
 	static const char *const lines[] = {
@@ -201,6 +226,7 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_one_key);
 	RUN_TEST(test_several_keys);
+	RUN_TEST(test_check);
 	RUN_TEST(test_invalid);
 	RUN_TEST(test_invalid_files);
 	RUN_TEST(test_permissions);

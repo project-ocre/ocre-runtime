@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -80,6 +81,9 @@ struct local {
 	char *layers_dir;
 	int lock;
 
+	/* The helpers of the daemon see this too: after ocre_local_shut_down(), none of them starts a container */
+	volatile bool *stopping;
+
 	/* The supervisors that were told to end */
 	struct ending *ending;
 	size_t ending_count;
@@ -98,6 +102,14 @@ struct local *ocre_local_open(const char *workdir, bool shared, struct ocre_erro
 	}
 
 	local->lock = -1;
+	/* cppcheck-suppress invalidFunctionArg ; with MAP_ANONYMOUS, there is no file */
+	local->stopping = mmap(NULL, sizeof(bool), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+	if (local->stopping == MAP_FAILED) {
+		local->stopping = NULL;
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+		goto error;
+	}
 
 	/* The most common problem is that it belongs to another user, so tell this clearly */
 
@@ -169,6 +181,10 @@ void ocre_local_unlock(struct local *local)
 void ocre_local_close(struct local *local)
 {
 	ocre_local_unlock(local);
+
+	if (local->stopping) {
+		munmap((void *)local->stopping, sizeof(bool));
+	}
 
 	while (local->ending_count) {
 		free(local->ending[--local->ending_count].id);
@@ -1116,6 +1132,15 @@ static int start_supervisor(const struct local *local, const char *id, struct st
 	char ready;
 	ssize_t len = -1;
 
+	/* We have the lock of the container, so whoever looks for it after this finds it running */
+
+	if (*local->stopping) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Container '%s' cannot start, because the daemon is stopping",
+			       id);
+		ocre_store_close(entry);
+		return -1;
+	}
+
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) {
 		perror("socketpair");
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to start the supervisor of container '%s'", id);
@@ -2059,6 +2084,8 @@ int ocre_local_shut_down(struct local *local, bool force)
 {
 	int running = 0;
 	bool others = false;
+
+	*local->stopping = true;
 
 	/* If somebody has removed the directory, there is no way to find the containers anymore */
 

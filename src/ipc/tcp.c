@@ -25,7 +25,10 @@
 #define SOCK_CLOEXEC 0
 #endif
 
-#define LISTEN_BACKLOG	      16
+/* As many as ocred can serve. If there is no space, a client only tries it again after a second or more. NuttX and
+ * Zephyr have their own limits, which are lower.
+ */
+#define LISTEN_BACKLOG	      64
 
 /* The other side is gone if it does not answer for about 30 seconds */
 #define KEEP_ALIVE_IDLE_S     15

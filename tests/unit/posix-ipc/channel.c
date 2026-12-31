@@ -452,6 +452,125 @@ static void test_large_streams(void)
 	}
 }
 
+/* The streams have ended, and the client has only seen it after it has sent more. The next request comes after that. */
+static void test_next_message(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+	send_text("more 1 100\nmore 2 100\ndata 0 10\n01234");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(0, "01234");
+	TEST_ASSERT_EQUAL_INT(4, write(ends[1], "last", 4));
+	TEST_ASSERT_FALSE(ocre_ipc_channel_drain(&channel));
+	TEST_ASSERT_TRUE(ocre_ipc_channel_drain(&channel));
+	ocre_ipc_channel_finish(&channel);
+
+	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
+		TEST_ASSERT_EQUAL_INT(-1, channel.streams[i].fd);
+		close_fd(&ends[i]);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("data 1 4\nlastend 2\nend 1\n");
+	TEST_ASSERT_TRUE(ocre_ipc_channel_is_receiving(&channel));
+
+	/* The rest of the block, more input, and what belongs to the output. Nobody uses it, and nothing is sent. */
+
+	send_text("56789data 0 6\nocre \nmore 2 5\nend 1\nen");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(ocre_ipc_channel_is_receiving(&channel));
+	send_text("d 0\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_FALSE(ocre_ipc_channel_is_receiving(&channel));
+	TEST_ASSERT_FALSE(channel.has_message);
+	assert_sent("");
+
+	send_text("ocre 1 st");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(ocre_ipc_channel_is_receiving(&channel));
+	send_text("art\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_INT(14, channel.message_len);
+	TEST_ASSERT_EQUAL_MEMORY("ocre 1 start\n\n", channel.message, 14);
+
+	/* It has streams again, from the beginning. Now they do not end by themselves. */
+
+	start(false);
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("more 0 16384\n");
+	send_text("data 0 2\nabmore 1 1\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(0, "ab");
+	assert_sent("");
+	TEST_ASSERT_EQUAL_INT(2, write(ends[1], "xy", 2));
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("data 1 1\nx");
+
+	/* The next one has none */
+
+	ocre_ipc_channel_finish(&channel);
+	send_text("ocre 1 info\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	ocre_ipc_channel_finish(&channel);
+	TEST_ASSERT_FALSE(channel.has_message);
+	TEST_ASSERT_FALSE(ocre_ipc_channel_is_receiving(&channel));
+	send_text("ocre 1 volumes\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_EQUAL_INT(16, channel.message_len);
+}
+
+/* The next request is here before the client has the last answer. What we still have to send must not wait for it. */
+static void test_send_while_paused(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+	ocre_ipc_channel_finish(&channel);
+	send_text("ocre 1 info\n\nocre 1 volumes\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_size_t(11, ocre_ipc_channel_send(&channel, "ocre 1 ok\n\n", 11));
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_sent("ocre 1 ok\n\n");
+
+	/* The second one waits until we go on */
+
+	TEST_ASSERT_EQUAL_INT(13, channel.message_len);
+	ocre_ipc_channel_finish(&channel);
+	TEST_ASSERT_FALSE(channel.has_message);
+	TEST_ASSERT_TRUE(ocre_ipc_channel_is_receiving(&channel));
+	TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_handle(&channel, (struct pollfd[OCRE_IPC_CHANNEL_PFDS]){0}));
+	TEST_ASSERT_EQUAL_INT(16, channel.message_len);
+}
+
+/* After the end of the streams, a client that sends too much is still wrong */
+static void test_invalid_after_the_end(void)
+{
+	start_after_message(false);
+	assert_sent("more 0 16384\n");
+	ocre_ipc_channel_finish(&channel);
+	send_text("data 0 99999\n");
+	assert_error(EPROTO);
+}
+
+/* On the client, the next answer follows directly */
+static void test_next_answer(void)
+{
+	start_after_message(true);
+	assert_sent("more 1 16384\nmore 2 16384\n");
+	send_text("data 1 3\noneocre 1 ok\na=1\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	assert_read(1, "one");
+	TEST_ASSERT_TRUE(channel.has_message);
+	ocre_ipc_channel_finish(&channel);
+	send_text("ocre 1 ok\na=2\n\n");
+	TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+	TEST_ASSERT_TRUE(channel.has_message);
+	TEST_ASSERT_EQUAL_INT(15, channel.message_len);
+	TEST_ASSERT_EQUAL_MEMORY("ocre 1 ok\na=2\n\n", channel.message, 15);
+}
+
 /* The container has ended, and somebody else still has the other end of its files */
 static void test_drain(void)
 {
@@ -562,6 +681,10 @@ int main(void)
 	RUN_TEST(test_daemon_output_closed);
 	RUN_TEST(test_daemon_input_closed);
 	RUN_TEST(test_large_streams);
+	RUN_TEST(test_next_message);
+	RUN_TEST(test_send_while_paused);
+	RUN_TEST(test_invalid_after_the_end);
+	RUN_TEST(test_next_answer);
 	RUN_TEST(test_drain);
 	RUN_TEST(test_invalid_blocks);
 	RUN_TEST(test_other_end_gone);
