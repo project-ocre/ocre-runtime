@@ -153,9 +153,10 @@ int ocre_delete_container_workdirs(const char *working_directory)
 			continue;
 		}
 
-		/* The others still have to be removed */
+		/* The others still have to be removed. A container that ends can remove its own one at the same time.
+		 */
 
-		if (ocre_util_rm_rf(container_workdir_path)) {
+		if (ocre_util_rm_rf(container_workdir_path) && errno != ENOENT) {
 			LOG_ERR("Failed to remove container workdir '%s': errno=%d", container_workdir_path, errno);
 			failed = true;
 		}

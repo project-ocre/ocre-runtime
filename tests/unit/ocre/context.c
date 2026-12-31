@@ -23,6 +23,7 @@
 #include "container_config.h"
 #include "context.h"
 #include "fail_alloc.h"
+#include "ocre.h"
 
 #include "ocre_fixture.h"
 
@@ -1220,6 +1221,7 @@ static void test_filesystem_lifetime(void)
 static sem_t removes;
 static sem_t removed;
 static bool holds_remove;
+static bool other_removes; /* Another process does it a moment before */
 
 int __real_ocre_util_rm_rf(const char *path);
 
@@ -1228,6 +1230,10 @@ int __wrap_ocre_util_rm_rf(const char *path)
 	if (__atomic_load_n(&holds_remove, __ATOMIC_SEQ_CST)) {
 		sem_post(&removes);
 		sem_wait(&removed);
+	}
+
+	if (other_removes) {
+		__real_ocre_util_rm_rf(path);
 	}
 
 	return __real_ocre_util_rm_rf(path);
@@ -1304,6 +1310,50 @@ static void test_remove_if_the_files_are_gone(void)
 	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("containers/c")));
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	assert_count(0);
+}
+
+static int create_gone_worker(void *arg)
+{
+	return create_with_filesystem("gone") != NULL;
+}
+
+/* They cannot get another name, so nobody can create a container with the same name before they are removed */
+static void test_same_name_if_the_files_are_gone(void)
+{
+	struct worker remover, creator;
+	struct ocre_container *container = create_with_filesystem("gone");
+
+	TEST_ASSERT_NOT_NULL(container);
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&removes, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, sem_init(&removed, 0, 0));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("containers/gone/rootfs")));
+	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("containers/gone")));
+	__atomic_store_n(&holds_remove, true, __ATOMIC_SEQ_CST);
+	worker_start(&remover, remove_worker, container);
+	sem_wait(&removes);
+	__atomic_store_n(&holds_remove, false, __ATOMIC_SEQ_CST);
+	worker_start(&creator, create_gone_worker, NULL);
+	usleep(200000);
+	sem_post(&removed);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&remover));
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&creator));
+	TEST_ASSERT_TRUE(tmp_exists("containers/gone/rootfs"));
+	sem_destroy(&removes);
+	sem_destroy(&removed);
+}
+
+static void test_leftovers_that_another_process_removes(void)
+{
+	tmp_mkdir("containers/left");
+	tmp_mkdir("containers/.removed-0");
+	other_removes = true;
+
+	const int rc = ocre_delete_container_workdirs(tmp_dir);
+
+	other_removes = false;
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_FALSE(tmp_exists("containers/left"));
+	TEST_ASSERT_FALSE(tmp_exists("containers/.removed-0"));
 }
 
 /* Threads */
@@ -1605,6 +1655,8 @@ int main(void)
 	RUN_TEST(test_filesystem_lifetime);
 	RUN_TEST(test_others_do_not_wait_for_the_files);
 	RUN_TEST(test_remove_if_the_files_are_gone);
+	RUN_TEST(test_same_name_if_the_files_are_gone);
+	RUN_TEST(test_leftovers_that_another_process_removes);
 	RUN_TEST(test_concurrent_create_same_id);
 	RUN_TEST(test_concurrent_life_cycles);
 	RUN_TEST(test_load_and_close);
