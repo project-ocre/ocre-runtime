@@ -5,122 +5,143 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <dirent.h>
 #include <errno.h>
+#include <sys/stat.h>
 
+#include <ocre/platform/at.h>
 #include <ocre/platform/lstat.h>
 
-/* A container can create a tree that is deeper than the longest path of the system. And some systems only have a few
- * open directories for the whole device. So no path here has more than two names after the root, and only one directory
- * is open at a time: what is below that is moved to the root first.
+#include "rm_rf.h"
+
+/* A container can create a tree that is deeper than the longest path of the system. And some systems can only read a
+ * few directories at the same time. So only the root and one directory in it are open, and only one of them is read:
+ * what is in this one is moved to the root first.
+ *
+ * A container can also create symbolic links. Everything here is a name in a directory that is open, and not a path. So
+ * nothing outside of the root is removed, also if somebody replaces a directory by a link at the same time.
  */
 struct removal {
-	const char *root;
+	int root;
 	unsigned int number; /* For the next name in the root */
 	int error;	     /* The first one, as in errno */
 
-	/* What has to stay in the root, because it could not be removed. Usually, there is nothing. */
+	/* The names of what has to stay in the root, because it could not be removed. Usually, there is nothing. */
 	char **kept;
 	size_t kept_count;
 };
 
 static void set_error(struct removal *removal, int error)
 {
-	removal->error = removal->error ? removal->error : error;
-}
+	/* What somebody else has removed at the same time is not an error. The caller must not take it for the reason,
+	 * because then it would look as if nothing was there.
+	 */
 
-/* Returns the path, to be freed, or NULL if there is no memory */
-static char *build_path(struct removal *removal, const char *dir, const char *name)
-{
-	const size_t size = strlen(dir) + strlen(name) + sizeof("/");
-
-	char *path = malloc(size);
-	if (path) {
-		snprintf(path, size, "%s/%s", dir, name);
-	} else {
-		set_error(removal, ENOMEM);
+	if (!removal->error && error != ENOENT) {
+		removal->error = error;
 	}
-
-	return path;
 }
 
-/* Get the next entry, without "." and "..". Returns its path, to be freed, or NULL at the end. */
-static char *read_entry(struct removal *removal, DIR *dir, const char *path)
-{
-	const struct dirent *entry;
-
-	while ((entry = readdir(dir))) {
-		if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) {
-			return build_path(removal, path, entry->d_name);
-		}
-	}
-
-	return NULL;
-}
-
-static bool is_directory(const char *path)
+static bool is_directory(int dir, const char *name)
 {
 	struct stat st;
 
-	return !ocre_platform_lstat(path, &st) && S_ISDIR(st.st_mode);
+	return !fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode);
+}
+
+/* Read a directory from the beginning. Returns NULL if this is not possible. */
+static DIR *open_stream(struct removal *removal, int dir)
+{
+	/* The stream closes its file descriptor, and dir is still needed */
+
+	const int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	DIR *stream = fd < 0 ? NULL : fdopendir(fd);
+
+	if (!stream) {
+		set_error(removal, errno);
+
+		if (fd >= 0) {
+			close(fd);
+		}
+	}
+
+	return stream;
+}
+
+/* Get the next entry, without "." and "..". Returns its name, to be freed, or NULL at the end. */
+static char *read_entry(struct removal *removal, DIR *stream)
+{
+	const struct dirent *entry;
+
+	do {
+		errno = 0;
+		entry = readdir(stream);
+	} while (entry && (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")));
+
+	if (!entry) {
+		set_error(removal, errno);
+		return NULL;
+	}
+
+	char *name = strdup(entry->d_name);
+	if (!name) {
+		set_error(removal, ENOMEM);
+	}
+
+	return name;
 }
 
 /* Give a directory a short name in the root. Returns false if this is not possible. */
-static bool move_to_root(struct removal *removal, const char *path)
+static bool move_to_root(struct removal *removal, int dir, const char *name)
 {
-	char name[2 * sizeof(removal->number) + 1];
+	char new_name[2 * sizeof(removal->number) + 1];
 	struct stat st;
 
 	/* The container can have used the same names */
 
-	for (;;) {
-		snprintf(name, sizeof(name), "%x", removal->number++);
+	do {
+		snprintf(new_name, sizeof(new_name), "%x", removal->number++);
+	} while (!fstatat(removal->root, new_name, &st, AT_SYMLINK_NOFOLLOW));
 
-		char *target = build_path(removal, removal->root, name);
-		if (!target) {
-			return false;
-		}
-
-		if (!ocre_platform_lstat(target, &st)) {
-			free(target);
-			continue;
-		}
-
-		const bool moved = !rename(path, target);
-		if (!moved) {
-			set_error(removal, errno);
-		}
-
-		free(target);
-
-		return moved;
+	if (renameat(dir, name, removal->root, new_name)) {
+		set_error(removal, errno);
+		return false;
 	}
+
+	return true;
 }
 
 /* Remove the files of a directory in the root, and move its directories out of it. Returns how many entries are gone.
  */
-static size_t empty_directory(struct removal *removal, const char *path)
+static size_t empty_directory(struct removal *removal, const char *name)
 {
 	char *entry;
 	size_t count = 0;
 
-	DIR *dir = opendir(path);
-	if (!dir) {
+	/* A link that somebody has put in its place is not opened */
+
+	const int dir = openat(removal->root, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dir < 0) {
 		set_error(removal, errno);
 		return 0;
 	}
 
-	while ((entry = read_entry(removal, dir, path))) {
-		/* An empty one does not have to be moved */
+	DIR *stream = open_stream(removal, dir);
 
-		if (is_directory(entry)) {
-			count += !rmdir(entry) || move_to_root(removal, entry);
-		} else if (!unlink(entry)) {
+	while (stream && (entry = read_entry(removal, stream))) {
+		/* An empty directory does not have to be moved */
+
+		if (is_directory(dir, entry)) {
+			count += !unlinkat(dir, entry, AT_REMOVEDIR) || move_to_root(removal, dir, entry);
+		} else if (!unlinkat(dir, entry, 0)) {
 			count++;
 		} else {
 			set_error(removal, errno);
@@ -129,20 +150,24 @@ static size_t empty_directory(struct removal *removal, const char *path)
 		free(entry);
 	}
 
-	closedir(dir);
+	if (stream) {
+		closedir(stream);
+	}
+
+	close(dir);
 
 	return count;
 }
 
 /* Returns false if it stays */
-static bool remove_directory(struct removal *removal, const char *path)
+static bool remove_directory(struct removal *removal, const char *name)
 {
 	/* Some file systems leave out entries while others are removed, so there can be more */
 
-	while (rmdir(path)) {
+	while (unlinkat(removal->root, name, AT_REMOVEDIR)) {
 		const int error = errno;
 
-		if (!empty_directory(removal, path)) {
+		if (!empty_directory(removal, name)) {
 			set_error(removal, error);
 			return false;
 		}
@@ -151,10 +176,10 @@ static bool remove_directory(struct removal *removal, const char *path)
 	return true;
 }
 
-static bool is_kept(const struct removal *removal, const char *path)
+static bool is_kept(const struct removal *removal, const char *name)
 {
 	for (size_t i = 0; i < removal->kept_count; i++) {
-		if (!strcmp(removal->kept[i], path)) {
+		if (!strcmp(removal->kept[i], name)) {
 			return true;
 		}
 	}
@@ -162,23 +187,22 @@ static bool is_kept(const struct removal *removal, const char *path)
 	return false;
 }
 
-/* Remove the files in the root, until there is a directory. Returns its path, to be freed, or NULL if there is none. */
+/* Remove the files in the root, until there is a directory. Returns its name, to be freed, or NULL if there is none. */
 static char *find_directory(struct removal *removal, size_t *count)
 {
 	char *entry;
 
-	DIR *dir = opendir(removal->root);
-	if (!dir) {
-		set_error(removal, errno);
+	DIR *stream = open_stream(removal, removal->root);
+	if (!stream) {
 		return NULL;
 	}
 
-	while ((entry = read_entry(removal, dir, removal->root))) {
-		if (is_directory(entry)) {
+	while ((entry = read_entry(removal, stream))) {
+		if (is_directory(removal->root, entry)) {
 			if (!is_kept(removal, entry)) {
 				break;
 			}
-		} else if (!unlink(entry)) {
+		} else if (!unlinkat(removal->root, entry, 0)) {
 			(*count)++;
 		} else {
 			set_error(removal, errno);
@@ -187,41 +211,49 @@ static char *find_directory(struct removal *removal, size_t *count)
 		free(entry);
 	}
 
-	closedir(dir);
+	closedir(stream);
 
 	return entry;
 }
 
-/* Returns false if this is not possible. Then the path is freed. */
-static bool keep(struct removal *removal, char *path)
+/* Returns false if this is not possible. Then the name is freed. */
+static bool keep(struct removal *removal, char *name)
 {
 	char **kept = realloc(removal->kept, (removal->kept_count + 1) * sizeof(char *));
 	if (!kept) {
 		set_error(removal, ENOMEM);
-		free(path);
+		free(name);
 		return false;
 	}
 
 	removal->kept = kept;
-	removal->kept[removal->kept_count++] = path;
+	removal->kept[removal->kept_count++] = name;
 
 	return true;
 }
 
 /* Remove what is in the root. Returns how many entries are gone. */
-static size_t empty_root(struct removal *removal)
+static size_t empty_root(struct removal *removal, const char *path)
 {
-	char *path;
+	char *name;
 	size_t count = 0;
 
-	while ((path = find_directory(removal, &count))) {
-		if (remove_directory(removal, path)) {
+	removal->root = openat(AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (removal->root < 0) {
+		set_error(removal, errno);
+		return 0;
+	}
+
+	while ((name = find_directory(removal, &count))) {
+		if (remove_directory(removal, name)) {
 			count++;
-			free(path);
-		} else if (!keep(removal, path)) {
+			free(name);
+		} else if (!keep(removal, name)) {
 			break;
 		}
 	}
+
+	close(removal->root);
 
 	return count;
 }
@@ -229,7 +261,7 @@ static size_t empty_root(struct removal *removal)
 int ocre_util_rm_rf(const char *path)
 {
 	struct stat st;
-	struct removal removal = {.root = path};
+	struct removal removal = {0};
 
 	if (!path) {
 		errno = EINVAL;
@@ -249,7 +281,7 @@ int ocre_util_rm_rf(const char *path)
 	while ((rc = rmdir(path))) {
 		const int error = errno;
 
-		if (!empty_root(&removal)) {
+		if (!empty_root(&removal, path)) {
 			set_error(&removal, error);
 			break;
 		}
@@ -268,7 +300,7 @@ int ocre_util_rm_rf(const char *path)
 	}
 
 	if (rc) {
-		errno = removal.error;
+		errno = removal.error ? removal.error : ENOTEMPTY;
 	}
 
 	return rc;

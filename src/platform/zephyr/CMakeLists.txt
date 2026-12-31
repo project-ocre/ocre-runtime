@@ -8,6 +8,7 @@ add_library(OcrePlatform)
 target_sources(OcrePlatform
     PRIVATE
     access.c
+    at.c
     clock.c
     memory.c
     ../posix/file_alloc_read.c
