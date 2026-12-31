@@ -623,30 +623,46 @@ void test_daemon_tells_when_it_is_ready(void)
 }
 
 /* The daemon ends while a client still has not sent its request. After it, nothing of the daemon is left that could
- * start a container.
+ * start a container. The command runs before the end of the daemon.
+ *
+ * Without the signal of the daemon, a helper would still be there for about 8 seconds, because it waits 10 seconds for
+ * a request. One that has ended can still be a zombie, if nobody collects it.
  */
-void test_idle_client_when_the_daemon_ends(void)
+static void end_with_idle_client(const char *command)
 {
 	char output[1024];
 
+	setenv("BEFORE", command, 1);
 	TEST_ASSERT_EQUAL_INT_MESSAGE(
 		0,
-		run("rm -rf ./other && mkdir ./other && { " OCRED_PATH
-		    " -w ./other -H ./other.sock > /dev/null 2>&1 & pid=$!; "
+		run("rm -rf ./other ./other.* && mkdir ./other && { " OCRED_PATH
+		    " -w ./other -H ./other.sock > /dev/null & pid=$!; "
 		    "for i in $(seq 100); do " OCRE_CLI_PATH " -H ./other.sock ps > /dev/null 2>&1 && break; "
 		    "sleep 0.1; done; "
 		    "python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(\"./other.sock\"); "
 		    "s.sendall(b\"ocre 1 contai\"); print(\"connected\", flush=True); print(s.recv(100))' > "
 		    "./other.txt & "
 		    "client=$!; for i in $(seq 100); do grep -q connected ./other.txt && pgrep -P $pid > ./other.pids "
-		    "&& "
-		    "break; sleep 0.1; done; "
-		    "kill $pid; timeout 20 tail --pid=$pid -f /dev/null; wait $client; cat ./other.txt; "
-		    "for helper in $(cat ./other.pids); do kill -0 $helper 2> /dev/null && echo still there; done; "
-		    "true; }",
+		    "&& break; sleep 0.1; done; "
+		    "eval \"$BEFORE\"; kill $pid; timeout 20 tail -s 0.1 --pid=$pid -f /dev/null; "
+		    "is_there() { for helper in $(cat ./other.pids); do "
+		    "grep -q '^State:[[:space:]]*[^Z[:space:]]' /proc/$helper/status 2> /dev/null && return; done; "
+		    "return 1; }; "
+		    "for i in $(seq 50); do is_there || break; sleep 0.1; done; is_there && echo still there; "
+		    "wait $client; cat ./other.txt; }",
 		    output, sizeof(output)),
 		output);
+	unsetenv("BEFORE");
 	TEST_ASSERT_EQUAL_STRING("connected\nb''\n", output);
+}
+
+void test_idle_client_when_the_daemon_ends(void)
+{
+	end_with_idle_client("true");
+
+	/* Now it cannot know the containers, so it gives up sooner */
+
+	end_with_idle_client("rm -r ./other/containers && touch ./other/containers");
 }
 
 void test_client_gone_before_response(void)

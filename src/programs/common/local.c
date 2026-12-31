@@ -69,7 +69,8 @@
 
 struct ending {
 	char *id;
-	pid_t pid; /* Zero if it is not visible here */
+	pid_t pid;		       /* Zero if it is not visible here */
+	unsigned long long start_time; /* Another process can get the same ID later */
 };
 
 struct local {
@@ -1932,6 +1933,35 @@ static pid_t get_supervisor(const struct store_entry *entry)
 	return pid;
 }
 
+/* When a process was started, in a unit of the system. Returns zero if this is not known, or if it has ended. */
+static unsigned long long get_start_time(pid_t pid)
+{
+	char path[32];
+	char text[512] = "";
+
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+
+	FILE *file = fopen(path, "re");
+	if (!file) {
+		return 0;
+	}
+
+	const size_t len = fread(text, 1, sizeof(text) - 1, file);
+
+	fclose(file);
+	text[len] = '\0';
+
+	/* It is number 22. The second one is the name, which can have any character, in parentheses. */
+
+	const char *field = strrchr(text, ')');
+
+	for (int i = 2; field && i < 22; i++) {
+		field = strchr(field + 1, ' ');
+	}
+
+	return field ? strtoull(field, NULL, 10) : 0;
+}
+
 static const struct ending *find_ending(const struct local *local, const char *id)
 {
 	for (size_t i = 0; i < local->ending_count; i++) {
@@ -1955,24 +1985,27 @@ static void add_ending(struct local *local, const char *id, pid_t pid)
 	local->ending = ending;
 	ending[local->ending_count].id = strdup(id);
 	ending[local->ending_count].pid = pid;
+	ending[local->ending_count].start_time = pid ? get_start_time(pid) : 0;
 
 	if (ending[local->ending_count].id) {
 		local->ending_count++;
 	}
 }
 
-/* Returns true if there was still a supervisor */
-static bool shut_down(struct local *local, const char *id, bool force)
+/* Returns 1 if there was still a supervisor, 0 if not, and -1 if there can be one that we cannot end */
+static int shut_down(struct local *local, const char *id, bool force)
 {
 	struct store_entry entry;
 
 	if (ocre_store_open(local->containers_dir, id, &entry)) {
-		return false;
+		/* It is only certain that it does not run if it was removed */
+
+		return errno == ENOENT ? 0 : -1;
 	}
 
 	/* This also finds a supervisor that is not ready for requests yet */
 
-	bool running = ocre_store_lock(&entry, false);
+	const bool running = ocre_store_lock(&entry, false);
 	const struct ending *ending = find_ending(local, id);
 	pid_t pid = ending ? ending->pid : -1;
 
@@ -1995,12 +2028,16 @@ static bool shut_down(struct local *local, const char *id, bool force)
 
 	if (running && force) {
 		/* Somebody could have started the container again. If this one does not accept a connection, it is
-		 * still the one from before.
+		 * the one from before, or it has just started. Then the next try finds it.
 		 */
 
 		const pid_t current = get_supervisor(&entry);
 
-		pid = current >= 0 ? current : pid;
+		if (current >= 0) {
+			pid = current;
+		} else if (ending && pid > 0 && get_start_time(pid) != ending->start_time) {
+			pid = -1;
+		}
 
 		/* A signal to 0 would be for ourselves */
 
@@ -2011,12 +2048,17 @@ static bool shut_down(struct local *local, const char *id, bool force)
 
 	ocre_store_close(&entry);
 
-	return running && pid;
+	if (!running) {
+		return 0;
+	}
+
+	return pid ? 1 : -1;
 }
 
 int ocre_local_shut_down(struct local *local, bool force)
 {
 	int running = 0;
+	bool others = false;
 
 	/* If somebody has removed the directory, there is no way to find the containers anymore */
 
@@ -2030,12 +2072,13 @@ int ocre_local_shut_down(struct local *local, bool force)
 	}
 
 	for (char **id = ids; *id; id++) {
-		if (shut_down(local, *id, force)) {
-			running++;
-		}
+		const int rc = shut_down(local, *id, force);
+
+		running += rc > 0;
+		others |= rc < 0;
 	}
 
 	ocre_util_string_array_free(ids);
 
-	return running;
+	return !running && others ? -1 : running;
 }

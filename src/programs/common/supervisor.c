@@ -186,6 +186,10 @@ static int start_process(const int *fds, const bool *direct, struct ocre_error *
 
 	if (ocre_store_write_status(&entry, &unknown)) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to save the status of the container");
+
+		/* A part of this could already be there, but the container was not started */
+
+		restore_status();
 		goto finish;
 	}
 

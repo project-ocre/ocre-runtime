@@ -797,7 +797,7 @@ Stops all the containers, as [`container stop`](#ocre-container-stop) does, and 
 
 Usage: `ocre shutdown`
 
-It fails if there can still be a container that runs, for example because the list of containers cannot be read.
+It fails if there can still be a container that runs, for example because the list of containers cannot be read, or because the container was started outside of the PID namespace of this command.
 
 <!-- end -->
 
