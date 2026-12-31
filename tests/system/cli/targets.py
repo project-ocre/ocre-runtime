@@ -1421,8 +1421,7 @@ class Nuttx(Target):
 
     def start_without_random(self, second):
         """Start one without the source of random numbers, and with an empty flash. Returns its terminal, and what it
-        wrote before the shell. This one ends first, because QEMU needs several GB of memory: crash() starts it
-        again."""
+        wrote before the shell. This one ends first, and crash() starts it again."""
         second.close()
         self.console.close()
         terminal = NuttxConsoleTerminal([
