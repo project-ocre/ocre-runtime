@@ -147,6 +147,13 @@ bool ocre_volume_is_empty(const char *workdir, const char *name)
 /* While the files of the image are moved into the volume NAME, they are in ".=NAME". A name has no '='. */
 #define FILLING_PREFIX ".="
 
+/* Tell if errno means that this directory is not there. The name can also be too long for it, because a volume can have
+ * the longest name of the file system. */
+static bool is_missing(void)
+{
+	return errno == ENOENT || errno == ENAMETOOLONG;
+}
+
 /* Move one entry of a directory into another one. Returns 0, or negative with errno. */
 static int move_entry(const char *from, const char *to, const char *name)
 {
@@ -174,17 +181,17 @@ static void remove_entry(const char *directory, const char *name)
 	free(path);
 }
 
-/* Move all the entries once, and add them to the list. What somebody else has put there in the meantime stays. Returns
- * how many were moved, or negative with errno. */
-static int move_entries(const char *from, const char *to, char ***moved)
+/* Move all the entries once. What somebody else has put there in the meantime stays. Returns how many were moved, or
+ * negative with errno. */
+static int move_entries(const char *from, const char *to)
 {
 	int ret = 0;
 	DIR *d = opendir(from);
 
-	/* Somebody else, who did the same, has already finished */
+	/* Usually, there is nothing to finish. Or somebody else, who did the same, was faster. */
 
 	if (!d) {
-		return errno == ENOENT ? 0 : -1;
+		return is_missing() ? 0 : -1;
 	}
 
 	while (ret >= 0) {
@@ -201,18 +208,12 @@ static int move_entries(const char *from, const char *to, char ***moved)
 			continue;
 		}
 
-		if (move_entry(from, to, entry->d_name)) {
-			if (errno == EEXIST) {
-				remove_entry(from, entry->d_name);
-			} else if (errno != ENOENT) {
-				ret = -1;
-			}
-		} else if (ocre_util_string_array_append(moved, entry->d_name)) {
-			(void)move_entry(to, from, entry->d_name);
-			errno = ENOMEM;
-			ret = -1;
-		} else {
+		if (!move_entry(from, to, entry->d_name)) {
 			ret++;
+		} else if (errno == EEXIST) {
+			remove_entry(from, entry->d_name);
+		} else if (errno != ENOENT) {
+			ret = -1;
 		}
 	}
 
@@ -224,64 +225,52 @@ static int move_entries(const char *from, const char *to, char ***moved)
 	return ret;
 }
 
-/* Move everything into a directory that exists, or nothing if this fails */
-static int move_files(const char *from, const char *to, struct ocre_error *error)
+/* Finish filling a volume: move the files that are in ".=NAME" into it. Several can do this at the same time. If it
+ * fails, the rest stays there, and the next one continues. Nothing is moved back, because a container could already
+ * have changed it. */
+static int finish_filling(const char *path, const char *filling, struct ocre_error *error)
 {
-	char **moved = NULL;
 	int rc;
 
 	/* Some file systems leave out entries while others are removed, so there can be more */
 
 	do {
-		rc = move_entries(from, to, &moved);
+		rc = move_entries(filling, path);
 	} while (rc > 0);
 
 	if (rc) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to fill '%s': %s", to, strerror(errno));
-
-		/* With only a part of the files, the volume would not be empty, and nobody would fill it again */
-
-		for (char *const *name = moved; name && *name; name++) {
-			if (move_entry(to, from, *name)) {
-				LOG_ERR("Failed to move '%s' out of '%s': errno=%d", *name, to, errno);
-			}
-		}
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to fill '%s': %s", path, strerror(errno));
+		return -1;
 	}
 
-	ocre_util_string_array_free(moved);
+	/* It is empty now. Never remove files here: somebody else can use the directory again. */
 
-	return rc;
+	(void)rmdir(filling);
+
+	return 0;
 }
 
-/* Fill a volume that exists. A container could already use its directory, so it has to stay the same one. The files are
- * in hidden. Without it, this only moves what was left when the power was lost, or helps somebody who does it now. */
+/* Fill a volume that exists with the files in hidden. A container could already use its directory, so it has to stay
+ * the same one. Without hidden, this only finishes what somebody else has not. */
 static int fill(const char *path, const char *hidden, struct ocre_error *error)
 {
 	const char *name = strrchr(path, '/') + 1;
 	char *filling = ocre_util_path("%.*s" FILLING_PREFIX "%s", (int)(name - path), path, name);
-	const char *from = filling;
 	int ret = -1;
 
 	if (!filling) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
-		from = hidden;
+	} else if (hidden && ocre_platform_rename_new(hidden, filling)) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to fill '%s': %s", path, strerror(errno));
 	} else {
-		/* Another container could do the same at this moment, and what both have is the same */
+		/* From here on, the files are complete, and the volume gets all of them, also if we do not finish */
 
-		if (hidden && ocre_platform_rename_new(hidden, filling)) {
-			from = hidden;
-		}
-
-		ret = move_files(from, path, error);
+		hidden = NULL;
+		ret = finish_filling(path, filling, error);
 	}
 
-	if (from && from == filling && (!ret || !hidden)) {
-		/* It is empty now, except if this has failed for a volume that already has a part of the files. Then
-		 * the next one continues. Never remove files here: somebody else can use the directory again. */
-
-		(void)rmdir(from);
-	} else if (from) {
-		(void)ocre_util_rm_rf(from);
+	if (hidden) {
+		(void)ocre_util_rm_rf(hidden);
 	}
 
 	free(filling);
@@ -306,19 +295,21 @@ static int create_with_files(const char *path, const char *hidden, const struct 
 
 	int ret = ocre_container_files_copy(files, source, hidden, error);
 
-	if (!ret && exists) {
+	if (!ret && !exists) {
+		if (!ocre_platform_rename_new(hidden, path)) {
+			return 1;
+		}
+
+		/* Somebody else was faster, but maybe without files */
+
+		if (errno != EEXIST) {
+			ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create '%s': %s", path, strerror(errno));
+			ret = -1;
+		}
+	}
+
+	if (!ret && is_empty(path)) {
 		return fill(path, hidden, error);
-	}
-
-	if (!ret && !ocre_platform_rename_new(hidden, path)) {
-		return 1;
-	}
-
-	/* Somebody else was faster */
-
-	if (!ret && errno != EEXIST) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to create '%s': %s", path, strerror(errno));
-		ret = -1;
 	}
 
 	(void)ocre_util_rm_rf(hidden);
@@ -382,7 +373,7 @@ void ocre_volume_clean(const char *workdir)
 			/* If this fails, the volume still needs the files. The next one tries it again. */
 
 			if (volume && is_directory(volume)) {
-				rc = move_files(hidden, volume, NULL) || (rmdir(hidden) && errno != ENOENT) ? -1 : 0;
+				rc = finish_filling(volume, hidden, NULL);
 			} else if (volume) {
 				rc = ocre_util_rm_rf(hidden);
 			}
@@ -416,19 +407,22 @@ int ocre_volume_remove(const char *workdir, const char *name, struct ocre_error 
 	}
 
 	char *path = get_path(workdir, name, error);
-	if (!path) {
-		return -1;
-	}
+	char *filling = path ? ocre_util_path("%s/" OCRE_VOLUMES_DIR "/" FILLING_PREFIX "%s", workdir, name) : NULL;
 
-	if (!is_directory(path)) {
+	if (!filling) {
+		ocre_error_set(error, OCRE_ERROR_FAILED, "Not enough memory");
+	} else if (!is_directory(path)) {
 		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Volume '%s' does not exist", name);
-	} else if (ocre_util_rm_rf(path)) {
+	} else if ((ocre_util_rm_rf(filling) && !is_missing()) || ocre_util_rm_rf(path)) {
+		/* First the files that it did not get yet. Otherwise, the next volume with this name could get them. */
+
 		LOG_ERR("Failed to remove volume '%s'", name);
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to remove all the files of volume '%s'", name);
 	} else {
 		ret = 0;
 	}
 
+	free(filling);
 	free(path);
 
 	return ret;

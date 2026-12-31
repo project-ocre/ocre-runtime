@@ -36,7 +36,11 @@ int ocre_volume_list(const char *workdir, void (*callback)(void *arg, const char
  * Create a volume, if it does not exist
  *
  * A new one appears with all its files, or not at all. So another container never sees a part of them. One that exists,
- * but that is still empty, gets the files too, or stays empty if this fails.
+ * but that is still empty, gets the files too. If only a part of them can be moved there, this fails, and the next call
+ * for this volume moves the rest first.
+ *
+ * With files, only one process at a time can do this. The caller has to take care of it. Otherwise, a volume could get
+ * the files of two images.
  *
  * @param workdir The working directory
  * @param name The name of the volume

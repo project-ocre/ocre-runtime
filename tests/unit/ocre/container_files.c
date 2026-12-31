@@ -40,9 +40,10 @@
 static struct ocre_error error;
 static char warnings[2048];
 
-/* Another process that creates the same volume while the files are copied */
+/* Another process that creates the same volume while the files are copied: once, and with this file if it has a name */
 
 static bool other_was_faster;
+static const char *other_file;
 static int rename_errno;
 static int rename_only; /* Only this call fails. 0 for all of them */
 static int rename_calls;
@@ -57,7 +58,12 @@ int __wrap_ocre_platform_rename_new(const char *path, const char *new_path)
 	}
 
 	if (other_was_faster) {
+		other_was_faster = false;
 		TEST_ASSERT_EQUAL_INT(0, mkdir(new_path, 0755));
+
+		if (other_file) {
+			tmp_write(other_file, "other", 5);
+		}
 	}
 
 	return __real_ocre_platform_rename_new(path, new_path);
@@ -396,19 +402,47 @@ static void test_empty_volume(void)
 	TEST_ASSERT_FALSE(tmp_exists("volumes/w/settings"));
 	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
 
-	/* If only a part can be moved, it goes back. Otherwise, the volume would never get the rest. The first one is
-	 * the hidden directory itself, and there are five entries. */
+	/* If only a part can be moved, the next container moves the rest, also if its image has nothing there. A
+	 * container could already have changed the first files, so they never go back. The first call is for the hidden
+	 * directory itself, and there are five entries. */
 
 	for (rename_only = 2; rename_only <= 6; rename_only++) {
+		rename_errno = EIO;
 		rename_calls = 0;
 		TEST_ASSERT_NULL(create(LIST("w:/data"), NULL, NULL));
 		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "Failed to fill"), error.text);
-		TEST_ASSERT_TRUE(ocre_volume_is_empty(tmp_dir, "w"));
+		TEST_ASSERT_EQUAL(rename_only == 2, ocre_volume_is_empty(tmp_dir, "w"));
 		TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
+		TEST_ASSERT_TRUE(tmp_exists("volumes/.=w"));
+
+		const bool is_there = tmp_exists("volumes/w/settings");
+
+		if (is_there) {
+			tmp_write("volumes/w/settings", "changed", 7);
+		}
+
+		rename_errno = 0;
+		TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("w:/nothing"), NULL, NULL), error.text);
+		assert_file("volumes/w/settings", is_there ? "changed" : "settings");
+		assert_file("volumes/w/sub/deep", "deep");
 		TEST_ASSERT_FALSE(tmp_exists("volumes/.=w"));
+		remove_it();
+		ocre_util_rm_rf(tmp_path("volumes/w"));
+		tmp_mkdir("volumes/w");
 	}
 
+	/* The next volume with this name does not get what is left of this one */
+
+	rename_errno = EIO;
+	rename_only = 3;
+	rename_calls = 0;
+	TEST_ASSERT_NULL(create(LIST("w:/data"), NULL, NULL));
 	rename_errno = 0;
+	TEST_ASSERT_TRUE(tmp_exists("volumes/.=w"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_volume_remove(tmp_dir, "w", &error));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.=w"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/w"));
+	tmp_mkdir("volumes/w");
 
 	/* If the power was lost before, this is finished first, so nobody uses a volume with only a part of the files
 	 */
@@ -426,6 +460,26 @@ static void test_empty_volume(void)
 	assert_file("volumes/w/sub/deep", "deep");
 	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
 	remove_it();
+}
+
+/* There is no space for the prefix of the hidden directory */
+static void test_longest_name(void)
+{
+	char name[NAME_MAX + 1] = {0};
+	char mount[NAME_MAX + 10];
+
+	store_files((struct ocre_oci_info){0});
+	memset(name, 'n', NAME_MAX);
+	snprintf(mount, sizeof(mount), "%s:/data", name);
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(mount), NULL, NULL), error.text);
+		remove_it();
+	}
+
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_volume_remove(tmp_dir, name, &error), error.text);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_volume_remove(tmp_dir, name, &error));
+	TEST_ASSERT_EQUAL(OCRE_ERROR_NOT_FOUND, error.code);
 }
 
 /* The power is lost while the files are moved */
@@ -451,7 +505,7 @@ static void test_half_filled_volume(void)
 	TEST_ASSERT_FALSE(tmp_exists("volumes/.=missing"));
 	TEST_ASSERT_FALSE(tmp_exists("volumes/missing"));
 
-	/* Without memory, there is all or nothing too */
+	/* Without memory, a part of the files can already be there. The next one moves the rest. */
 
 	for (int i = 1, failed = true; failed; i++) {
 		ocre_util_rm_rf(tmp_path("volumes/v"));
@@ -463,13 +517,13 @@ static void test_half_filled_volume(void)
 		fail_alloc_start(i);
 		ocre_volume_clean(tmp_dir);
 		failed = fail_alloc_stop();
-		TEST_ASSERT_EQUAL_INT(tmp_exists("volumes/v/one"), tmp_exists("volumes/v/two"));
-		TEST_ASSERT_TRUE(failed || tmp_exists("volumes/v/one"));
-
-		/* What is not in the volume yet is still there for the next time */
-
+		TEST_ASSERT_TRUE(failed || (tmp_exists("volumes/v/one") && tmp_exists("volumes/v/two")));
 		TEST_ASSERT_TRUE(tmp_exists("volumes/v/one") != tmp_exists("volumes/.=v/one"));
 		TEST_ASSERT_TRUE(tmp_exists("volumes/v/two") != tmp_exists("volumes/.=v/two"));
+		ocre_volume_clean(tmp_dir);
+		assert_file("volumes/v/one", "1");
+		assert_file("volumes/v/two", "2");
+		TEST_ASSERT_FALSE(tmp_exists("volumes/.=v"));
 	}
 }
 
@@ -501,12 +555,18 @@ static void test_read_error(void)
 
 		failed = !entries_before_error;
 		entries_before_error = -1;
-		TEST_ASSERT_EQUAL_INT(tmp_exists("volumes/v/one"), tmp_exists("volumes/v/two"));
-		TEST_ASSERT_EQUAL_INT(tmp_exists("volumes/v/one"), !rc);
+		TEST_ASSERT_TRUE(rc || (tmp_exists("volumes/v/one") && tmp_exists("volumes/v/two")));
 		TEST_ASSERT_TRUE(tmp_exists("volumes/v/one") != tmp_exists("volumes/.=v/one"));
 		TEST_ASSERT_TRUE(tmp_exists("volumes/v/two") != tmp_exists("volumes/.=v/two"));
 		TEST_ASSERT_TRUE(!i || i > 3 || rc);
 		ocre_error_clear(&error);
+
+		/* The next one moves the rest */
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_volume_create(tmp_dir, "v", NULL, NULL, "c", &error));
+		assert_file("volumes/v/one", "1");
+		assert_file("volumes/v/two", "2");
+		TEST_ASSERT_FALSE(tmp_exists("volumes/.=v"));
 	}
 
 	/* The reason is not that the directory is not empty */
@@ -788,13 +848,24 @@ static void test_race(void)
 {
 	store_files((struct ocre_oci_info){.volumes = LIST("/data")});
 	other_was_faster = true;
+	other_file = "volumes/v/other";
 	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("v:/data"), NULL, NULL), error.text);
-	TEST_ASSERT_TRUE(tmp_exists("volumes/v"));
+	assert_file("volumes/v/other", "other");
 	TEST_ASSERT_FALSE(tmp_exists("volumes/v/settings"));
 	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
 	remove_it();
 
-	other_was_faster = false;
+	/* With ":ro", it leaves the volume empty. Then it still gets the files. */
+
+	other_was_faster = true;
+	other_file = NULL;
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST("e:/data"), NULL, NULL), error.text);
+	TEST_ASSERT_FALSE(other_was_faster);
+	assert_file("volumes/e/settings", "settings");
+	assert_file("volumes/e/sub/deep", "deep");
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.c"));
+	TEST_ASSERT_FALSE(tmp_exists("volumes/.=e"));
+	remove_it();
 	rename_errno = EIO;
 	TEST_ASSERT_NULL(create(LIST("w:/data"), NULL, NULL));
 	TEST_ASSERT_NOT_NULL(strstr(error.text, strerror(EIO)));
@@ -1119,6 +1190,7 @@ int main(void)
 	RUN_TEST(test_volumes);
 	RUN_TEST(test_read_only_inside);
 	RUN_TEST(test_empty_volume);
+	RUN_TEST(test_longest_name);
 	RUN_TEST(test_half_filled_volume);
 	RUN_TEST(test_read_error);
 	RUN_TEST(test_read_only_volume);
