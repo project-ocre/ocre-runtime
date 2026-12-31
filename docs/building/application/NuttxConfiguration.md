@@ -224,11 +224,21 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
-| `CONFIG_OCRE_ONLY_SIGNED_IMAGES` | No | Only accept [images that a trusted key has signed](../../using/SignedImages.md#only-run-signed-images). Without a valid key, no image is accepted |
-| `CONFIG_OCRE_TRUST_FILES` | None | [Public keys](../../using/SignedImages.md#trust-a-key) that are a part of the firmware: absolute paths of files in the PEM format, separated by spaces |
+| `CONFIG_OCRE_SIGNATURE_P384` | [Not always](#signatures) | [Signatures of images](../../using/SignedImages.md) with keys of the type ECDSA P-384, the usual one |
+| `CONFIG_OCRE_SIGNATURE_P521` | [Not always](#signatures) | The same for ECDSA P-521. Without both options, the firmware [accepts every image and stores no signature](../../using/SignedImages.md#trust-a-key) |
+| `CONFIG_OCRE_ONLY_SIGNED_IMAGES` | No | Only accept [images that a trusted key has signed](../../using/SignedImages.md#only-run-signed-images). Without a valid key, no image is accepted. This turns on the two options before, if the firmware has [what they need](#signatures). Without both of them, the build fails |
+| `CONFIG_OCRE_TRUST_FILES` | None | [Public keys](../../using/SignedImages.md#trust-a-key) that are a part of the firmware: absolute paths of files in the PEM format, separated by spaces. The build fails if one of them has a type that is not enabled |
 | `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs about 4 KB of flash, and 41 KB of the heap while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
 While an image is pulled or loaded, Ocre also needs about 14 KB of the heap, measured on Linux with an image whose JSON files, the manifest and the config, have less than 1 KB each. Larger ones need more: about twice the size of the manifest, and four times the size of the config. Each one can have up to 64 KB. This does not include the network, https and gzip.
+
+### Signatures
+
+Mbed TLS checks the [signatures](../../using/SignedImages.md) of the images. The options `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521` are only there with `CONFIG_CRYPTO_MBEDTLS`. The other options that they need are on by default in Mbed TLS: `CONFIG_MBEDTLS_ECDSA_C`, and the curve and the hash of each type. They need no random numbers.
+
+They are on by default if the firmware already has [https](#downloads-with-https) or the [remote control](#remote-control), or if `CONFIG_OCRE_ONLY_SIGNED_IMAGES` is on. In the other firmwares, turn on the types that you want.
+
+In our firmware for the Pico Plus 2 W, this needs 7 KB of flash with https and 31 KB without it, and no static RAM. With only one of the types, it is less than 1 KB smaller, because Mbed TLS keeps the tables of all its curves. A check needs up to 11 KB of the heap, and up to 2.5 KB of the stack. [This is how long it takes](../../using/SignedImages.md#create-a-key-pair).
 
 ### Downloads with https
 

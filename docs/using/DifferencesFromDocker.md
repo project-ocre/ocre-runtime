@@ -153,6 +153,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | Mirrors, http, and certificates of a registry | Podman: `registries.conf` and `certs.d`. Docker: `daemon.json` and `certs.d` | The file [`registries`](Images.md#certificates-mirrors-and-http), and `/etc/containers/certs.d` on Linux | |
 | Registries for names without one | Podman: a list, `unqualified-search-registries`. Docker: always Docker Hub | None, or the only one with the option [`default`](Images.md#a-default-registry) | Write the full name, or choose one |
 | Signatures | Podman: `policy.json`. Docker: with other programs | Of `cosign`, with [public keys](SignedImages.md#trust-a-key) in a directory | |
+| Keys for the signatures | Podman: also ECDSA P-256, the type of `cosign generate-key-pair` | Only ECDSA P-384 and P-521 | [Create the key](SignedImages.md#create-a-key-pair) with `openssl`. `cosign` can use it too |
 | Signatures with an account and the public log of Sigstore | Podman: yes | No, only with a key pair | `cosign sign --key` |
 | Without any setting | Everything is accepted | The same | |
 | The signature after `save` | Lost | Kept | |

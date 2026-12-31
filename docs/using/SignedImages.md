@@ -15,17 +15,37 @@ This is most important for [AOT images](../containers/WritingContainers.md#aot-i
 
 ## Create a key pair
 
-You need this only once, and no account. The key is of the type ECDSA P-256. This asks for a new password:
+You need this only once, and no account. The key is of the type ECDSA P-384. This asks for a new password:
 
 ```sh
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes256 -out release.key
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -pkeyopt ec_param_enc:named_curve -aes256 -out release.key
 openssl pkey -in release.key -pubout -out release.pem
 ```
 
 - `release.key` is the private key. Keep it secret, and keep a copy: without it, you cannot sign new versions for the devices that trust it.
 - `release.pem` is the public key. Give it to everybody who should trust your images, in a way that they already trust, such as your website or your package.
 
-A key pair of `cosign generate-key-pair` is also possible.
+The `openssl` of macOS needs `ec_param_enc:named_curve`. Without it, it writes the key in another form, and Ocre says that it is not a public key of the right type.
+
+Ocre accepts two types of keys. In the first command, `P-384` or `P-521` chooses one:
+
+| Type | |
+|---|---|
+| ECDSA P-384 | The usual one, for almost everybody |
+| ECDSA P-521 | A larger key. A small device needs up to twice the time to check a signature |
+
+On a computer, a check needs about a millisecond. On our boards, we measured this for one signature and one key:
+
+| Board | System | P-384 | P-521 |
+|---|---|---|---|
+| ESP32-S3-DevKitC-1 | NuttX | 0.4 s | 0.7 s |
+| ESP32-S3-DevKitC-1 | Zephyr | 0.35 s | 0.7 s |
+| Pico Plus 2 W | NuttX | 0.9 s | 1.4 s |
+| Pico Plus 2 W | Zephyr | 0.5 s | 0.9 s |
+
+This happens when you pull or load an image, and with `ocre image inspect`. If Ocre [only runs signed images](#only-run-signed-images), it also happens for each new container, but not when a container starts again.
+
+**A key pair of `cosign generate-key-pair` does not work,** because its type is P-256, which Ocre does not accept. `cosign` can also sign with [a key from `openssl`](#when-it-is-already-in-a-registry).
 
 ## Sign an image
 
@@ -42,7 +62,7 @@ ocre-image push hello.tar
 - With `--sign-with cosign`, it uses the program `cosign` instead. Then `--sign-key` can also be the address of a key in a cloud or on a USB device, as `cosign` accepts it.
 - In [CMake](../containers/BuildingImages.md#with-cmake), these are `OPTIONS` of `ocre_image()`.
 - The signature is for the digest. After each change of the image, sign it again.
-- To sign with two keys, for example to [replace one](#replace-a-key), add the second signature with `cosign`, as in the next section.
+- An image can have several signatures, also with keys of both types. To sign with two keys, for example to [replace one](#replace-a-key), add the second signature with `cosign`, as in the next section.
 
 ### When it is already in a registry
 
@@ -55,7 +75,7 @@ rm plain.key
 cosign sign --key release-cosign.key --use-signing-config=false --tlog-upload=false ghcr.io/user/hello@sha256:DIGEST
 ```
 
-The first three commands are only needed once: `cosign` has its own format for a key with a password, so it needs the key without one for a moment. The two options of the last one mean that there is no entry in a public log, which a key of your own does not need.
+The first three commands are only needed once: they give your own key to `cosign`, which has its own format for a key with a password. So it needs the key without one for a moment, and then asks for a new password. The two options of the last one mean that there is no entry in a public log, which a key of your own does not need.
 
 ### In GitHub Actions
 
@@ -117,12 +137,19 @@ sudo install -d /etc/ocre/trust
 sudo cp my-company.pem supplier.pem /etc/ocre/trust/
 ```
 
-- It does not matter which key has signed an image. All of them can sign every image.
-- A file can have several keys, and any name, such as `cosign.pub`. Every file in this directory has to be a valid key, except if its name begins with `.`.
+- It does not matter which key has signed an image. All of them can sign every image, and one valid signature is enough.
+- The keys are of the type ECDSA P-384 or P-521. An image that only has a signature of another type, such as P-256, counts as signed with a key that is not trusted.
+- A file can have several keys, and any name, such as `release.pub`. Every file in this directory has to be a valid key, except if its name begins with `.`.
 - For the daemon, the user `ocre` must be able to read all of them.
 - Ocre reads them each time, so it does not have to start again.
 
 The keys alone do not refuse anything. They only tell who has signed an image.
+
+A firmware can be built with only one of the two types, or without signatures, to save flash. The options are `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521`, for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images). They need Mbed TLS, so both are on by default if the firmware already has it for https or the remote control, or if it only accepts signed images. Without both of them:
+
+- Every image is accepted, and the keys in `trust` are ignored.
+- `ocre image inspect` shows no signature.
+- The signatures are not stored, so they are missing in the file of `ocre save`.
 
 ## Only run signed images
 
@@ -147,7 +174,9 @@ The messages:
 | `The image is not signed, and this Ocre only accepts signed images` | Ask the author for a signed image, or [sign it](#sign-an-image) with your own key |
 | `The image is signed with a key that this Ocre does not trust` | Check where the image comes from. If you trust the author, [add the key](#trust-a-key) |
 | `Only signed images are accepted, but there is no key in '/etc/ocre/trust'` | [Add a key](#trust-a-key), or start Ocre without the option |
-| `'/etc/ocre/trust/a.pem' is not a public key of the type ECDSA P-256` | Correct this file or remove it. It can be another type of key, a private key, or something else such as a `README` |
+| `The signature cannot be checked. Probably there is not enough memory`, or the same with the name of a key | Ocre refuses the image, because it does not know if the signature is right. On a device, stop another container or command, and try again. On Linux, the reason can also be the configuration of OpenSSL, for example in the variable `OPENSSL_CONF` |
+| `'/etc/ocre/trust/a.pem' is not a public key of the type ECDSA P-384 or P-521` | Correct this file or remove it. It can be another type of key, a private key, or something else such as a `README` |
+| `'/etc/ocre/trust/a.pem' is a key of the type ECDSA P-256, which this Ocre does not accept` | The message also has the command to [create another one](#create-a-key-pair). Sign the images with it, and replace this file. A firmware that was built with only one of the two types says the same about the other one |
 
 ## Replace a key
 
@@ -156,7 +185,7 @@ The messages:
 3. When all the devices have the new key and these images, remove the old one from them.
 4. If you have signed an image again without a new version, run `ocre pull NAME` on each device that already has it. Do this after step 3: while a signature that is here is still valid, the new one is not downloaded. A device without a registry needs a new file, with `ocre load`.
 
-Ocre keeps up to 8 signatures of an image, so it is still accepted without the old key. A signature that is added later is only downloaded if none of the ones that are here is valid. If a [mirror](Images.md#certificates-mirrors-and-http) has none that is valid, Ocre also asks the registry itself.
+Ocre keeps up to 8 signatures of an image, so it is still accepted without the old key. To find a valid one, it only looks at the first 32, because each check takes a while on a small device. A signature that is added later is only downloaded if none of the ones that are here is valid. If a [mirror](Images.md#certificates-mirrors-and-http) has none that is valid, Ocre also asks the registry itself.
 
 If somebody has stolen a private key, remove its public key at once. Then no new container is created from the images that only this key has signed. The containers that exist still start, so remove the ones that you do not trust. A key in a firmware needs a new firmware.
 

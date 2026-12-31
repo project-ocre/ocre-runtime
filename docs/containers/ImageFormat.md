@@ -323,7 +323,7 @@ Some files give a container nothing from outside. So nobody has to allow them. I
 A signature says that the owner of a key has accepted exactly this image. [Images](../using/SignedImages.md#only-run-signed-images) explains how a user chooses the keys, and [Building images](BuildingImages.md#sign-an-image) how to sign. This is the format, which is the one of [cosign](https://github.com/sigstore/cosign) 3 with a key pair:
 
 - The signature is a small image of its own. Its manifest has the field `subject`, with the digest of the signed image. If there is an index, this is the digest of the index.
-- It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA P-256 signature of the text.
+- It has one layer with the type `application/vnd.dev.sigstore.bundle.v0.3+json`. This is a text with the digest, and an ECDSA signature of the text. For a key of the type P-384, the hash of the signature is SHA-384, and for P-521 it is SHA-512. Ocre ignores the signatures of other types, such as P-256.
 - In a registry, Ocre finds it with the referrers API. If the registry does not have this, it reads the tag `sha256-HEX`, as the specification of OCI says. With a trusted key, it also does this if the registry knows no signature. `HEX` are the digits of the digest.
 - In a file, it is one more entry of `index.json`.
 
