@@ -6310,8 +6310,9 @@ class Pipes(TestCase):
     @needs("has_test_options")
     @needs("has_foreground_input")
     def test_kill_with_blocked_output(self):
-        if not target.has_two_terminals:
-            # A board without a network. Nobody can see here when the pipe is full, so it has a second for this.
+        if not target.has_two_terminals or 0 < target.remote_places < 3:
+            # A board without a network, or one where only two clients can be connected. Nobody can see here when the
+            # pipe is full, so it has a second for this.
             write = target.group(first, "yes | ocre run -n c cli cat")
             kill = target.group(
                 first, "sleep 1", "ocre kill c", "ocre wait c")
