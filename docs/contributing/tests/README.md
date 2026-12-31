@@ -64,7 +64,7 @@ Start with the quickest one that covers your change:
 | The rest of `src/programs/common` | Unit, system of the daemon and daemonless |
 | `src/programs/daemonless` | System of daemonless |
 | `packages`, `cmake/install.cmake`, `cmake/packages.cmake` | Packages, and the OCI image |
-| `scripts/*release*`, `scripts/source_archive.sh`, `scripts/firmware_archives.py`, `scripts/devcontainer_tag.sh` | Release |
+| `scripts/*release*`, `scripts/source_archive.sh`, `scripts/ci_files.py`, `scripts/firmware_archives.py`, `scripts/devcontainer_*.sh` | Release |
 | `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
 | Comments in the other headers | [Render the internal functions](../RenderDocs.md#internal-functions) |

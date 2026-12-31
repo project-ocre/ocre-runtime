@@ -3,9 +3,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Prepares a release: tests everything, and creates a draft with all the files. Check
-# docs/contributing/Release.md. There is no tag until a person has looked at the draft. Then publish-release.yml does the
-# rest.
+# Prepares a release: takes the files that the run of CI for this commit has built and tested, and creates a draft with
+# them. Check docs/contributing/Release.md. There is no tag until a person has looked at the draft. Then
+# publish-release.yml does the rest.
 #
 # Started from another branch than main, it does the same but creates no draft, to try the workflow.
 
@@ -39,28 +39,61 @@ jobs:
           name: release-notes
           path: notes.md
 
-  tests:
-    name: Tests
+  # Only this job can read the runs of CI, and it does not write anything to GitHub
+  ci:
+    name: Files of CI
+    timeout-minutes: 15
     needs:
       - check
     # Also if the check is skipped, because it is not the main branch
     if: ${{ !cancelled() && needs.check.result != 'failure' }}
-    uses: ./.github/workflows/main.yml
-    secrets: inherit
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write
+      actions: read
+    outputs:
+      devcontainer-tag: ${{ steps.image.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Get the files of the run for this commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/ci_files.py ci > run.txt
+          tee -a "$GITHUB_OUTPUT" < run.txt
+          RUN=$(sed -n 's/^run=//p' run.txt)
+          echo "The files are from [this run of CI]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN)." \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      # With the event and the number of that run, the script gives the same answer as there
+      - name: Find the image that the run has used
+        id: image
+        env:
+          EVENT: ${{ steps.ci.outputs.event }}
+          RUN: ${{ steps.ci.outputs.run }}
+        run: |
+          GITHUB_EVENT_NAME="$EVENT" GITHUB_RUN_ID="$RUN" scripts/devcontainer_tag.sh \
+            "ghcr.io/$GITHUB_REPOSITORY/devcontainer-linux" .devcontainer/linux/Dockerfile > tag.txt
+          tee -a "$GITHUB_OUTPUT" < tag.txt
+
+      - name: Upload the files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-ci
+          path: ci
 
   source:
     name: Source code
     timeout-minutes: 30
-    # After the tests, because they can build the image
     needs:
-      - tests
-    if: ${{ !cancelled() && needs.tests.result == 'success' }}
+      - ci
+    if: ${{ !cancelled() && needs.ci.result == 'success' }}
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ needs.tests.outputs.linux-devcontainer-tag }}
+      image: ghcr.io/${{ github.repository }}/devcontainer-linux:${{ needs.ci.outputs.devcontainer-tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -94,9 +127,9 @@ jobs:
     name: Collect the files
     timeout-minutes: 15
     needs:
-      - tests
+      - ci
       - source
-    if: ${{ !cancelled() && needs.tests.result == 'success' && needs.source.result == 'success' }}
+    if: ${{ !cancelled() && needs.ci.result == 'success' && needs.source.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -110,24 +143,20 @@ jobs:
 
       # The archive of ocre-sdk will also be created in a job above, and downloaded here
 
-      - name: Download the firmware
+      - name: Download the files of CI
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
         with:
-          pattern: ocre-*-firmware
-          path: firmware
+          name: release-ci
+          path: ci
 
       - name: Create the archives of the firmware
-        run: scripts/firmware_archives.py firmware files
+        run: scripts/firmware_archives.py ci files
 
       # With their SBOMs
-      - name: Download the packages for Linux
-        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8
-        with:
-          pattern: ocre-packages-*
-          path: files
-          merge-multiple: true
+      - name: Add the packages for Linux
+        run: cp ci/ocre-packages-*/* files
 
-      # An error in a pattern above would only leave a file out
+      # An error above could only leave a file out
       - name: Check that nothing is missing
         run: scripts/check_release_files.sh files
 
