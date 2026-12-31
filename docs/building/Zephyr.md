@@ -104,7 +104,9 @@ west init -m https://github.com/project-ocre/zephyr --mr ocre-v4.5.1
 west update
 ```
 
-This is Zephyr 4.5.1 with [our changes](../contributing/ChangesInZephyr.md). The `firmware` sample and the Pico Plus 2 W need them. For the other samples and boards, the original one is enough, with `west init --mr v4.5.1`.
+This is Zephyr 4.5.1 with [our changes](../contributing/ChangesInZephyr.md). Without them, the `firmware` sample and the Pico Plus 2 W cannot be built, and the errors of the list can happen with the others.
+
+The Pico Plus 2 W also needs the project `cyw43-driver`, which is only in the west project of Ocre. [Add it to your workspace](boards/zephyr/pico_plus2_w.md#your-own-application).
 
 Then get Ocre:
 
