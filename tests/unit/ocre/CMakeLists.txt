@@ -132,12 +132,13 @@ ocre_add_unit_test(storage
 ocre_add_unit_test(pull
     SOURCES pull.c
     LIBRARIES OcrePull OcreTestOci OcreTestLibrary
+    WRAP ocre_platform_downloads_open
 )
 
 ocre_add_unit_test(registry
     SOURCES registry.c fake_registry.c
     LIBRARIES OcrePull OcreTestOci OcreTestLibrary
-    WRAP sleep fsync pthread_mutex_lock ocre_platform_download
+    WRAP sleep fsync pthread_mutex_lock ocre_platform_download ocre_platform_downloads_open
 )
 
 ocre_add_unit_test(images

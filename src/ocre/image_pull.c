@@ -164,15 +164,17 @@ struct ocre_image_pull *ocre_image_pull_start(const char *workdir, const char *n
 		return NULL;
 	}
 
+	/* From here, a signal only cancels the download. So there are no unfinished files before. */
+
+	pull->registry = ocre_registry_open(&pull->reference, &pull->options, error);
+
 	/* An image that was asked for by its digest gets no name. It is found by the digest. */
 
-	pull->load = ocre_image_load(workdir, pull->reference.digest ? NULL : name, options, &source, error);
-
-	if (pull->load) {
-		pull->registry = ocre_registry_open(&pull->reference, &pull->options, error);
+	if (pull->registry) {
+		pull->load = ocre_image_load(workdir, pull->reference.digest ? NULL : name, options, &source, error);
 	}
 
-	if (!pull->registry || ocre_registry_get_image(pull->registry, &pull->image, &pull->text, error) ||
+	if (!pull->load || ocre_registry_get_image(pull->registry, &pull->image, &pull->text, error) ||
 	    ocre_oci_load_fetch(pull->load, &pull->image, error)) {
 		ocre_image_pull_end(pull);
 		return NULL;

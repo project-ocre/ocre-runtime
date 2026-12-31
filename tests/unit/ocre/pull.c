@@ -14,6 +14,7 @@
 #include <unity.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/download.h>
 
 #include "fail_alloc.h"
 #include "files.h"
@@ -84,6 +85,16 @@ static void assert_nothing_left(void)
 	}
 
 	closedir(directory);
+}
+
+struct ocre_platform_downloads *__real_ocre_platform_downloads_open(struct ocre_error *problem);
+
+/* Before this, a signal ends the process at once, so there must be nothing to clean up */
+struct ocre_platform_downloads *__wrap_ocre_platform_downloads_open(struct ocre_error *problem)
+{
+	assert_nothing_left();
+
+	return __real_ocre_platform_downloads_open(problem);
 }
 
 static void test_download(void)
