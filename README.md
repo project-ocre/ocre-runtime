@@ -108,35 +108,35 @@ git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
 cd ocre-runtime
 ```
 
-**On Linux.** Build Ocre, together with an image for a first container, and run it:
+**On Linux.** Build Ocre, and run a first container. Its image comes from a public registry:
 
 ```sh
 docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-linux bash
-cmake -B build -DOCRE_SDK_PRELOADED_IMAGES=hello-world
+cmake -B build
 make -C build -j4
 cd build
 alias ocre=./src/programs/daemonless/ocre
-ocre run hello-world
+ocre run ghcr.io/project-ocre/samples/hello-world:0.9
 ocre ps
 ```
 
-**With NuttX.** Build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world`:
+**With NuttX.** Build the firmware for its simulator, and start it. In the shell that appears, type `ocre run ghcr.io/project-ocre/samples/hello-world:0.9`:
 
 ```sh
 docker run --rm -it --init -v "$PWD:/ocre" -w /ocre ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx bash
-src/samples/firmware/nuttx/build.sh -i hello-world sim /tmp/ocre
+src/samples/firmware/nuttx/build.sh sim /tmp/ocre
 cd /tmp/ocre
 firmware/nuttx
 ```
 
-**With Zephyr.** Get Zephyr, build the firmware for its simulator, and start it. In the shell that appears, type `ocre run hello-world`:
+**With Zephyr.** Get Zephyr, build the firmware for its simulator, and start it. In the shell that appears, type `ocre run ghcr.io/project-ocre/samples/hello-world:0.9`:
 
 ```sh
 docker run --rm -it --init -v "$PWD:/workspace/ocre-runtime" -w /workspace ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr bash
 . /opt/zephyr-venv/bin/activate
 west init -l ocre-runtime
 west update
-west build -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world
+west build -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
 west build -t run
 ```
 
