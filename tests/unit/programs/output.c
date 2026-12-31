@@ -42,7 +42,11 @@ static int fail_writev, partial_writev, fail_rename;
  * at the same time.
  */
 static atomic_bool fail_pread;
-static _Atomic(const char *) late;
+struct late {
+	const char *data;
+	size_t len;
+};
+static _Atomic(const struct late *) late;
 
 ssize_t __real_writev(int fd, const struct iovec *iov, int count);
 ssize_t __wrap_writev(int fd, const struct iovec *iov, int count);
@@ -62,10 +66,10 @@ static void tmp_append(const char *name, const void *data, size_t size)
 
 ssize_t __wrap_pread(int fd, void *data, size_t size, off_t offset)
 {
-	const char *text = atomic_exchange(&late, NULL);
+	const struct late *more = atomic_exchange(&late, NULL);
 
-	if (text) {
-		tmp_append("log", text, strlen(text));
+	if (more) {
+		tmp_append("log", more->data, more->len);
 	}
 
 	if (atomic_exchange(&fail_pread, false)) {
@@ -321,14 +325,24 @@ static void test_failed_read(void)
 /* Only what was there at the beginning */
 static void test_record_that_is_not_complete(void)
 {
-	static const char header[] = {1, 0, 0, 0, 5, 0, 0, 0};
+	static const char record[] = {1, 0, 0, 0, 5, 0, 0, 0, 'l', 'a', 't', 'e', '\n'};
+	static const size_t header_len = 8;
 
-	print("one\n");
-	tmp_append("log", header, sizeof(header));
-	late = "late\n";
-	check_log("one\n");
-	TEST_ASSERT_NULL(late);
-	check_log("one\nlate\n");
+	/* The first time, a part of the header is missing, and then only the data */
+
+	for (size_t len = 5; len <= header_len; len += 3) {
+		const struct late rest = {.data = record + len, .len = sizeof(record) - len};
+
+		print("one\n");
+		tmp_append("log", record, len);
+		late = &rest;
+		check_log("one\n");
+		TEST_ASSERT_NULL(late);
+		check_log("one\nlate\n");
+
+		tearDown();
+		setUp();
+	}
 }
 
 static void test_failed_rotation(void)
