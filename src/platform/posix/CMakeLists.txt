@@ -9,6 +9,7 @@ target_sources(OcrePlatform
     PRIVATE
     access.c
     bind_to_interface.c
+    clock.c
     keep_alive.c
     memory.c
     log.c

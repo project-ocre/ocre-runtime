@@ -70,7 +70,7 @@ endif
 # Most of the platform code for POSIX systems also works on NuttX
 
 CSRCS += $(SRC)/platform/posix/access.c $(SRC)/platform/posix/file_alloc_read.c
-CSRCS += $(SRC)/platform/posix/empty_input.c
+CSRCS += $(SRC)/platform/posix/clock.c $(SRC)/platform/posix/empty_input.c
 CSRCS += $(SRC)/platform/posix/lock.c $(SRC)/platform/posix/log.c
 CSRCS += $(SRC)/platform/posix/lstat.c $(SRC)/platform/posix/memory.c
 CSRCS += $(SRC)/platform/posix/pipe.c

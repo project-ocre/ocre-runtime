@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ocre/platform/clock.h>
 #include <ocre/platform/config.h>
 #include <ocre/platform/event.h>
 #include <ocre/platform/log.h>
@@ -2257,7 +2258,8 @@ static void add_event(struct poll_state *state, const wasi_subscription_t *subsc
 
 static int64_t clock_left(const struct poll_state *state, const __wasi_subscription_clock_t *clock)
 {
-	uint64_t passed = (uint64_t)(ocre_vfs_now() - state->start);
+	const int64_t now = ocre_vfs_now();
+	uint64_t passed = now > state->start ? (uint64_t)(now - state->start) : 0;
 	uint64_t timeout = clock->timeout;
 
 	if (timeout <= passed) {
@@ -2441,7 +2443,7 @@ WASI_FUNCTION(poll_oneoff, (wasm_exec_env_t exec_env, const wasi_subscription_t 
 
 	state.out = malloc((2 * count + 2) * sizeof(*state.out));
 	state.in = in_copy;
-	state.start = ocre_vfs_now();
+	state.start = ocre_vfs_now() + ocre_platform_clock_delay();
 
 	if (!in_copy || !state.files || !state.errors || !state.host_in || !state.host_out || !state.out) {
 		goto finish;

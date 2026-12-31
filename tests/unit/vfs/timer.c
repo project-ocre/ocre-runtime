@@ -30,6 +30,14 @@ static int64_t added; /* Atomic */
 static struct timespec stopped_at[2];
 static bool running; /* Atomic */
 
+/* The clocks only move in steps of this size, as the ones of a device */
+static int64_t step = 1;
+
+int64_t __wrap_ocre_platform_clock_delay(void)
+{
+	return step - 1;
+}
+
 int __real_clock_gettime(clockid_t clock, struct timespec *now);
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
@@ -62,6 +70,7 @@ static void pass(int64_t ms)
 void setUp(void)
 {
 	added = 0;
+	step = 1;
 	running = false;
 	__real_clock_gettime(CLOCK_MONOTONIC, &stopped_at[0]);
 	__real_clock_gettime(CLOCK_REALTIME, &stopped_at[1]);
@@ -400,6 +409,32 @@ static void test_no_memory(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
+/* The clock of the container is better than the one of the driver, as on Zephyr */
+
+static void test_clock_with_steps(void)
+{
+	char text[8];
+
+	step = 10 * MS;
+
+	for (int i = 0; i < 2; i++) {
+		struct ocre_vfs_file *file = open_timer(i ? "timer" : "timer,once=100");
+
+		if (i) {
+			TEST_ASSERT_EQUAL_INT(8, ocre_vfs_write(file, "once 100", 8, 0, true, NULL));
+		}
+
+		/* The driver sees 100 ms, but maybe it is less */
+
+		pass(100);
+		expect_nothing(file);
+		pass(10);
+		TEST_ASSERT_EQUAL_INT(2, ocre_vfs_read(file, text, sizeof(text), 0, true, NULL));
+		ocre_vfs_close(file);
+		mounted_destroy();
+	}
+}
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -413,6 +448,7 @@ int main(void)
 	RUN_TEST(test_small_buffer);
 	RUN_TEST(test_change_while_waiting);
 	RUN_TEST(test_no_memory);
+	RUN_TEST(test_clock_with_steps);
 
 	return UNITY_END();
 }
