@@ -125,7 +125,7 @@ These are all the processes. `ps -ef` shows the names, and `ps -e`, `top` and `p
 | Supervisor | One for each container that runs | `ocre: supervisor web` | `ocre-supervisor` |
 | Process of the container | One for each container that runs | `ocre: container web (ghcr.io/user/hello:1.0)` | `ocre-container` |
 
-So a container that runs in the background has two processes, and it has them also without the daemon. The names never have the arguments or the environment variables of a container, because every user of the computer can see them.
+So a container that runs in the background has two processes, and it has them also without the daemon. The names never have the arguments or the environment variables of a container, because every user of the computer can see them. The command that you type is one more process, and everybody can see its arguments while it runs. So for a password, set the variable before, and use [`-e NAME`](../using/cli/ocre.md#ocre-container-create) without a value.
 
 The daemon could do the work of the helpers itself, but a process for each request is better:
 
