@@ -83,7 +83,8 @@ int ocre_local_boot(struct local *local);
  * @param force Do not let the supervisors save the exit status. Only if they do not end otherwise.
  *
  * @return How many supervisors there still were. Try again until there is none. Negative if they are not known, for
- * example because there are too many open files. Then give up after OCRE_SHUTDOWN_FAILURES times.
+ * example because there are too many open files, or if we cannot end the last ones, because they are in another PID
+ * namespace. Then give up after OCRE_SHUTDOWN_FAILURES times.
  */
 int ocre_local_shut_down(struct local *local, bool force);
 

@@ -444,6 +444,14 @@ static void notify_ready(void)
 	unsetenv("NOTIFY_SOCKET");
 }
 
+/* Ask the helpers that still wait for a request to end. The others ignore the signal. */
+static void end_helpers(const struct helpers *helpers)
+{
+	for (int i = 0; i < helpers->count; i++) {
+		kill(helpers->items[i].pid, SIGTERM);
+	}
+}
+
 /* The clients that are waiting still get a response */
 static void stop_containers(struct local *local, struct helpers *helpers)
 {
@@ -451,12 +459,10 @@ static void stop_containers(struct local *local, struct helpers *helpers)
 	int failures = 0;
 
 	for (int i = 0; i < SHUTDOWN_TIMEOUT_MS / KILL_RETRY_MS && failures < OCRE_SHUTDOWN_FAILURES; i++) {
-		/* A helper could be about to start one, but do not wait long for a client that sends nothing. This ends
-		 * its helper, so it cannot start one after us. The others ignore the signal.
-		 */
+		/* A helper could be about to start one, but do not wait long for a client that sends nothing */
 
-		for (int k = 0; i == helpers_end && k < helpers->count; k++) {
-			kill(helpers->items[k].pid, SIGTERM);
+		if (i == helpers_end) {
+			end_helpers(helpers);
 		}
 
 		const int running = ocre_local_shut_down(local, false);
@@ -471,6 +477,11 @@ static void stop_containers(struct local *local, struct helpers *helpers)
 		collect_children(helpers);
 	}
 
+	/* If the containers are not known, the helpers did not get the signal yet. None of them must wait for a request
+	 * after us.
+	 */
+
+	end_helpers(helpers);
 	ocre_local_shut_down(local, true);
 }
 

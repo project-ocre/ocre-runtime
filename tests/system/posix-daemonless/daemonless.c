@@ -1526,6 +1526,25 @@ void test_boot_with_invalid_container(void)
 	TEST_ASSERT_EQUAL_INT(0, run(OCRE_PATH " rm bad", output, sizeof(output)));
 }
 
+/* It is running, but its files cannot be opened. So nobody can end it, and this is not a success. */
+void test_shutdown_with_unreadable_container(void)
+{
+	static const char config[] = WORKDIR "/containers/id/config";
+	static const char saved[] = WORKDIR "/containers/id/saved";
+	char output[1024];
+
+	struct ocre_container *container = create(SLEEP_IMAGE, "id", true, NULL);
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
+	TEST_ASSERT_EQUAL_INT(0, rename(config, saved));
+	TEST_ASSERT_EQUAL_INT(0, symlink("config", config));
+	TEST_ASSERT_NOT_EQUAL_INT(0, run(TIMEOUT OCRE_PATH " shutdown 2>&1", output, sizeof(output)));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(output, "There can be containers that are still running\n"), output);
+	TEST_ASSERT_EQUAL_INT(0, rename(saved, config));
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, run(TIMEOUT OCRE_PATH " shutdown 2>&1", output, sizeof(output)), output);
+	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_STOPPED, ocre_container_get_status(container));
+}
+
 void test_restart_invalid(void)
 {
 	static const char *const invalid[] = {
@@ -1936,6 +1955,7 @@ int main(void)
 	RUN_TEST(test_concurrent_boot);
 	RUN_TEST(test_follow_log_after_boot);
 	RUN_TEST(test_boot_with_invalid_container);
+	RUN_TEST(test_shutdown_with_unreadable_container);
 	RUN_TEST(test_restart_invalid);
 	RUN_TEST(test_cli_auto_remove);
 	RUN_TEST(test_auto_remove_exit_code);

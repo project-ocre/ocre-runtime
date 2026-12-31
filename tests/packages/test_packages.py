@@ -722,6 +722,11 @@ class Daemonless(PackageTest, unittest.TestCase):
         self.assertIn("root\tRUNNING", self.run_command("ocre ps"))
         self.assertIn("bob\tSTOPPED", self.run_command("ocre ps", user="bob"))
 
+        # From another PID namespace, it cannot stop the container, and this is not a success
+        self.fails("unshare --pid --fork ocre shutdown",
+                   "There can be containers that are still running\n", "root")
+        self.assertIn("root\tRUNNING", self.run_command("ocre ps"))
+
         # A container that fails to start does not stop the others
         directory = f"{self.directory}/containers/broken"
         self.as_alice("ocre run -d -n broken --restart always cli wait && ocre shutdown && "
