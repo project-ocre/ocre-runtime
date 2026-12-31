@@ -8,7 +8,6 @@ import serial
 import sys
 import pexpect
 import pexpect.fdpexpect
-from typing import Tuple
 
 shell_prompt = "ocre:~$"
 # For pexpect, which takes a regular expression
@@ -16,7 +15,7 @@ shell_prompt_pattern = re.escape(shell_prompt)
 bu585_base_url = "http://ocre-b-u585i.lfedge.iol.unh.edu:8000"
 
 
-def setup(device_filepath: str) -> Tuple[serial.Serial, pexpect.fdpexpect.fdspawn]:
+def setup(device_filepath: str) -> tuple[serial.Serial, pexpect.fdpexpect.fdspawn]:
     conn = serial.Serial(device_filepath, 115200, timeout=10)
     conn.reset_input_buffer()
     conn.reset_output_buffer()
@@ -25,7 +24,7 @@ def setup(device_filepath: str) -> Tuple[serial.Serial, pexpect.fdpexpect.fdspaw
     return (conn, pex)
 
 
-def run_command(pex: pexpect.fdpexpect.fdspawn, command: str) -> Tuple[bool, str]:
+def run_command(pex: pexpect.fdpexpect.fdspawn, command: str) -> tuple[bool, str]:
     """If the prompt came back, and the output"""
     pex.write(f"{command}\n".encode())
     expect_index = pex.expect([shell_prompt_pattern, pexpect.TIMEOUT], 30)

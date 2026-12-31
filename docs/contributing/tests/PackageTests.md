@@ -15,7 +15,7 @@ tests/packages/test_packages.py deb
 For Fedora, replace `deb` with `rpm`. By default, this uses all the distributions that the packages support, at the same time. Each line of the output begins with the name of its distribution. To use only one distribution, or only one of the tests:
 
 ```sh
-tests/packages/test_packages.py deb --image debian:12 Daemonless
+tests/packages/test_packages.py deb --image debian:13 Daemonless
 ```
 
 ## What they test

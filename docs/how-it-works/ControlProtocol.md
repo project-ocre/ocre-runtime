@@ -339,7 +339,7 @@ client  ocre 1 logs                   with 3 file descriptors
 client  closes the connection
 ```
 
-A client in Python 3.9 or later:
+A client in Python:
 
 ```python
 import socket

@@ -9,7 +9,7 @@ There are packages of Ocre for x86-64 and 64-bit Arm:
 
 | Distribution | Package |
 |--------------|---------|
-| Debian 12 or newer, Ubuntu 22.04 or newer, Raspberry Pi OS (64-bit) based on Debian 12 or newer | `.deb` |
+| Debian 13 or newer, Ubuntu 24.04 or newer, Raspberry Pi OS (64-bit) based on Debian 13 or newer | `.deb` |
 | Fedora 44 or newer | `.rpm` |
 
 There are three packages:

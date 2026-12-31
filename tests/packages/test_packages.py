@@ -34,7 +34,7 @@ sys.path.append(str(ROOT / "tests"))
 import parallel  # noqa: E402 pylint: disable=wrong-import-position
 
 IMAGES = {
-    "deb": ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04"],
+    "deb": ["debian:13", "ubuntu:24.04", "ubuntu:26.04"],
     "rpm": ["fedora:44", "fedora:45"],
 }
 
@@ -959,7 +959,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("kind", choices=IMAGES)
     parser.add_argument("--image", action="append",
-                        help="distribution, such as debian:12. The default is all of them, at the same time")
+                        help="distribution, such as debian:13. The default is all of them, at the same time")
     parser.add_argument(
         "--platform", help="for Docker, such as linux/arm64. The default is the one of this computer")
     parser.add_argument("--directory", type=pathlib.Path, default=ROOT / "build" / "packages",

@@ -76,7 +76,9 @@ Start with the quickest one that covers your change:
 
 The easiest way is to use the [Devcontainers](../../building/Devcontainers.md). They are built from the same files as the ones of CI, so the results are the same.
 
-Without them, on Ubuntu 24.04, these packages are needed for the tests on Linux:
+The scripts need Python 3.12 or newer.
+
+Without the Devcontainers, on Ubuntu 24.04, these packages are needed for the tests on Linux:
 
 ```sh
 sudo apt install git python3 build-essential cmake clang libclang-rt-dev llvm libcurl4-openssl-dev libssl-dev openssl
@@ -150,7 +152,7 @@ Run these scripts from the root of the repository:
 | Script | Checks | Fixes the files |
 |--------|--------|-----------------|
 | `scripts/check_c_formatting.sh` | C files, with `clang-format` | With `-f` |
-| `scripts/check_py_formatting.sh` | Python files, with `autopep8`. Also some strings that only Python 3.12 or newer understands: the ones with a line break after `{` | With `-f`, but not the strings |
+| `scripts/check_py_formatting.sh` | Python files, with `autopep8`. | With `-f` |
 | `scripts/yml_linter.sh` | YAML files, with `yamllint` | No |
 | `scripts/md_linter.sh` | Markdown files, with `mdl` | No |
 | `scripts/check_license_banner_c.sh` | License at the top of the C files | No |

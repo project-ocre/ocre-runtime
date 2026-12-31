@@ -16,7 +16,7 @@ string(APPEND CMAKE_C_FLAGS " -g")
 string(APPEND CMAKE_ASM_FLAGS " -g")
 string(APPEND CMAKE_EXE_LINKER_FLAGS " -Wl,-Map=%.map")
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
 
 set(OCRE_SBOM_COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_LIST_DIR}/../scripts/sbom/linux.py
     --build ${CMAKE_BINARY_DIR}
