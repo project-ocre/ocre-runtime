@@ -102,7 +102,7 @@ typedef enum {
  * An opaque structure representing the container. It should be used to interact with Ocre Library and passed around as
  * pointers.
  *
- * An Ocre Container is an application running on a runtime engine.
+ * An Ocre Container is created from an image. A runtime engine runs its program.
  */
 struct ocre_container;
 

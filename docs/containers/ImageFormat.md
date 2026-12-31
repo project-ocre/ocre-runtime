@@ -181,7 +181,7 @@ Ocre keeps the tar file as it is, and reads from it. Nothing of a layer becomes 
 
 ## Files of an image
 
-An image has one program, and it can have other files, such as the pages of a web server. The container sees them at the same path, without any option:
+An image has a program, and it can have other files, such as the pages of a web server, or a second program. The container sees them at the same path, without any option:
 
 - **They are read-only.** The program gets the error `EROFS` if it tries to change one. `VOLUME` is for what it [writes](#volumes).
 - They need no right, because they are nothing from outside. All the containers of an image read the same data, so it is stored only once.

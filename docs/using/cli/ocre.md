@@ -53,7 +53,7 @@ ocre [-v] COMMAND [ARG...]
 
 ## Description
 
-`ocre` runs WebAssembly containers. The commands and the format of the images are the ones of Docker and Podman, but there are fewer options, and the program in an image is WebAssembly. [Differences from Docker and Podman](../DifferencesFromDocker.md) has the complete list.
+`ocre` runs containers. The commands and the format of the images are the ones of Docker and Podman, but there are fewer options, and the program in an image is a WebAssembly file. [Differences from Docker and Podman](../DifferencesFromDocker.md) has the complete list.
 
 ## Commands
 
@@ -427,7 +427,7 @@ The container must be in EXITED, STOPPED, CREATED or ERROR status to be removed.
 
 ## Images
 
-An image is a WebAssembly program with its settings. [Images](../Images.md) explains their names, what they need, and what to do if one is refused. In these commands, `IMAGE` can be a name, or the digest of an image that is here: `sha256:` and at least the first 12 digits.
+An image has a WebAssembly program, its other files, and its settings. [Images](../Images.md) explains their names, what they need, and what to do if one is refused. In these commands, `IMAGE` can be a name, or the digest of an image that is here: `sha256:` and at least the first 12 digits.
 
 ### ocre image ls
 

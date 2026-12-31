@@ -128,7 +128,7 @@ if tags.has("man"):  # noqa: F821, Sphinx defines it
                       "build OCI images for Ocre, and push them", "", 1)]
     else:
         man_pages = [("using/cli/ocre", "ocre",
-                      f"run WebAssembly containers, {how}", "", 1)]
+                      f"run containers, {how}", "", 1)]
         if mode == "daemon":
             man_pages.append(
                 ("using/cli/ocred", "ocred", "the Ocre daemon", "", 8))

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Custom runtime engine
 
-A runtime engine is the part of Ocre that executes the containers. The built-in one is `wamr/wasip1`, which executes WebAssembly. This page is for developers of an application that uses the Ocre Library. It explains how to add another runtime engine to it.
+A runtime engine is the part of Ocre that executes the programs of the containers. The built-in one is `wamr/wasip1`, which executes WebAssembly. This page is for developers of an application that uses the Ocre Library. It explains how to add another runtime engine to it.
 
 ## When you need this
 

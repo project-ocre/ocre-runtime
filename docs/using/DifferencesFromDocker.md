@@ -11,8 +11,8 @@ Where the two are different from each other, the tables say which one is meant.
 
 ## In short
 
-- The images have the same format, and come from the same registries. But the program in them is WebAssembly, and not a program for Linux.
-- The files of an image are not a system: there is no shell, no `/bin` and no `/etc`. An image has one program.
+- The images have the same format, and come from the same registries. But the program in them is a WebAssembly file, such as `/app.wasm`, and not a program for Linux.
+- The files of an image are not a system: there is no shell, no `/bin` and no `/etc`. A container runs one program of the image.
 - An image can say what it [needs](Images.md#what-an-image-needs). Ocre checks this before the container is created.
 - A container has nothing from outside: no network, no files and no environment of the host, until you give it.
 - Ocre only completes a name with a registry if you choose [one](Images.md#a-default-registry).
@@ -119,7 +119,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `images -q` | Prints the IDs | Prints the names, or the digest if an image has none | |
 | `build` | Builds an image | There is no such command | [`ocre-image build`](cli/ocre-image.md), or `podman build` |
 | `push` | Sends an image to a registry | There is no such command | [`ocre-image push`](../containers/BuildingImages.md#push-it-to-a-registry), or `podman push` |
-| `exec` | Runs another program in the container | There is no such command, because an image has only one program | |
+| `exec` | Runs another program in the container | There is no such command, because only one program can run in a container | |
 | `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |
 | `volume create` | Creates a volume | There is no such command. `-v NAME:/PATH` creates it | |
 | `image prune` | `-a` also removes the images with a name. It asks before | The same, but it does not ask. `-n` only shows what it would remove | |

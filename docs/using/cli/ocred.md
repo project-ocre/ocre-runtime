@@ -17,7 +17,7 @@ ocred [-v] [-w WORKDIR] [-H ADDRESS]... [-K KEY_FILE] [--allow-tcp-without-key] 
 
 ## Description
 
-`ocred` runs WebAssembly containers. Use [`ocre`](ocre.md) to control them.
+`ocred` runs containers from OCI images, whose programs are WebAssembly. Use [`ocre`](ocre.md) to control them.
 
 Normally, it is the service `ocred.service`, which runs as the user `ocre`. So the containers also run as this user.
 

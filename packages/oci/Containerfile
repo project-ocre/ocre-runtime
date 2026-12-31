@@ -52,7 +52,7 @@ ARG VERSION
 ARG COMMIT_ID
 ARG CREATED
 LABEL org.opencontainers.image.title="Ocre" \
-      org.opencontainers.image.description="WebAssembly containers for small devices" \
+      org.opencontainers.image.description="Containers for small devices" \
       org.opencontainers.image.vendor="Project Ocre" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.url="https://github.com/project-ocre/ocre-runtime" \

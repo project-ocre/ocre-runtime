@@ -34,7 +34,7 @@ sudo apt install --no-install-recommends bison build-essential ca-certificates c
   git gperf kconfig-frontends-nox libelf-dev openssh-client openssl python3 python3-venv unzip xz-utils xxd
 ```
 
-The [WASI SDK](Linux.md#wasi-sdk), to build containers:
+The [WASI SDK](Linux.md#wasi-sdk), to compile the programs of containers:
 
 ```sh
 sudo mkdir -p /opt/wasi-sdk && \

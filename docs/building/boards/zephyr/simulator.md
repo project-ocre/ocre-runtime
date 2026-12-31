@@ -112,13 +112,19 @@ IPv4 unicast addresses (max 1):
     192.0.2.1/255.255.255.0 overridable preferred infinite
 ```
 
-With NSOS, a web server on your computer has the address `127.0.0.1`. For example, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built:
+With NSOS, a web server on your computer has the address `127.0.0.1`.
+
+In both ways, it can also use the servers in the internet, with their names, if the network leads there. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so images can come from `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+
+```text
+ocre:~$ ocre run ghcr.io/project-ocre/samples/hello-world:0.9
+```
+
+With NSOS, this loads an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, from a web server on your computer:
 
 ```text
 ocre:~$ ocre load http://127.0.0.1:8000/hello.tar
 ```
-
-In both ways, it can also use the servers in the internet, with their names, if the network leads there. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so `ocre pull` works with `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
 
 A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests).
 

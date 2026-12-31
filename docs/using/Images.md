@@ -11,7 +11,13 @@ If you know Docker or Podman, also check [what is different](DifferencesFromDock
 
 ## What an image is
 
-An image has a WebAssembly program and its settings: the arguments, the environment, and what the program needs. It is a normal [OCI image](../containers/ImageFormat.md), so every registry can store it, such as `ghcr.io` or Docker Hub.
+An image is a normal [OCI image](../containers/ImageFormat.md), so every registry can store it, such as `ghcr.io` or Docker Hub. It has three things:
+
+- **The program:** a WebAssembly file, such as `/app.wasm`.
+- **Other files,** if the program needs some, such as the pages of a web server. The program opens them at their path, such as `/web/index.html`, and [can only read them](../containers/ImageFormat.md#files-of-an-image).
+- **Settings:** the default arguments, the environment, and [what the program needs](#what-an-image-needs) from outside.
+
+A container is created from an image. There can be many containers of the same one.
 
 ```sh
 ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
@@ -21,7 +27,7 @@ This downloads the image if it is not here yet, creates a container, and runs it
 
 The name is long, but you can [give it a short one](#give-a-long-name-a-short-one).
 
-Ocre only runs WebAssembly. An image with a program for Linux, as most of the ones on Docker Hub, is [refused](#if-an-image-is-refused) before anything large is downloaded.
+Ocre only runs programs in WebAssembly. An image with a program for Linux, as most of the ones on Docker Hub, is [refused](#if-an-image-is-refused) before anything large is downloaded.
 
 ## Give a long name a short one
 

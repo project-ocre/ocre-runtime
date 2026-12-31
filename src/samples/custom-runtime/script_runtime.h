@@ -11,7 +11,7 @@
 #include <ocre/runtime/vtable.h>
 
 /**
- * @brief A runtime engine whose images are text files with one command per line
+ * @brief A runtime engine whose programs are text files with one command per line
  *
  * The commands are "echo TEXT", "sleep SECONDS" and "exit CODE".
  */

@@ -95,19 +95,6 @@ nsh> renew wlan0
 
 `3 2` is WPA2 with CCMP. `wapi help` shows the other values, and `wapi scan wlan0` the networks. The last command gets an address with DHCP, and `ifconfig` shows it. If it fails, the board is not connected yet: repeat the last two commands. The password is visible in the console. It is not saved, so connect again after each reset.
 
-Then load an [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built, and run it:
-
-```
-nsh> ocre load http://192.168.1.2:8000/hello.tar
-nsh> ocre run hello:1.0
-```
-
-For this example, start a web server on your computer, in the directory of `hello.tar`:
-
-```sh
-python3 -m http.server 8000
-```
-
 To use the shell over the network, and not only with the serial port, use [SSH](../../../using/RemoteShell.md#nuttx). The server is already in the firmware.
 
 ### Download from a registry
@@ -123,6 +110,21 @@ After you flash it and connect to the network:
 ```
 nsh> ocre pull ghcr.io/project-ocre/samples/hello-world:0.9
 nsh> ocre run --rm ghcr.io/project-ocre/samples/hello-world:0.9
+```
+
+### Load a file
+
+An [image](../../../containers/BuildingImages.md#convert-a-compiled-wasm-file) that you have built can also come from your computer:
+
+```
+nsh> ocre load http://192.168.1.2:8000/hello.tar
+nsh> ocre run hello:1.0
+```
+
+For this example, start a web server on your computer, in the directory of `hello.tar`:
+
+```sh
+python3 -m http.server 8000
 ```
 
 ## Memory

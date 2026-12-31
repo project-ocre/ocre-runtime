@@ -79,19 +79,19 @@ endfunction()
 set(CPACK_RPM_CLIENT_PRE_INSTALL_SCRIPT_FILE ${OCRE_PACKAGES_DIR}/rpm/client/pre)
 
 ocre_add_package(client
-    "Control WebAssembly containers on this computer or another one"
-    "Ocre runs containers that are WebAssembly programs. This package has the ocre command, which controls the ones of a daemon: the package ocre-server on this computer or another one, or a device with NuttX or Zephyr."
+    "Control containers on this computer or another one"
+    "Ocre runs containers from OCI images, whose programs are WebAssembly. This package has the ocre command, which controls the ones of a daemon: the package ocre-server on this computer or another one, or a device with NuttX or Zephyr."
 )
 
 ocre_add_package(server
-    "WebAssembly containers for small devices, with a daemon"
-    "Ocre runs containers that are WebAssembly programs. In this package, the ocred daemon runs them. The ocre command of the package ocre-client controls it, on this computer or from another one."
+    "Containers for small devices, with a daemon"
+    "Ocre runs containers from OCI images, whose programs are WebAssembly. In this package, the ocred daemon runs them. The ocre command of the package ocre-client controls it, on this computer or from another one."
 )
 ocre_add_scripts(server)
 
 ocre_add_package(daemonless
-    "WebAssembly containers for small devices, without a daemon"
-    "Ocre runs containers that are WebAssembly programs. In this package, there is no program that is always running, except for the containers."
+    "Containers for small devices, without a daemon"
+    "Ocre runs containers from OCI images, whose programs are WebAssembly. In this package, there is no program that is always running, except for the containers."
 )
 ocre_add_scripts(daemonless)
 

@@ -27,17 +27,36 @@ cmake ..
 make
 ```
 
-This compiles the program to `filesystem.wasm`, and makes the image `filesystem.tar` with it, both in this directory. The name of the image is `ghcr.io/project-ocre/samples/filesystem:latest`, because the project publishes it there. This page gives it the short name `filesystem`.
+This compiles the program to `filesystem.wasm`, and puts it into the image `filesystem.tar`, both in this directory. The name of the image is `ghcr.io/project-ocre/samples/filesystem:latest`, because the project publishes it there. This page gives it the short name `filesystem`.
 
 The examples use a [function for CMake](../containers/BuildingImages.md#with-cmake) for this. [Building images](../containers/BuildingImages.md) shows the other ways, for your own programs.
 
 ## Bring it to the device
 
-There are three ways: load the file [on the device](#load-it-on-the-device), put the image there when you [build Ocre](#with-the-build), or push it to [a registry](#from-a-registry).
+There are three ways: push it to [a registry](#from-a-registry), load the file [on the device](#load-it-on-the-device), or put the image there when you [build Ocre](#with-the-build).
+
+### From a registry
+
+This is the usual way, as with Docker: the device needs no computer next to it, and gets updates in the same way. The name of the image must begin with your registry. [Log in](../containers/BuildingImages.md#push-it-to-a-registry), and push it with your own name instead of the one in the file:
+
+```sh
+ocre-image push filesystem.tar ghcr.io/user/filesystem:1.0
+```
+
+Then each device can download it. It needs a network and, for https, the [certificates](../building/samples/firmware.md#the-firmware-of-a-release) of the registry, which our packages and the firmware of a release have. If the image is private, use [`ocre login`](cli/ocre.md#ocre-login) there first:
+
+```sh
+ocre pull ghcr.io/user/filesystem:1.0
+ocre image tag ghcr.io/user/filesystem:1.0 filesystem
+```
+
+The second command adds the short name, which the rest of this page uses.
+
+To try this without an account, use your computer as [the registry](../containers/BuildingImages.md#a-registry-for-tests).
 
 ### Load it on the device
 
-On Linux:
+This needs no registry. On Linux:
 
 ```sh
 ocre load -t filesystem filesystem.tar
@@ -91,25 +110,6 @@ west flash --hex-file=build/zephyr/merged.hex
 ```
 
 The image keeps its long name with the build. To use the short one of this page, add it with `ocre image tag ghcr.io/project-ocre/samples/filesystem:latest filesystem`.
-
-### From a registry
-
-This is the usual way for many devices, and for updates. The name of the image must begin with your registry. [Log in](../containers/BuildingImages.md#push-it-to-a-registry), and push it with your own name instead of the one in the file:
-
-```sh
-ocre-image push filesystem.tar ghcr.io/user/filesystem:1.0
-```
-
-Then each device can download it. If the image is private, use [`ocre login`](cli/ocre.md#ocre-login) there first:
-
-```sh
-ocre pull ghcr.io/user/filesystem:1.0
-ocre image tag ghcr.io/user/filesystem:1.0 filesystem
-```
-
-The second command adds the short name, which the rest of this page uses.
-
-To try this without an account, use your computer as [the registry](../containers/BuildingImages.md#a-registry-for-tests).
 
 ## Run it
 

@@ -67,7 +67,7 @@ By default, almost everything is enabled that the options of NuttX allow. **If a
 | `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` | Yes, with IPv4 and TCP |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` | No |
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#nuttx), with an option for each driver. It enables `CONFIG_EVENT_FD`. Without it, a container that needs them is not created | None. Use the option `-D` | Yes |
-| `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. This was not tested | None | No |
+| `CONFIG_OCRE_WAMR_AOT` | Programs compiled to native code. This was not tested | None | No |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/monolithic.md#on-nuttx), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
 | `CONFIG_SYSTEM_OCRE_CLI` | The [`ocre` command](#the-ocre-command). Without it, only applications can control `ocred` | None | Yes, with `ocred` |
 | `CONFIG_NETUTILS_WEBCLIENT` | `ocre_context_pull_image()` and `ocre_context_download_image()`, to download images with http. This is an option of the NuttX applications | None | No |

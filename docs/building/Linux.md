@@ -60,7 +60,7 @@ sudo apt install git cmake python3 build-essential clang libclang-rt-dev clang-f
 
 ### WASI SDK
 
-The containers are built with the [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases), also the ones of `ocre-sdk` that the `demo` sample and the tests use. The library and the programs do not need it.
+The programs of the containers are compiled with the [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases), also the ones of `ocre-sdk` that the `demo` sample and the tests use. The library and the programs do not need it.
 
 The recommended version is `wasi-sdk-29`, and its usual place is `/opt/wasi-sdk`. There, it is found without any environment variable. If it is not there, and `WASI_SDK_PATH` is not set, the build of the images of `ocre-sdk` downloads this version to a directory of its own.
 

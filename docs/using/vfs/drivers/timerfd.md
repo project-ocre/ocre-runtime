@@ -21,7 +21,7 @@ The rest is only for anyone who writes such a library for another language, or u
 
 The Ocre SDK also has the [POSIX timers](#posix-timers), such as `timer_create()`, which use the same file.
 
-**Experimental:** the functions of `sys/timerfd.h` are the ones of Linux, and do not change. But the [format](#format) that the library uses for the file can still change in a later version of Ocre. Then compile the image again, with the Ocre SDK of that version. Check [stable and experimental](../README.md#stable-and-experimental).
+**Experimental:** the functions of `sys/timerfd.h` are the ones of Linux, and do not change. But the [format](#format) that the library uses for the file can still change in a later version of Ocre. Then compile the program again, with the Ocre SDK of that version, and make a new image. Check [stable and experimental](../README.md#stable-and-experimental).
 
 ## POSIX timers
 

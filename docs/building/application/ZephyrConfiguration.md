@@ -47,7 +47,7 @@ By default, containers can only compute and write to the console. Everything els
 | `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. It is enabled by default with `CONFIG_OCRE_VFS` and `CONFIG_NET_TCP`. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` |
 | `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#zephyr), with an option for each driver. Without it, a container that needs them is not created | None. Use the option `-D` |
-| `CONFIG_OCRE_WAMR_AOT` | Images compiled to native code. Not for the ESP32-S3 | None |
+| `CONFIG_OCRE_WAMR_AOT` | Programs compiled to native code. Not for the ESP32-S3 | None |
 | `CONFIG_OCRE_SHELL` | The `ocre` command line, for the Zephyr shell. It enables `CONFIG_OCRE_DOWNLOAD` | None |
 | `CONFIG_OCRE_DOWNLOAD` | `ocre_context_pull_image()` and `ocre_context_download_image()`, to download images with http. Link the application to `OcrePull` | None |
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | Downloads with [https](#downloads-with-https) | None |

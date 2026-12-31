@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This page is for anyone who wants to run Ocre itself in a container of Docker, Podman or another program that runs OCI containers. There is an OCI image for this, with Ocre ready to use.
 
-**This page is not about the images that Ocre runs.** They are OCI images too, but with a WebAssembly program: check [Images](Images.md).
+**This page is not about the images that Ocre runs.** They are OCI images too, but the program in them is a WebAssembly file: check [Images](Images.md).
 
 The image of this page is good to try Ocre, also on macOS and Windows, and to run it as a service on a computer that already has one of these programs. It is for x86-64 and 64-bit Arm, and has about 8 MB to download.
 
@@ -31,7 +31,7 @@ Start Ocre:
 docker run -d --name ocre ghcr.io/project-ocre/ocre-runtime/ocre
 ```
 
-There are two kinds of containers here. This one is the OCI container, and it has the [`ocred` daemon](modes/daemon.md). The containers of Ocre are WebAssembly programs that run inside of it, and `docker exec ocre ocre` controls them:
+There are two kinds of containers here. This one is the OCI container, and it has the [`ocred` daemon](modes/daemon.md). The containers of Ocre run inside of it. They have their own images, and `docker exec ocre ocre` controls them:
 
 ```sh
 docker exec ocre ocre ps
@@ -218,7 +218,7 @@ They share this network, so only one of them can use each port.
 
 ## An image with your programs
 
-The image has no WebAssembly programs. To add yours, write its image into a directory, in the form in which Ocre keeps it:
+The OCI image has no images for Ocre in it. To add the one of your program, write it into a directory, in the form in which Ocre keeps it:
 
 ```sh
 ocre-image build -t hello:1.0 --output-storage images hello.wasm
