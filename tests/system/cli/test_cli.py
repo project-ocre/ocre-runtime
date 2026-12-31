@@ -6545,20 +6545,24 @@ class Attach(TestCase):
         self.wait_for_log("c", "one\ntwo\n")
 
     @needs("has_linux_devices")
+    @needs("has_two_terminals")
     def test_long_input_from_the_terminal(self):
         # Much more than what waits in memory. The container needs some time for it, but nothing is lost.
         self.ok("ocre run -d -i -n c cli cat")
-        first.start_command("ocre attach c > pasted.txt")
+        first.start_command("ocre attach c > /dev/null")
         first.expect("Ctrl-C kills it.\n")
         first.wait(0.3)
         lines = [f"{i:063}\n" for i in range(5000)]
-        first.type("".join(lines).replace("\n", "\r"))
+        first.paste("".join(lines).replace("\n", "\r"))
+        log = os.path.join(target.directory, "log.txt")
+        for _ in range(300):
+            self.ok(f"ocre logs c > {log}", terminal=second)
+            if os.path.getsize(log) >= 64 * len(lines):
+                break
+            first.wait(0.1)
         first.type(CTRL_X + "d")
         self.assertLeft(first)
-        # The last ones can still have been in the memory
-        log = self.ok("rm pasted.txt; ocre logs c")
-        self.assertGreater(len(log), 64 * 3500)
-        self.assertEqual("".join(lines)[:len(log)], log)
+        self.assertEqual("".join(lines), self.ok("ocre logs c"))
 
     # The terminal of the container is only on Linux
     @needs("has_linux_devices")
