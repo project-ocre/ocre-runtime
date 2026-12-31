@@ -325,7 +325,7 @@ With a signature, a user can be sure that the image comes from you:
 ocre-image build -t ghcr.io/user/hello:1.0 -o hello.tar --sign-key release.key hello.wasm
 ```
 
-[Signed images](../using/SignedImages.md) explains how to [create the key](../using/SignedImages.md#create-a-key-pair), how to sign [in GitHub Actions](../using/SignedImages.md#in-github-actions) or [an image that is already in a registry](../using/SignedImages.md#when-it-is-already-in-a-registry), and how the users turn on the check.
+[Signed images](../using/SignedImages.md) explains how to [create the key](../using/SignedImages.md#create-a-key-pair), which is not one of `cosign generate-key-pair`, how to sign [in GitHub Actions](../using/SignedImages.md#in-github-actions) or [an image that is already in a registry](../using/SignedImages.md#when-it-is-already-in-a-registry), and how the users turn on the check.
 
 ## A registry for tests
 

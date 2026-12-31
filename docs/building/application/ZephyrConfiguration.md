@@ -83,13 +83,13 @@ These are its own options:
 | `CONFIG_OCRE_REMOTE_MAX_CLIENTS` | 2 | How many remote commands can run at the same time, from 1 to 16. They also count for `CONFIG_OCRE_MAX_COMMANDS`. For each one, `CONFIG_ZVFS_POLL_MAX` has to be 6 larger, and there are 2 more for all of them together. It also needs memory for the encryption: `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` and about 20 KB more |
 | `CONFIG_OCRE_REMOTE_WITHOUT_KEY` | `n` | **Everybody who can reach the device controls it.** Only for tests. Then it does not need the encryption |
 
-While somebody uses the remote control, do not log in with SSH, and do not download an image with https. One of them [could fail](#ssh).
+While somebody uses the remote control, do not log in with SSH, and do not download an image with https or with a signature. One of them [could fail](#ssh).
 
 ### SSH
 
 The [shell over the network](../../using/RemoteShell.md#zephyr) uses the SSH server of Zephyr, which is still experimental there. Our firmware has it, and can be built [without it](../samples/firmware.md#shells-of-zephyr).
 
-**Only use one of these at the same time: SSH, a download with https, and the remote control.** The version of Zephyr that we use does not protect the keys in the memory of its crypto library when two threads use it at the same moment, so one of the two could fail. With SSH, this is when somebody logs in, and once in each hour of a connection, when it changes its keys.
+**Only use one of these at the same time: SSH, a download with https, an image with a [signature](#signatures), and the remote control.** The version of Zephyr that we use does not protect the keys in the memory of its crypto library when two threads use it at the same moment, so one of the two could fail. With SSH, this is when somebody logs in, and once in each hour of a connection, when it changes its keys.
 
 In your own system, SSH needs a network, and these options:
 
@@ -147,12 +147,32 @@ The code that reads an [image](../../using/Images.md) is always in the firmware.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `CONFIG_OCRE_IMAGE_MAX_FILES` | 256 | How many [files](../../containers/ImageFormat.md#files-of-an-image) an image can have. Each one needs about 40 bytes and the length of its path, for each container that exists |
-| `CONFIG_OCRE_ONLY_SIGNED_IMAGES` | No | Only accept [images that a trusted key has signed](../../using/SignedImages.md#only-run-signed-images). Without a valid key, no image is accepted |
+| `CONFIG_OCRE_SIGNATURE_P384` | [Not always](#signatures) | [Signatures of images](../../using/SignedImages.md) with keys of the type ECDSA P-384, the usual one |
+| `CONFIG_OCRE_SIGNATURE_P521` | [Not always](#signatures) | The same for ECDSA P-521. Without both options, the firmware [accepts every image and stores no signature](../../using/SignedImages.md#trust-a-key) |
+| `CONFIG_OCRE_ONLY_SIGNED_IMAGES` | No | Only accept [images that a trusted key has signed](../../using/SignedImages.md#only-run-signed-images). Without a valid key, no image is accepted. This turns on the two options before, if the firmware has [what they need](#signatures). Without both of them, the build fails |
 | `CONFIG_OCRE_IMAGE_GZIP` | Yes | Images that are [compressed](../../containers/ImageFormat.md#layers). It needs 4 to 5 KB of flash, and 41 KB of the [C library heap](#memory) while an image is pulled or loaded. Without it, such an image is refused: `Layer 1 is compressed with gzip, and this firmware cannot read it. Build the image with 'compression=uncompressed'` |
 
 While an image is pulled or loaded, Ocre also needs about 14 KB of memory, measured on Linux with an image whose JSON files, the manifest and the config, have less than 1 KB each. Larger ones need more: about twice the size of the manifest, and four times the size of the config. Each one can have up to 64 KB. This does not include the network, https and gzip. All of it is in the [C library heap](#memory), also if there is [external RAM](#external-ram). So this heap needs enough free space, or the image cannot be stored.
 
-To only accept [signed images](../../using/SignedImages.md#only-run-signed-images), enable the option for it, and give the public keys to the build, as absolute paths. They are then a part of the firmware. This needs no other library:
+### Signatures
+
+Mbed TLS checks the [signatures](../../using/SignedImages.md) of the images. It is in the `mbedtls` and `tf-psa-crypto` modules of Zephyr, which are in the `west.yml` of Ocre. The options `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521` enable what they need of it. They are on by default if the firmware already has Mbed TLS for [https](#downloads-with-https) or the [remote control](#remote-control), or if `CONFIG_OCRE_ONLY_SIGNED_IMAGES` is on. In the other firmwares, turn on the types that you want.
+
+This is how much flash the signatures need, measured with our firmware for the Pico Plus 2 W:
+
+| | With https | Without https |
+|---|---|---|
+| Both types | 15 KB | 31 KB |
+| Only P-384 | 8 KB | 25 KB |
+| Only P-521 | 15 KB | 26 KB |
+
+They need almost no static RAM. A check needs up to 7 KB of the C library heap, and about 2 KB of the stack. [This is how long it takes](../../using/SignedImages.md#create-a-key-pair).
+
+Each key is in one of the `CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT` places for keys while it is used, together with the ones of all the encrypted connections. If none is free, the signature cannot be checked. Then a firmware that [only accepts signed images](../../using/SignedImages.md#only-run-signed-images) refuses the image, with `The signature cannot be checked. Probably there is not enough memory`. The others accept it, as an image without a valid signature.
+
+The check of a signature needs no random numbers. But if the board has no [source of them](#random-numbers) in the hardware, Mbed TLS makes Zephyr use ones that can be predicted, with `CONFIG_TEST_RANDOM_GENERATOR`. Then do not use `sys_csrand_get()` in your application for something that has to stay secret.
+
+To only accept [signed images](../../using/SignedImages.md#only-run-signed-images), enable the option for it, and give the public keys to the build, as absolute paths. They are then a part of the firmware, and the build fails if one of them has a type that is not enabled:
 
 ```sh
 west build -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -- -DCONFIG_OCRE_ONLY_SIGNED_IMAGES=y "-DOCRE_TRUST_FILES=/absolute/path/release.pem"

@@ -32,7 +32,7 @@ All the files in `src` that are a part of the Linux build: the Ocre Library, the
 
 These are not checked:
 
-- Code that is not ours: the runtime engine, `uthash`, `core_json`, `miniz` and `p256-m`. But the macros of `uthash` are checked where we use them.
+- Code that is not ours: the runtime engine, `uthash`, `core_json` and `miniz`. But the macros of `uthash` are checked where we use them.
 - The code for NuttX in `src/platform/nuttx` and `src/programs/nuttx`
 - The code for Zephyr in `src/platform/zephyr` and `src/programs/zephyr`
 - Other files that are only built for these two

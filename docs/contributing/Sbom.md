@@ -58,7 +58,7 @@ The script reads the map that the linker writes, and the files `Make.dep` of Nut
 
 The SSH server needs the crypto of NuttX, which also has DES. Its license wants an acknowledgement in all advertising of the product, so `ssh.conf` leaves it out with `CONFIG_CRYPTO_SW_DES`. If your program needs DES, the check fails.
 
-The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. The cryptography of the second one is another project, `esp-tf-psa-crypto`. If there is a security problem in Mbed TLS or TF-PSA-Crypto, check all of them.
+The firmware for the ESP32-S3 has two versions of Mbed TLS: `nuttx-mbedtls` for the downloads with https and the signatures of the images, and `esp-mbedtls`, a fork of Espressif for Wi-Fi. The cryptography of the second one is another project, `esp-tf-psa-crypto`. If there is a security problem in Mbed TLS or TF-PSA-Crypto, check all of them.
 
 ## Create it for a firmware with Zephyr
 

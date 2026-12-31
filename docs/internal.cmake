@@ -22,7 +22,7 @@ foreach(HEADER ${PUBLIC_HEADERS})
 endforeach()
 
 # The code of other projects
-list(FILTER INTERNAL_HEADERS EXCLUDE REGEX "/src/(uthash|core_json|miniz|p256-m|ocre/oci/miniz|ocre/sha256|p256-m)/")
+list(FILTER INTERNAL_HEADERS EXCLUDE REGEX "/src/(uthash|core_json|miniz|ocre/oci/miniz|ocre/sha256)/")
 
 # Several headers can have the same name, and even the same functions, for example the ones of each system in
 # src/platform. Doxygen would mix them. So it runs more than once, and each time all the names are different.
@@ -42,8 +42,10 @@ list(REMOVE_DUPLICATES RUNS)
 set(DOXYGEN_STRIP_FROM_PATH ${OCRE_ROOT})
 set(DOXYGEN_EXTRACT_STATIC YES)
 
-# What is only there with these options. Sphinx does not know _Noreturn.
-list(APPEND DOXYGEN_PREDEFINED CONFIG_OCRE_VFS=1 CONFIG_OCRE_DOWNLOAD_HTTPS=1 _Noreturn=)
+# What is only there with these options. Doxygen does not read the headers that a header includes, so it needs
+# OCRE_PLATFORM_HAS_ECDSA too. Sphinx does not know _Noreturn.
+list(APPEND DOXYGEN_PREDEFINED CONFIG_OCRE_VFS=1 CONFIG_OCRE_DOWNLOAD_HTTPS=1 CONFIG_OCRE_SIGNATURE_P384=1
+     CONFIG_OCRE_SIGNATURE_P521=1 OCRE_PLATFORM_HAS_ECDSA=1 _Noreturn=)
 
 # Doxygen only tells that a comment is missing if the file has one. So the first line, where the license begins, becomes
 # an empty comment for the file. And Sphinx does not understand the name that Doxygen gives to an enum without one in a

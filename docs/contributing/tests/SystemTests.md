@@ -80,7 +80,7 @@ These are the test programs. Each one is built from the file with the same name 
 
 | Program | What it tests |
 |---------|---------------|
-| `test_lib` | The functions that initialize the library |
+| `test_lib` | The functions that initialize the library, and [the check of signatures](#signatures) |
 | `test_ocre` | The contexts: how they are created and destroyed |
 | `test_context` | One context: it creates the containers, and manages their lifetime |
 | `test_container` | The functions of one container |
@@ -100,6 +100,10 @@ OCRE_TEST_RANDOM_SEED=1000 OCRE_TEST_RANDOM_RUNS=500 ../test_vfs
 ```
 
 With threads, a run is not exactly the same each time.
+
+### Signatures
+
+The [signatures of the images](../../using/SignedImages.md) are checked by OpenSSL on Linux, and by two versions of Mbed TLS on NuttX and Zephyr. So the suite `lib` gives all of them the same keys, hashes and signatures, which are in `tests/signatures`. Most are from [Project Wycheproof](https://github.com/C2SP/wycheproof), and `make_wycheproof.py` creates their files again. This takes about a minute in QEMU, and some minutes on a real board.
 
 ### Daemon and client
 
@@ -180,7 +184,7 @@ west build -p always -b native_sim/native/64 tests/system/zephyr/context
 
 Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell`, `unit` or `vfs` to build different tests:
 
-- `tests/system/zephyr/lib` - Tests the general library initialization functions
+- `tests/system/zephyr/lib` - Tests the general library initialization functions, and [the check of signatures](#signatures)
 - `tests/system/zephyr/ocre` - Tests the Ocre library and management of contexts
 - `tests/system/zephyr/context` - Tests context functionality, creating and managing the lifetime of containers
 - `tests/system/zephyr/container` - Tests the specific functionality of a container
