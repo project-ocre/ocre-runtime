@@ -18,7 +18,7 @@ The CI builds and tests every change with [GitHub Actions](https://docs.github.c
 - For each [release](Release.md), before its draft.
 - When somebody starts it from the "Actions" tab, or with `gh workflow run main.yml --ref <branch>`. This also builds the images of the Devcontainers again.
 
-A new commit in a pull request cancels the run of the previous one. On `main`, the next run waits instead, because the current one could have to build the [images of the Devcontainers](#images-of-the-devcontainers), and the next one would have to begin again. If more pushes arrive in the meantime, only the last one waits, and GitHub cancels the others. So not every commit of `main` has a run. A complete run takes about half an hour.
+A new commit in a pull request cancels the run of the previous one. On `main`, the next run waits instead, because the current one could have to build the [images of the Devcontainers](#images-of-the-devcontainers), and the next one would have to begin again. If more pushes arrive in the meantime, only the last one waits, and GitHub cancels the others. So not every commit of `main` has a run. A complete run takes about 20 minutes, if no other one is running.
 
 `main.yml` calls each of the other workflows itself, with `workflow_call`. The diagram shows the order: a workflow starts when the one on its left has finished. For example, `linux.yml` waits for `devcontainer-linux.yml`, because it runs in that image.
 
@@ -61,7 +61,7 @@ They are in `.github/workflows`:
 | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
 | `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md), for a [release](Release.md#test-the-scripts) and for the images of the Devcontainers, for the [documentation](RenderDocs.md#text-for-some-readers), and for the trusted certificates |
 | `docs.yml` | [Renders the documentation](RenderDocs.md), and builds the [manual pages](RenderDocs.md#manual-pages). It also checks the comments in the [internal headers](RenderDocs.md#internal-functions) |
-| `linux.yml` | Seven jobs. **Library:** unit tests, system tests of the library, both also with the sanitizer for [data races](tests/README.md#sanitizers), leaks, and the `mini`, `custom-runtime` and `demo` samples. It also checks that the [programs of the tests](tests/SystemTests.md#programs-for-the-containers) match their headers. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/EndToEndTests.md), with and without the sanitizer. **Daemon over TCP:** the end-to-end tests [over the network](tests/EndToEndTests.md#on-linux), without and with a key. **Pins:** the ones for the devices, with the [pins of the kernel](tests/EndToEndTests.md#pins-on-linux). **Coverage:** the same tests again, to measure which lines they execute. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy |
+| `linux.yml` | Ten jobs. **Library:** unit tests, system tests of the library, both also with the sanitizer for [data races](tests/README.md#sanitizers), and the `mini`, `custom-runtime` and `demo` samples. It also checks that the [programs of the tests](tests/SystemTests.md#programs-for-the-containers) match their headers. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/EndToEndTests.md), with and without the sanitizer. **Daemon over TCP:** the end-to-end tests [over the network](tests/EndToEndTests.md#on-linux), without and with a key. **Pins:** the ones for the devices, with the [pins of the kernel](tests/EndToEndTests.md#pins-on-linux). **Coverage:** the same tests again, to measure which lines they execute. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy. **Leaks:** the [leak checks](tests/LeakChecks.md). **Library (arm64)** and **Daemonless (arm64):** the same unit, system and end-to-end tests on 64-bit Arm, but not the samples, and [without most of the sanitizers](#processors) |
 | `packages.yml` | Builds the [packages for Linux](../using/Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
 | `oci-image.yml` | Builds the [OCI image with Ocre](../using/OciImage.md) for x86-64 and Arm, and [tests](tests/PackageTests.md#oci-image) it with Docker and Podman. Also runs the [end-to-end tests](tests/EndToEndTests.md#with-the-oci-image) with it. With the input `publish`, which is only for a release, it also writes it to the registry |
 | `nuttx.yml` | Builds the `firmware`, `mini` and `demo` samples for NuttX, for the `pimoroni-pico-plus-2-w` and the `esp32s3-devkit`. Creates the [SBOM](Sbom.md) of `firmware`, checks the licenses, and collects their texts. Also checks that `firmware` builds with the [remote control](../using/RemoteControl.md#nuttx-and-zephyr). Builds `mini` and `demo` for the simulator, and runs them there. Builds `firmware` for the simulator and QEMU, and [tests it as the users get it](tests/EndToEndTests.md#the-firmware-for-the-users) |
@@ -76,6 +76,19 @@ They are in `.github/workflows`:
 
 No test runs on real hardware. If your change depends on it, tell in the pull request on which board you tested it.
 
+### Processors
+
+Most of the jobs run on x86-64. These tests run on 64-bit Arm, with the runners `ubuntu-24.04-arm` of GitHub. The images of two [Devcontainers](#images-of-the-devcontainers) are also built there:
+
+| Job | What it tests there |
+|-----|---------------------|
+| `Linux / Library (arm64)` | The unit tests, and the system tests of the library |
+| `Linux / Daemonless (arm64)` | The system tests and the end-to-end tests of daemonless |
+| `OCI image / Build and test (arm64, docker)` | The end-to-end tests of the daemon, in the image |
+| `Packages / Build and test`, with `arm64` | The packages |
+
+The threads of a program can see changes of the memory in another order on Arm, so an error can be there that never happens on x86-64. The system tests with a sanitizer, the look for data races, the leak checks, the coverage, and the static analysis only run on x86-64, because they would mostly find the same again. So do the pins, and the system tests of the daemon: on Arm, only the end-to-end tests and the ones of the packages use it.
+
 ## If something fails
 
 Open the run from the checks of the pull request. The log of each step has the output of the tests that failed.
@@ -87,7 +100,7 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 | `Linux devcontainer`, `NuttX devcontainer` or `Zephyr devcontainer`, with `Necessary?`, `Build and push`, or `Docker manifest` | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` or `devcontainer-zephyr.yml` |
 | `Formatting checks / Formatting checks` | `formatting-checks.yml` |
 | `Documentation / Render` | `docs.yml` |
-| `Linux`, with `Library`, `Daemon`, `Daemon over TCP`, `Daemonless`, `Pins`, `Static analysis` or `Coverage` | `linux.yml` |
+| `Linux`, with `Library`, `Daemon`, `Daemon over TCP`, `Daemonless`, `Pins`, `Static analysis`, `Leaks`, `Coverage`, `Library (arm64)` or `Daemonless (arm64)` | `linux.yml` |
 | `Packages / Build and test`, for each format and architecture | `packages.yml` |
 | `OCI image / Build and test`, for each architecture and for Docker and Podman. `OCI image / Publish`, only for a release | `oci-image.yml` |
 | `NuttX / Build`, for each board. `NuttX / Run`, for `mini` and `demo` in the simulator. `NuttX / Command Line (..., as published)`, for the `firmware` that users get | `nuttx.yml` |
@@ -105,7 +118,7 @@ The runs of the two workflows for a release have these jobs:
 | `Check the version`, `Tests`, `Source code`, `Collect the files` and `Create the draft`. `Tests` is `main.yml`, so its checks are there with `Tests /` before their names | `release.yml` |
 | `Publish`, and `OCI image` with the jobs of `oci-image.yml` | `publish-release.yml` |
 
-In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless, the coverage and the static analysis. The first failure in a job hides the results of its next steps. For NuttX, there is one job for each board in `nuttx.yml`, which builds all the samples. In `nuttx-systests.yml`, the suites of the library are in one job, and the end-to-end tests in another one, because each of the two is a separate build of NuttX. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples. In `zephyr-systests.yml`, there are three for each board: two with several suites, and one for the end-to-end tests. The logs of `nuttx-systests.yml` and `zephyr-systests.yml` show the results so far after each suite, so the last ones are complete, unless GitHub has stopped the job. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
+In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless, the leaks, the coverage and the static analysis. The first failure in a job hides the results of its next steps. For NuttX, there is one job for each board in `nuttx.yml`, which builds all the samples. In `nuttx-systests.yml`, the suites of the library are in one job, and the end-to-end tests in another one, because each of the two is a separate build of NuttX. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples. In `zephyr-systests.yml`, there are three for each board: two with several suites, and one for the end-to-end tests. The logs of `nuttx-systests.yml` and `zephyr-systests.yml` show the results so far after each suite, so the last ones are complete, unless GitHub has stopped the job. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
 
 If the failure has nothing to do with your change, such as a download that failed, use "Re-run failed jobs".
 
@@ -162,3 +175,4 @@ A pull request from a fork is not allowed to write to the registry, so a change 
 - Check the format with `scripts/yml_linter.sh`.
 - If you add, rename or remove a workflow or a job, also change the diagrams and the tables of this page.
 - Your pull request already runs with your changes.
+- GitHub runs [at most 20 jobs](https://docs.github.com/en/actions/reference/limits) at the same time, for all the pull requests together. In our runs, the jobs on Arm are a part of these 20. One run of `main.yml` already has more than twice as many, so each new job makes all the others wait. Add a step to a job that is short, or let the new job wait for a quick one, as `Leaks` does in `linux.yml`. Then it is behind the longer ones that were ready before it.
