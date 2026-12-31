@@ -110,7 +110,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `run --name NAME` | The name of the container | `-n NAME` | |
 | `run -it` | A terminal in the container | There is no `-t`. Without `-d`, a container always has the input of the command | |
 | `run -d -i` | Keeps the input open | The same | |
-| `ps` | Only the containers that run. `-a` shows all of them | Always all of them. There is no `-a` | |
+| `ps` | Only the containers that run. `-a` shows all of them | Always all of them. `-a` is possible, but changes nothing | |
 | `rm -f` | Kills the container first | There is no `-f` | `ocre kill`, then `ocre rm` |
 | `rmi` | Removes an image | `ocre image rm` | |
 | `tag` | Gives an image another name | `ocre image tag` | |

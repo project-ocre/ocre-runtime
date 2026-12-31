@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <getopt.h>
+
 #include <ocre/ocre.h>
 
 #include "../command.h"
@@ -14,9 +16,10 @@ static const char *const container_statuses[] = {"UNKNOWN", "CREATED", "RUNNING"
 
 static int usage(const struct ocre_shell_session *session)
 {
-	ocre_shell_message(session, "Usage: %s container ps [--porcelain] [CONTAINER]\n", session->name);
+	ocre_shell_message(session, "Usage: %s container ps [-a] [--porcelain] [CONTAINER]\n", session->name);
 	ocre_shell_message(session, "\nList containers in Ocre context.\n");
 	ocre_shell_message(session, "With '--porcelain', the output is for a program.\n");
+	ocre_shell_message(session, "'-a' and '--all' change nothing, because it always lists all of them.\n");
 	return -1;
 }
 
@@ -46,37 +49,53 @@ static void print_for_program(void *arg, const struct ocre_container_info *info)
 
 int ocre_shell_cmd_container_ps(const struct ocre_shell_session *session, int argc, char **argv)
 {
+	/* Many people type it, because Docker needs it for the ones that do not run */
+
+	static const struct option long_options[] = {
+		{"all", no_argument, NULL, 'a'},
+		{"porcelain", no_argument, NULL, 'p'},
+		{NULL, 0, NULL, 0},
+	};
+
 	/* The session is only const because the commands do not change it */
 
 	void *arg = (void *)session;
+	int opt;
 	struct ocre_error error;
-	bool porcelain = ocre_shell_take_porcelain(&argc, &argv);
+	bool porcelain = false;
+	struct ocre_shell_options given = {.index = 1};
 
-	switch (argc) {
-		case 1: {
-			if (!porcelain) {
-				header(session);
-			}
-
-			if (ocre_context_get_containers(session->context, NULL,
-							porcelain ? print_for_program : print_container, arg, &error)) {
-				return ocre_shell_fail(session, "list containers", &error);
-			}
-
-			return 0;
-		}
-		case 2: {
-			if (ocre_context_get_containers(session->context, argv[1],
-							porcelain ? print_for_program : print_only_container, arg,
-							&error)) {
-				return ocre_shell_fail(session, "get container", &error);
-			}
-
-			return 0;
-		}
-		default:
-			ocre_shell_message(session, "'%s container ps' requires at most one argument\n\n",
-					   session->name);
+	while ((opt = ocre_shell_next_option(&given, argc, argv, "+:a", long_options)) != -1) {
+		if (opt == 'p') {
+			porcelain = true;
+		} else if (opt != 'a') {
+			ocre_shell_invalid_option(session, &given, opt, argv, long_options);
 			return usage(session);
+		}
 	}
+
+	if (argc - given.index > 1) {
+		ocre_shell_message(session, "'%s container ps' requires at most one argument\n\n", session->name);
+		return usage(session);
+	}
+
+	if (given.index < argc) {
+		if (ocre_context_get_containers(session->context, argv[given.index],
+						porcelain ? print_for_program : print_only_container, arg, &error)) {
+			return ocre_shell_fail(session, "get container", &error);
+		}
+
+		return 0;
+	}
+
+	if (!porcelain) {
+		header(session);
+	}
+
+	if (ocre_context_get_containers(session->context, NULL, porcelain ? print_for_program : print_container, arg,
+					&error)) {
+		return ocre_shell_fail(session, "list containers", &error);
+	}
+
+	return 0;
 }

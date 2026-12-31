@@ -398,9 +398,13 @@ They are not the default, because they do not always arrive: inside `docker exec
 
 Lists containers in the Ocre context.
 
-Usage: `ocre container ps [--porcelain] [CONTAINER]`
+Usage: `ocre container ps [-a] [--porcelain] [CONTAINER]`
 
-When called without arguments, lists all containers. When called with a container ID, shows information for that specific container.
+When called without arguments, lists all containers, also the ones that do not run. When called with a container ID, shows information for that specific container.
+
+Options:
+
+- `-a`, `--all`: Changes nothing. It is only here because Docker and Podman need it to list all containers.
 
 The status is one of these:
 

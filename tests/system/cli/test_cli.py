@@ -716,6 +716,9 @@ class General(TestCase):
         self.assertEqual("0\n", self.ok("ocre container wait c"))
         self.assertEqual("hello\n", self.ok("ocre container logs c"))
         self.assertEqual(self.ok("ocre ps"), self.ok("ocre container ps"))
+        # As with Docker. Here, it changes nothing.
+        for options in ("-a", "--all", "-a --all"):
+            self.assertEqual(self.ok("ocre ps"), self.ok(f"ocre ps {options}"))
         self.assertEqual("c\n", self.ok("ocre container rm c"))
         self.assertEqual("c\n", self.ok(
             "ocre container run -d -n c cli wait"))
@@ -855,6 +858,8 @@ class General(TestCase):
             "ocre -v -v ps": "'-v' can be set only once",
             "ocre ps nothing": "Failed to get container: Container 'nothing' does not exist\n",
             "ocre ps a b": "requires at most one argument",
+            "ocre ps -x": "Invalid option '-x'",
+            "ocre ps -a nothing": "Failed to get container: Container 'nothing' does not exist\n",
             "ocre images a b": "requires at most one argument",
             "ocre image rm": "requires at least one argument",
             "ocre logs -x c": "Invalid option '-x'",
