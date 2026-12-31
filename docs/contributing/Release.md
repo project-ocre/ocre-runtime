@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This page is for the maintainers. It is how to make a new release of Ocre. A release is a tag in the repository, a page on GitHub with the changes and the [files](#the-files), and the [OCI image with Ocre](../using/OciImage.md).
 
-Workflows do most of the work, but a person decides when to release, and publishes it by signing the tag. The tag is the last step, so a release that fails leaves nothing behind.
+CI has already built the packages and the firmware, and has run all the tests, for the same commit. The workflows make the release from this, but a person decides when to release, and publishes it by signing the tag. The tag is the last step, so a release that fails leaves nothing behind.
 
 ## 1. Choose the version
 
@@ -48,7 +48,9 @@ CI cannot use real boards. So run the end-to-end tests with [the firmware for th
 
 ## 3. Start the workflow
 
-After the pull request is merged, open the workflow **Release** in the **Actions** tab, and select **Run workflow** on the branch `main`. Or use the command line:
+After the pull request is merged, wait until the [run of CI](GithubWorkflows.md) for the new commit of `main` has passed. This takes about 20 minutes. If another pull request was merged after it, wait for the run of that commit, because the release always uses the newest commit of `main`.
+
+Then open the workflow **Release** in the **Actions** tab, and select **Run workflow** on the branch `main`. Or use the command line:
 
 ```sh
 gh workflow run release.yml --ref main
@@ -57,14 +59,61 @@ gh workflow run release.yml --ref main
 It takes the version from `src/common/version.h`, and then:
 
 1. It checks that the version is new, and that the changelog is correct.
-2. It runs all the tests, as for a pull request. It also builds the [images of the Devcontainers](GithubWorkflows.md#images-of-the-devcontainers) again, because it was started by hand.
-3. After the tests, it creates the archive with the source code, and builds Ocre from it, in the same image.
-4. It creates the archives with the firmware, from what the tests have built.
+2. It looks for the run of `main.yml` that has tested exactly this commit, and downloads the packages and the firmware from it. The summary of the workflow run has a link to it.
+3. It creates the archive with the source code, and builds Ocre from it, in the [same image](GithubWorkflows.md#images-of-the-devcontainers) as the tests of that run.
+4. It creates the archives with the firmware, checks that no file is missing, and calculates the checksums.
 5. It creates a **draft** of the release with all the [files](#the-files). Only the people who can write to the repository can see it.
 
 If something fails, there is no draft and no tag. Fix it in `main`, and start the workflow again.
 
-To try the workflow, start it from another branch. It does the same, but does not check the version and does not create a draft. The images that it builds are only for this run.
+No test runs again, so this only takes a few minutes.
+
+### Which run it uses
+
+The packages and the firmware come from this run, so `scripts/ci_files.py` checks it first:
+
+| Check | Why |
+|-------|-----|
+| It is a run of `main.yml` in this repository, for this commit and this branch | The other ones have tested something else |
+| It was started by a push to `main`, or by hand | Only the maintainers can do this. A pull request can come from anybody, also from a fork where the branch has the name `main` and the same commit. So its files are never used |
+| It has finished, and everything has passed | After "Re-run failed jobs", this counts for the last attempt |
+| It has all the packages and all the firmware, and GitHub has not deleted them yet | Otherwise, a file would be missing in the release |
+| The checksum of each download is the one that was stored when CI uploaded it | A download can be damaged |
+| The [SBOM](Sbom.md) of each file has this commit, without changes | It is made during the build, so it shows what was really built |
+| At the end, nobody has started the run again | A file could be from a job that has not passed |
+
+If a job was repeated, there can be two artifacts with the same name. The newest one is from the attempt that has passed, so it uses this one. If there are several runs, it uses the newest one that is complete.
+
+### If there is no run for the commit
+
+Then the job `Files of CI` fails, and nothing is created. The summary of the workflow run tells the reason for each run that it has found:
+
+| Reason | What to do |
+|--------|------------|
+| The run has not finished | Wait for it |
+| The run has not passed | If it is a temporary problem, such as a download that failed, or if it was cancelled, use "Re-run failed jobs" in that run. Otherwise, correct the error in `main` |
+| There is none | Start a new run |
+| The files are not there anymore. GitHub deletes them after 45 days | Start a new run |
+
+This starts a new run, which tests and builds everything again:
+
+```sh
+gh workflow run main.yml --ref main
+```
+
+It uses the newest commit of `main`, and also builds the images of the Devcontainers again. When it has passed, start the workflow **Release** again.
+
+### Try the workflow
+
+Start it from another branch. It does the same, but does not check the version and does not create a draft. The branch needs the changes of [step 2](#2-prepare-it), because the changelog decides the names of the packages. It also needs its own run of CI, because the one of its pull request does not count:
+
+```sh
+gh workflow run main.yml --ref BRANCH
+# After it has passed
+gh workflow run release.yml --ref BRANCH
+```
+
+The files are in the artifact `release-files` of the workflow run.
 
 ## 4. Look at the draft
 
@@ -72,11 +121,11 @@ Open the draft in the **Releases** page of the repository. Read the text, and ch
 
 Do not select **Publish release**. This would create a tag without a signature. If you do not want this draft anymore, delete it.
 
-Also try one of the archives with the firmware on a board. It is the same firmware that the tests have built, but nobody has flashed it yet.
+Also try one of the archives with the firmware on a board. It is the same firmware as in the run of CI, but maybe nobody has flashed it yet.
 
 ## 5. Sign the tag
 
-The summary of the workflow run shows the commands for this. They have the commit that was tested, because `main` can have new commits in the meantime:
+The summary of the workflow run shows the commands for this. They have the commit that CI has tested, because `main` can have new commits in the meantime:
 
 ```sh
 git fetch origin
@@ -171,9 +220,11 @@ The same commit always gives the same archive. To create it on your computer, fr
 scripts/source_archive.sh /tmp/release
 ```
 
+The packages and the firmware are from the [run of CI](#which-run-it-uses) for the commit of the release. Only the archive with the source code, the archives around the firmware, and `SHA256SUMS` are made for the release.
+
 ## Test the scripts
 
-This tests the scripts of the release without GitHub, in a few seconds. It also tests the one for the [images of the Devcontainers](GithubWorkflows.md#images-of-the-devcontainers). CI does it too:
+This tests the scripts of the release without GitHub, in less than a minute. It also tests the one for the [images of the Devcontainers](GithubWorkflows.md#images-of-the-devcontainers). CI does it too:
 
 ```sh
 python3 tests/release/test_release.py

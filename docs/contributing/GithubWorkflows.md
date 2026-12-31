@@ -15,7 +15,6 @@ The CI builds and tests every change with [GitHub Actions](https://docs.github.c
 
 - For each pull request, when it is opened or opened again, when there is a new commit, and when a label is added.
 - For each push to `main`.
-- For each [release](Release.md), before its draft.
 - When somebody starts it from the "Actions" tab, or with `gh workflow run main.yml --ref <branch>`. This also builds the images of the Devcontainers again.
 
 A new commit in a pull request cancels the run of the previous one. On `main`, the next run waits instead, because the current one could have to build the [images of the Devcontainers](#images-of-the-devcontainers), and the next one would have to begin again. If more pushes arrive in the meantime, only the last one waits, and GitHub cancels the others. So not every commit of `main` has a run. A complete run takes about 20 minutes, if no other one is running.
@@ -42,11 +41,11 @@ flowchart LR
     zephyrsystests --> coverage
 ```
 
-Two more workflows are only for a [release](Release.md). Each one calls one of the workflows above:
+Two more workflows are only for a [release](Release.md). `release.yml` calls none of the workflows above. It takes the files of a run of `main.yml` that has already finished. `publish-release.yml` calls one:
 
 ```mermaid
 flowchart LR
-    release[release.yml] --> main[main.yml]
+    main[main.yml] -. files .-> release[release.yml]
     publish[publish-release.yml] --> image[oci-image.yml]
 ```
 
@@ -70,7 +69,7 @@ They are in `.github/workflows`:
 | `zephyr.yml` | Builds the `mini`, `demo` and `firmware` samples for `native_sim/native/64`, `b_u585i_iot02a`, `pico_plus2/rp2350b/m33_0/w` and `esp32s3_devkitc/esp32s3/procpu`. Runs `mini` and `demo` on `native_sim/native/64`, and [tests the `firmware` for it as the users get it](tests/EndToEndTests.md#the-firmware-for-the-users). Creates the [SBOM](Sbom.md) of `firmware` for the real boards, checks the licenses, and collects their texts |
 | `coverage.yml` | Puts together what `linux.yml`, `nuttx-systests.yml` and `zephyr-systests.yml` have measured, in one [coverage report](tests/CoverageReports.md). It fails if there is a [function without a test](tests/CoverageReports.md#all-functions-need-a-test) |
 | `zephyr-systests.yml` | System tests on `native_sim/native/64`, and on `mps2/an521/cpu0` in QEMU. Also runs the [end-to-end tests](tests/EndToEndTests.md) with the `firmware` sample on both, in the jobs with the name "Command Line". The ones on `native_sim` also measure the [coverage](tests/CoverageReports.md#nuttx-and-zephyr) |
-| `release.yml` | When somebody starts it from the "Actions" tab: checks the version, runs all of `main.yml`, and creates the draft of a [release](Release.md) with the packages, the firmware and the source code |
+| `release.yml` | When somebody starts it from the "Actions" tab: checks the version, takes the packages and the firmware from the run of `main.yml` that has tested this commit, and creates the draft of a [release](Release.md) with them and the source code. If there is no such run, it fails |
 | `publish-release.yml` | When a signed version tag is pushed: publishes the draft, and then the OCI image with `oci-image.yml`. Start it again from the tag if [the image fails](Release.md#if-the-oci-image-fails) |
 | `hardware-bu585.yml` | [Tests on a real board](../../tests_hw/README.md). **It is disabled** in `main.yml`, because the computer with the board is offline |
 
@@ -115,7 +114,7 @@ The runs of the two workflows for a release have these jobs:
 
 | Job | Workflow |
 |-----|----------|
-| `Check the version`, `Tests`, `Source code`, `Collect the files` and `Create the draft`. `Tests` is `main.yml`, so its checks are there with `Tests /` before their names | `release.yml` |
+| `Check the version`, `Files of CI`, `Source code`, `Collect the files` and `Create the draft` | `release.yml` |
 | `Publish`, and `OCI image` with the jobs of `oci-image.yml` | `publish-release.yml` |
 
 In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless, the leaks, the coverage and the static analysis. The first failure in a job hides the results of its next steps. For NuttX, there is one job for each board in `nuttx.yml`, which builds all the samples. In `nuttx-systests.yml`, the suites of the library are in one job, and the end-to-end tests in another one, because each of the two is a separate build of NuttX. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples. In `zephyr-systests.yml`, there are three for each board: two with several suites, and one for the end-to-end tests. The logs of `nuttx-systests.yml` and `zephyr-systests.yml` show the results so far after each suite, so the last ones are complete, unless GitHub has stopped the job. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
@@ -133,8 +132,10 @@ These artifacts are at the bottom of the page of the run:
 | `ocre-docs` | The documentation as a website. Open `index.html` |
 | `ocre-nuttx-<board>-<sample>` | The firmware of each sample. For `sim` and `qemu-armv7a`, there is only `firmware`. For `firmware` on a real board, also its SBOM and [all the licenses](Sbom.md#the-licenses-for-the-users-of-a-firmware) |
 | `ocre-zephyr-<board>-<sample>` | The firmware of each sample. For `firmware` on a real board, also its SBOM and all the licenses |
-| `release-files` | Only from `release.yml`: all the files of the release. `release-notes` and `release-source` are its text and the archive of the source code, for the other jobs of the same run |
+| `release-files` | Only from `release.yml`: all the files of the release. `release-notes`, `release-ci` and `release-source` are its text, the files from the run of `main.yml`, and the archive of the source code, for the other jobs of the same run |
 | `zephyr-workspace` | Zephyr and its modules, only for the other jobs of the same run. After 7 days, "Re-run failed jobs" does not find it anymore, so use "Re-run all jobs" |
+
+GitHub deletes them after some time. The setting of the repository is 45 days, and a few that only other jobs need have less. A [release](Release.md#if-there-is-no-run-for-the-commit) needs the packages and the firmware.
 
 `coverage.yml` also writes the summary of the coverage as a comment in the pull request, but not if the branch is in a fork. Click the comment to see the numbers of each file. It is also in the summary of the run.
 
@@ -162,7 +163,7 @@ Each one is built from these files:
 | There is none, on `main` | It builds the image, with the hash as its tag. So it does not matter if an earlier run was cancelled |
 | There is none, on another branch or in a pull request | It builds an image with the commit as its tag, and only this run uses it |
 
-If somebody starts the workflow by hand, it always builds the images again, for example to get newer packages. Their tag is the number of the run, such as `run-0123...`. A [release](Release.md) does the same. If the registry does not answer, the run fails.
+If somebody starts the workflow by hand, it always builds the images again, for example to get newer packages. Their tag is the number of the run, such as `run-0123...`. If the registry does not answer, the run fails.
 
 At the end of a run on `main`, if everything has passed, the job `Tags of the devcontainers` gives the images that somebody has built by hand the hash of their files. So from then on, all the runs use them. If a test fails, nothing changes for the others. An image that was missing already has its hash, also if a test fails: without it, the next run would have to build the same image again. The job also moves the tag `latest`, which is only for the people who use the images without the workflows. If this job fails, the run is still a success. Then use "Re-run failed jobs".
 
@@ -176,3 +177,4 @@ A pull request from a fork is not allowed to write to the registry, so a change 
 - If you add, rename or remove a workflow or a job, also change the diagrams and the tables of this page.
 - Your pull request already runs with your changes.
 - GitHub runs [at most 20 jobs](https://docs.github.com/en/actions/reference/limits) at the same time, for all the pull requests together. In our runs, the jobs on Arm are a part of these 20. One run of `main.yml` already has more than twice as many, so each new job makes all the others wait. Add a step to a job that is short, or let the new job wait for a quick one, as `Leaks` does in `linux.yml`. Then it is behind the longer ones that were ready before it.
+- A release gets its files from the artifacts of `main.yml`. If you change the name of one, or add a board, also change `scripts/ci_files.py`, or `scripts/firmware_archives.py` and `scripts/check_release_files.sh`. A test compares the names with the workflows.

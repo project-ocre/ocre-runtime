@@ -7,9 +7,11 @@
 """Test the scripts for a release, without GitHub. Check docs/contributing/Release.md."""
 
 import hashlib
+import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from ci_files import ARTIFACTS  # noqa: E402
 from firmware_archives import FIRMWARES  # noqa: E402
 
 VERSION = "1.2.3"
@@ -82,10 +85,10 @@ class Test(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data)
 
-    def run_script(self, name, *arguments, message=None, fails=True):
+    def run_script(self, name, *arguments, message=None, fails=True, stderr=subprocess.STDOUT):
         """The output of a script of this repository, which has to have the message"""
         result = subprocess.run([self.source / "scripts" / name, *arguments], env=self.environment, text=True,
-                                cwd=self.source, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                cwd=self.source, stdout=subprocess.PIPE, stderr=stderr)
         self.assertEqual(bool(message) and fails,
                          result.returncode != 0, result.stdout)
         self.assertIn(message or "", result.stdout)
@@ -250,6 +253,267 @@ class PublishReleaseTest(Test):
         self.publish("There is no draft")
         self.releases(self.release(1), self.release(2))
         self.publish("There is more than one release or draft")
+
+
+# It gives the file "PATH.answer". A list can have several pages, "PATH.PAGE.answer".
+GH_FILES = """#!/bin/sh
+[ $# -eq 2 ] && [ "$1" = api ] || exit 9
+echo "$2" >> "$FAKE/calls"
+FILE="$FAKE/${2%%[?]*}"
+PAGE="${2##*[?&]page=}"
+[ ! -f "$FILE.$PAGE.answer" ] || FILE="$FILE.$PAGE"
+[ -f "$FILE.answer" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+exec cat "$FILE.answer"
+"""
+
+
+class CiFilesTest(Test):
+    """scripts/ci_files.py, which decides what is in a release"""
+
+    COMMIT = "c" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.root / "bin/gh", GH_FILES)
+        (self.root / "bin/gh").chmod(0o755)
+        self.github = self.root / "github"
+        self.summary = self.root / "summary.md"
+        self.output = self.root / "ci"
+        self.environment.update(PATH=f"{self.root}/bin:{os.environ['PATH']}", FAKE=str(self.github),
+                                GITHUB_SHA=self.COMMIT, GITHUB_REF_NAME="main",
+                                GITHUB_STEP_SUMMARY=str(self.summary))
+        self.runs(self.run_of_ci(1))
+        self.artifacts(1)
+
+    def file(self, path):
+        return self.github / f"repos/somebody/ocre/actions/{path}.answer"
+
+    def answer(self, path, data):
+        path = self.file(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if isinstance(data, bytes)
+                         else json.dumps(data).encode())
+
+    def run_of_ci(self, identifier, **values):
+        return {"id": identifier, "path": ".github/workflows/main.yml", "head_sha": self.COMMIT, "event": "push",
+                "head_branch": "main", "repository": {"full_name": "somebody/ocre"},
+                "head_repository": {"full_name": "somebody/ocre"}, "status": "completed", "conclusion": "success",
+                "run_attempt": 1, "html_url": f"https://example.com/{identifier}", **values}
+
+    def runs(self, *runs):
+        self.answer("workflows/main.yml/runs",
+                    {"total_count": len(runs), "workflow_runs": runs})
+        for run in runs:
+            self.answer(f"runs/{run['id']}", run)
+
+    def artifact(self, identifier, name, sources=(None, None), text="", **values):
+        """The archive has two SBOMs, and the text to know which one it is"""
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("text", text)
+            for index, source in enumerate(sources, 1):
+                archive.writestr(f"{index}.spdx.json", json.dumps({"packages": [
+                    {"name": "ocre"}, {"name": "ocre", "sourceInfo": source or f"Commit {self.COMMIT}"}]}))
+        self.answer(f"artifacts/{identifier}/zip", data.getvalue())
+        return {"id": identifier, "name": name, "expired": False, "created_at": "2027-01-15T19:10:00Z",
+                "digest": f"sha256:{hashlib.sha256(data.getvalue()).hexdigest()}", **values}
+
+    def artifacts(self, run, *others, changed=ARTIFACTS[0], **changes):
+        """All the ones of a run. "changes" is for one of them."""
+        artifacts = [self.artifact(100 * run + index, name, text=f"run {run}", **(changes if name == changed else {}))
+                     for index, name in enumerate(ARTIFACTS)]
+        artifacts += [*others,
+                      {"id": 1, "name": "zephyr-workspace", "expired": True, "created_at": "2027-01-15T19:00:00Z"}]
+        self.answer(f"runs/{run}/artifacts",
+                    {"total_count": len(artifacts), "artifacts": artifacts})
+        return artifacts
+
+    def start(self, **arguments):
+        shutil.rmtree(self.output, ignore_errors=True)
+        self.summary.unlink(missing_ok=True)
+        return self.run_script("ci_files.py", self.output, **arguments)
+
+    def get(self, run=1, event="push"):
+        # Everything in this output goes to $GITHUB_OUTPUT
+        self.assertEqual(f"run={run}\nevent={event}\n",
+                         self.start(stderr=subprocess.DEVNULL))
+        self.assertFalse(self.summary.exists())
+        for name in ARTIFACTS:
+            self.assertEqual({"text", "1.spdx.json", "2.spdx.json"}, {
+                path.name for path in (self.output / name).iterdir()})
+
+    def refuse(self, message, *others):
+        output = self.start(message=message)
+        self.assertNotIn("run=", output)
+        summary = self.summary.read_text()
+        self.assertIn("There is no draft", summary)
+        for text in others:
+            self.assertIn(text, output)
+
+    def text(self, name=ARTIFACTS[0]):
+        return (self.output / name / "text").read_text()
+
+    def test_names(self):
+        """An artifact with another name would only be noticed when there is a release"""
+        self.assertEqual(9, len(set(ARTIFACTS)))
+        workflows = ROOT / ".github/workflows"
+        for firmware in FIRMWARES:
+            text = (workflows / f"{firmware.system}.yml").read_text()
+            boards = [line.strip()[2:].replace("/", "_")
+                      for line in text.splitlines() if line.strip().startswith("- ")]
+            self.assertIn(firmware.board, boards)
+            self.assertRegex(
+                text, rf"name: ocre-{firmware.system}-\$.*-firmware\n")
+        text = (workflows / "packages.yml").read_text()
+        self.assertIn(
+            "name: ocre-packages-${{ matrix.format }}-${{ matrix.architecture }}\n", text)
+        formats, architectures = (re.search(rf"\n +{name}:\n((?: +- \w+\n)+)", text)[1].split()[1::2]
+                                  for name in ("format", "architecture"))
+        self.assertEqual({f"ocre-packages-{package}-{architecture}"
+                          for package in formats for architecture in architectures},
+                         {name for name in ARTIFACTS if name.startswith("ocre-packages-")})
+
+    def test_get(self):
+        self.get()
+        self.assertEqual("run 1", self.text())
+        self.assertIn(f"head_sha={self.COMMIT}&",
+                      (self.github / "calls").read_text())
+
+    def test_old_files(self):
+        """They could be from another commit"""
+        self.output.mkdir()
+        self.run_script("ci_files.py", self.output, message="File exists")
+
+    def test_no_run(self):
+        self.runs()
+        self.refuse("There is none.", "gh workflow run main.yml --ref main")
+
+    def test_not_ours(self):
+        """Each one of these alone is enough"""
+        fork = {"full_name": "attacker/ocre"}
+        for values in ({"head_sha": "d" * 40}, {"event": "pull_request"}, {"event": "schedule"},
+                       {"head_repository": fork}, {"repository": fork},
+                       {"head_repository": None}, {"head_branch": None},
+                       {"head_branch": "other"},
+                       {"path": ".github/workflows/other.yml"},
+                       # The branch "main" of a fork can have the same commit
+                       {"event": "pull_request", "head_repository": fork}):
+            with self.subTest(values):
+                self.runs(self.run_of_ci(1, **values))
+                self.refuse("There is none.",
+                            "Not for a release: https://example.com/1")
+                # It also does not hide a good one
+                self.runs(self.run_of_ci(9, **values), self.run_of_ci(1))
+                self.get()
+
+    def test_not_passed(self):
+        for conclusion in ("failure", "cancelled", "timed_out", "skipped", "neutral"):
+            with self.subTest(conclusion):
+                self.runs(self.run_of_ci(1, conclusion=conclusion))
+                self.refuse(
+                    f"https://example.com/1 has not passed: {conclusion}.")
+
+    def test_not_finished(self):
+        # GitHub keeps no conclusion of the earlier attempt
+        for status in ("queued", "in_progress"):
+            self.runs(self.run_of_ci(1, status=status,
+                      conclusion=None, run_attempt=2))
+            self.refuse("https://example.com/1 has not finished. Wait for it.")
+
+    def test_two_runs(self):
+        by_hand = {"event": "workflow_dispatch"}
+        self.artifacts(2)
+        self.runs(self.run_of_ci(1), self.run_of_ci(2, **by_hand))
+        self.get(2, "workflow_dispatch")
+        self.assertEqual("run 2", self.text())
+
+        # The other one is still good
+        for values in ({"conclusion": "failure"}, {"status": "in_progress", "conclusion": None}):
+            self.runs(self.run_of_ci(2, **by_hand, **values),
+                      self.run_of_ci(1))
+            self.get()
+            self.assertEqual("run 1", self.text())
+
+        self.runs(self.run_of_ci(1, conclusion="cancelled"),
+                  self.run_of_ci(2, conclusion="failure"))
+        self.refuse("https://example.com/1 has not passed",
+                    "https://example.com/2 has not passed")
+
+    def test_expired(self):
+        self.artifacts(1, expired=True)
+        self.refuse(
+            f"has passed, but GitHub has already deleted {ARTIFACTS[0]}.", "gh workflow run main.yml --ref main")
+
+        # Somebody has started another run for this
+        self.artifacts(2)
+        self.runs(self.run_of_ci(2), self.run_of_ci(1))
+        self.get(2)
+
+    def test_missing(self):
+        for index, name in enumerate(ARTIFACTS):
+            with self.subTest(name):
+                artifacts = self.artifacts(1)
+                del artifacts[index]
+                self.answer("runs/1/artifacts",
+                            {"total_count": len(artifacts), "artifacts": artifacts})
+                self.refuse(f"https://example.com/1 does not have {name}.")
+
+    def test_repeated_job(self):
+        """GitHub keeps the files of both attempts. The order of the IDs says nothing about the time"""
+        self.runs(self.run_of_ci(1, run_attempt=2))
+        for identifier in (50, 150):
+            with self.subTest(identifier):
+                self.artifacts(1, self.artifact(identifier, ARTIFACTS[0], text="failed", expired=True,
+                                                created_at="2027-01-15T19:04:05Z"))
+                self.get()
+                self.assertEqual("run 1", self.text())
+                self.artifacts(1, self.artifact(identifier, ARTIFACTS[0], text="second",
+                                                created_at="2027-01-15T19:11:15Z"))
+                self.get()
+                self.assertEqual("second", self.text())
+
+    def test_pages(self):
+        artifacts = self.artifacts(1)
+        for page, part in enumerate((artifacts[:4], artifacts[4:]), 1):
+            self.answer(f"runs/1/artifacts.{page}",
+                        {"total_count": len(artifacts), "artifacts": part})
+        self.get()
+
+    def test_repeated_in_the_meantime(self):
+        """After this script has looked at it"""
+        for values in ({"run_attempt": 2, "conclusion": None}, {"run_attempt": 2}, {"conclusion": "failure"}):
+            self.answer("runs/1", self.run_of_ci(1, **values))
+            self.refuse("Somebody has started https://example.com/1 again")
+
+    def test_other_content(self):
+        for digest in ("sha256:0", None):
+            self.artifacts(1, digest=digest)
+            self.refuse(f"{ARTIFACTS[0]} has the checksum sha256:")
+
+    def test_other_commit(self):
+        for name in (ARTIFACTS[0], ARTIFACTS[-1]):
+            for source in (f"Commit {'d' * 40}", f"Commit {self.COMMIT}, with changes"):
+                for sources in ((source, None), (None, source)):
+                    with self.subTest(name, sources=sources):
+                        self.artifacts(1, changed=name, sources=sources)
+                        self.refuse(f"and not from the commit {self.COMMIT}")
+            self.artifacts(1, changed=name, sources=())
+            self.refuse(f"There is no SBOM in {name}")
+
+    def test_github_does_not_answer(self):
+        for path in ("artifacts/104/zip", "workflows/main.yml/runs"):
+            self.file(path).unlink()
+            self.refuse("GitHub refused, or did not answer to",
+                        "Not Found (HTTP 404)")
+
+    def test_unexpected_answer(self):
+        for answer, reason in (({"message": "x"}, "KeyError: 'workflow_runs'"), (b"<html>", "JSONDecodeError: "),
+                               ({"total_count": 1, "workflow_runs": [self.run_of_ci(1, repository=None)]},
+                                "TypeError: ")):
+            with self.subTest(reason):
+                self.answer("workflows/main.yml/runs", answer)
+                self.refuse(
+                    f"An answer of GitHub, or a file, is not as expected: {reason}")
 
 
 @unittest.skipUnless(shutil.which("tar") and "GNU" in subprocess.run(
