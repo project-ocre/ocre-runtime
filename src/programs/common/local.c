@@ -887,28 +887,39 @@ static void stop_watching(int client, pthread_t thread)
 }
 
 /* Read the file, which can come from the user or from a server. If the user leaves, this process ends. */
-static int read_images(struct ocre_oci_load **load, const struct ocre_ipc_message *request, const int *fds, int client,
-		       struct ocre_error *error)
+static struct ocre_oci_load *read_images(const struct local *local, const struct ocre_ipc_message *request,
+					 const struct ocre_image_options *options, const int *fds, int client,
+					 struct ocre_error *error)
 {
 	pthread_t thread = 0;
 	const char *url = ocre_ipc_get(request, "url");
+	const char *name = ocre_ipc_get(request, "name");
 
 	if (url) {
-		return (client >= 0 && start_cancelling(fds, client, error)) ||
-				       ocre_image_download(load, url, fds[STDERR_FILENO], error)
-			       ? -1
-			       : 0;
+		return client >= 0 && start_cancelling(fds, client, error)
+			       ? NULL
+			       : ocre_image_download(local->workdir, name, options, url, fds[STDERR_FILENO], error);
 	}
 
-	if (start_watching(client, &thread, error)) {
-		return -1;
+	struct ocre_oci_load *load = ocre_image_load(local->workdir, name, options, NULL, error);
+
+	if (!load) {
+		return NULL;
 	}
 
-	const int rc = ocre_image_load_read(*load, fds[STDIN_FILENO], error);
+	int rc = start_watching(client, &thread, error);
 
-	stop_watching(client, thread);
+	if (!rc) {
+		rc = ocre_image_load_read(load, fds[STDIN_FILENO], error);
+		stop_watching(client, thread);
+	}
 
-	return rc;
+	if (rc) {
+		ocre_oci_load_destroy(load);
+		return NULL;
+	}
+
+	return load;
 }
 
 static int load_images(const struct local *local, const struct ocre_ipc_message *request, const int *fds, int client,
@@ -927,10 +938,9 @@ static int load_images(const struct local *local, const struct ocre_ipc_message 
 		return -1;
 	}
 
-	struct ocre_oci_load *load =
-		ocre_image_load(local->workdir, ocre_ipc_get(request, "name"), &options, NULL, error);
+	struct ocre_oci_load *load = read_images(local, request, &options, fds, client, error);
 
-	if (load && !read_images(&load, request, fds, client, error)) {
+	if (load) {
 		int images = lock_images(local, error);
 
 		if (images >= 0) {

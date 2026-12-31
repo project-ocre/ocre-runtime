@@ -34,10 +34,10 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
 		return -1;
 	}
 
-	struct ocre_oci_load *load =
-		ocre_image_load(ocre_context_get_working_directory(context), name, options, NULL, error);
+	struct ocre_oci_load *load = ocre_image_download(ocre_context_get_working_directory(context), name, options,
+							 url, messages_fd, error);
 
-	if (load && !ocre_image_download(&load, url, messages_fd, error)) {
+	if (load) {
 		ret = ocre_context_store_images(context, load, error);
 	}
 

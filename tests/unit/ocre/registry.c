@@ -11,6 +11,7 @@
 
 #define _GNU_SOURCE
 
+#include <dirent.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -83,6 +84,31 @@ int __wrap_ocre_platform_download(struct ocre_platform_downloads *downloads,
 	ocre_error_set(problem, OCRE_ERROR_FAILED, "too slow");
 
 	return OCRE_PLATFORM_DOWNLOAD_TOO_SLOW;
+}
+
+/* The hidden directory of a download is there only as long as it runs */
+static void assert_nothing_left(void)
+{
+	const struct dirent *entry;
+	DIR *directory = opendir(tmp_path("images"));
+
+	TEST_ASSERT_NOT_NULL(directory);
+
+	while ((entry = readdir(directory))) {
+		TEST_ASSERT_NULL_MESSAGE(strstr(entry->d_name, "load"), entry->d_name);
+	}
+
+	closedir(directory);
+}
+
+struct ocre_platform_downloads *__real_ocre_platform_downloads_open(struct ocre_error *problem);
+
+/* Before this, a signal ends the process at once, so there must be nothing to clean up */
+struct ocre_platform_downloads *__wrap_ocre_platform_downloads_open(struct ocre_error *problem)
+{
+	assert_nothing_left();
+
+	return __real_ocre_platform_downloads_open(problem);
 }
 
 /* Two threads change the logins: the second one comes when the first one is about to write. Then it has to wait, or it
