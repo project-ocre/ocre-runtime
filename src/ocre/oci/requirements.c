@@ -340,24 +340,43 @@ static int add_warning(struct check *check, const struct ocre_oci_need *need)
 	return add_line(&check->requirements->warnings, &line);
 }
 
-/* Tell if the option "ro" of the driver "bind" is there, which can also be "ro=". In a path, each ',' has a '\\' before
- * it. */
+/* Compare the text up to one of the delimiters with a word, without the '\\' that can be before each character. Returns
+ * the delimiter, or the end of the text. */
+static const char *compare_word(const char *text, const char *delimiters, const char *word, bool *same)
+{
+	*same = true;
+
+	while (*text && !strchr(delimiters, *text)) {
+		text += text[0] == '\\' && text[1] ? 1 : 0;
+		*same = *same && *word && *word == *text;
+		word += *same ? 1 : 0;
+		text++;
+	}
+
+	*same = *same && !*word;
+
+	return text;
+}
+
+/* Tell if the option "ro" of the driver "bind" is there, which can also be "ro=" */
 static bool has_option_ro(const char *driver)
 {
-	static const char option[] = ",ro";
+	bool same;
+	const char *text = compare_word(driver + 1, ",", "bind", &same);
 
-	if (strncmp(driver, "=bind,", strlen("=bind,"))) {
+	if (!same) {
 		return false;
 	}
 
-	for (const char *found = strstr(driver, option); found; found = strstr(found + 1, option)) {
-		const char *end = found + strlen(option);
+	while (*text) {
+		bool ignored;
 
-		end += *end == '=';
-
-		if (found[-1] != '\\' && (!*end || *end == ',')) {
+		text = compare_word(text + 1, "=,", "ro", &same);
+		if (same) {
 			return true;
 		}
+
+		text = *text == '=' ? compare_word(text, ",", "", &ignored) : text;
 	}
 
 	return false;
