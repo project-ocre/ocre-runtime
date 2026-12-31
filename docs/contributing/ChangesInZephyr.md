@@ -14,6 +14,7 @@ This page is for anyone who builds Ocre with Zephyr. It lists the corrections th
 | [130558](https://github.com/zephyrproject-rtos/zephyr/pull/130558) | The external RAM | In Zephyr after 4.5.1 |
 | [130575](https://github.com/zephyrproject-rtos/zephyr/pull/130575) | The board | Not in Zephyr yet |
 | [127967](https://github.com/zephyrproject-rtos/zephyr/pull/127967) | IPv6. Without it, the packets for a host that does not answer take all the buffers for sending | In Zephyr after 4.5.1 |
+| [122827](https://github.com/zephyrproject-rtos/zephyr/pull/122827) | Connections to some servers, such as the ones of GitHub. Without it, the board uses `127.0.0.1` as its own address for them, so nothing reaches the server, and `ocre pull` ends with "Connection refused" | In Zephyr after 4.5.1 |
 | Not proposed yet | The end of a TCP connection, if the other side has not acknowledged all the data. Without it, a container can wait for the end until the connection times out, and then gets an error | Not in Zephyr yet |
 | Not proposed yet | `poll()` and the end of a connection. Without it, a program can wait forever if the connection ends just before `poll()` begins to wait | Not in Zephyr yet |
 | Not proposed yet | UDP sockets that a program does not read. Without it, the packets for them take all the network buffers, and then nothing else can use the network. This adds the option `CONFIG_NET_SOCKETS_DGRAM_RX_SHARE` | Not in Zephyr yet |

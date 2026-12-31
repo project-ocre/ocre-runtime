@@ -10,7 +10,7 @@ manifest:
       # corrections for the network, timed waits and busy threads. Go back to github.com/zephyrproject-rtos with the
       # first release that has all of them.
       # Check docs/contributing/ChangesInZephyr.md.
-      revision: 16a3fc45e4b0b1b008ddb7ba0303fe092953ebc8
+      revision: 549ba845423a9c67c4b8f60cb0c9d5674a753518
       url: https://github.com/project-ocre/zephyr
       west-commands: scripts/west-commands.yml
       import:
