@@ -10,7 +10,7 @@
 # template in check_static_analysis.sh. The next ones show the source code and other places.
 
 /^cppcheck: / {
-    ours = $0 !~ /^cppcheck: [^:]*\/(wasm-micro-runtime|core_json|miniz|p256-m)\//
+    ours = $0 !~ /^cppcheck: [^:]*\/(wasm-micro-runtime|core_json|miniz)\//
 
     # These checks tell that cppcheck could not read a file
 

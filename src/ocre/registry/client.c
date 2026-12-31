@@ -1100,6 +1100,8 @@ int ocre_registry_get_image(struct ocre_registry *registry, struct ocre_oci_desc
 
 /* Signatures */
 
+#ifdef OCRE_PLATFORM_HAS_ECDSA
+
 /* The list that is made from the pages of a registry. It only has the signatures. */
 struct list {
 	char *text; /* NULL if there is none */
@@ -1278,6 +1280,8 @@ int ocre_registry_find_signatures(struct ocre_registry *registry, const uint8_t 
 
 	return ret;
 }
+
+#endif
 
 /* Get all of a part, if necessary with several requests */
 static int get_whole_part(struct ocre_registry *registry, struct server *server, const char *url, const char *accept,

@@ -97,3 +97,24 @@ target_link_libraries(OcrePlatformTls
     PRIVATE
     OpenSSL::SSL
 )
+
+# The signatures of the images. Separate, so that OcrePlatform alone does not need OpenSSL.
+add_library(OcrePlatformEcdsa)
+
+target_sources(OcrePlatformEcdsa
+    PRIVATE
+    ecdsa.c
+)
+
+target_include_directories(OcrePlatformEcdsa
+    PRIVATE
+    # Which types of keys there are
+    include
+)
+
+target_link_libraries(OcrePlatformEcdsa
+    PUBLIC
+    OcrePlatformBase
+    PRIVATE
+    OpenSSL::Crypto
+)

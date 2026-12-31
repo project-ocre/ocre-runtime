@@ -11,11 +11,9 @@ target_sources(OcreOci
     PRIVATE
     digest.c
     document.c
-    ecdsa.c
     files.c
     info.c
     json.c
-    keys.c
     layer.c
     load.c
     names.c
@@ -26,7 +24,6 @@ target_sources(OcreOci
     requirements.c
     save.c
     settings.c
-    signature.c
     store.c
     tar.c
     text.c
@@ -39,6 +36,21 @@ if(NOT CONFIG_OCRE OR CONFIG_OCRE_IMAGE_GZIP)
     target_sources(OcreOci PRIVATE ../../miniz/miniz_tinfl.c)
 endif()
 
+# The types of keys that can sign the images, also options
+if(NOT CONFIG_OCRE OR CONFIG_OCRE_SIGNATURE_P384)
+    list(APPEND SIGNATURE_TYPES P-384)
+endif()
+
+if(NOT CONFIG_OCRE OR CONFIG_OCRE_SIGNATURE_P521)
+    list(APPEND SIGNATURE_TYPES P-521)
+endif()
+
+list(JOIN SIGNATURE_TYPES " " SIGNATURE_TYPES)
+
+if(SIGNATURE_TYPES)
+    target_sources(OcreOci PRIVATE keys.c signature.c)
+endif()
+
 target_link_libraries(OcreOci
     PUBLIC
     # Its options, and the interface for the hash
@@ -47,6 +59,9 @@ target_link_libraries(OcreOci
     OcreUtil
     # Which driver serves a protocol. A firmware can be without virtual files.
     $<TARGET_NAME_IF_EXISTS:OcreVfs>
+    PRIVATE
+    # On Zephyr, this is a part of OcrePlatform
+    $<TARGET_NAME_IF_EXISTS:OcrePlatformEcdsa>
 )
 
 target_include_directories(OcreOci
@@ -66,11 +81,11 @@ if(OCRE_TRUST_FILES)
     endforeach()
 
     # With make, a file that is not in the list anymore changes nothing else
-    file(CONFIGURE OUTPUT trusted_keys.list CONTENT "${OCRE_TRUST_FILES}\n" @ONLY)
+    file(CONFIGURE OUTPUT trusted_keys.list CONTENT "${SIGNATURE_TYPES}\n${OCRE_TRUST_FILES}\n" @ONLY)
 
     add_custom_command(OUTPUT trusted_keys.inc
         COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/trusted_keys.py ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc
-            ${OCRE_TRUST_FILES}
+            "${SIGNATURE_TYPES}" ${OCRE_TRUST_FILES}
         DEPENDS ${CMAKE_CURRENT_LIST_DIR}/trusted_keys.py ${OCRE_TRUST_FILES}
             ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.list
         COMMENT "Generating the trusted keys"

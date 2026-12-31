@@ -144,6 +144,7 @@ ocre_add_unit_test(registry
 ocre_add_unit_test(images
     SOURCES images.c
     LIBRARIES OcreTestOci OcreTestLibrary
+    WRAP ocre_platform_ecdsa_verify
 )
 
 # These are not a part of the public interface

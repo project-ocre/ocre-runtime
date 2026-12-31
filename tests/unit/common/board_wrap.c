@@ -19,6 +19,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <ocre/platform/ecdsa.h>
 #include <ocre/platform/random.h>
 #include <ocre/platform/sha256.h>
 
@@ -28,6 +29,16 @@
  */
 
 #define FUNCTIONS(FUNCTION, CALL)                                                                                      \
+	FUNCTION(enum ocre_platform_ecdsa_result, ocre_platform_ecdsa_check_key,                                       \
+		 (enum ocre_platform_ecdsa_curve curve, const uint8_t *key), (curve, key))                             \
+	FUNCTION(int, ocre_platform_ecdsa_hash,                                                                        \
+		 (enum ocre_platform_ecdsa_curve curve, const void *start, size_t start_size, const void *data,        \
+		  size_t size, uint8_t *hash),                                                                         \
+		 (curve, start, start_size, data, size, hash))                                                         \
+	FUNCTION(enum ocre_platform_ecdsa_result, ocre_platform_ecdsa_verify,                                          \
+		 (enum ocre_platform_ecdsa_curve curve, const uint8_t *key, const uint8_t *signature,                  \
+		  const uint8_t *hash),                                                                                \
+		 (curve, key, signature, hash))                                                                        \
 	FUNCTION(int, ocre_platform_random_try, (void *buffer, size_t size, bool secure), (buffer, size, secure))      \
 	FUNCTION(struct ocre_platform_sha256 *, ocre_platform_sha256_create, (void), ())                               \
 	FUNCTION(int, ocre_platform_sha256_finish, (struct ocre_platform_sha256 * hash, uint8_t * result),             \

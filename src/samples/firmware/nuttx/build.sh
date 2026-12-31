@@ -248,15 +248,21 @@ fi
 # If somebody has disabled the downloads, https or SSH with -c, the options that it needs are not there
 
 remove_unless() {
-    if ! is_enabled "$1"; then
-        grep -vxFf "$HERE/$2" "$CONFIG" > "$CONFIG.new"
-        mv "$CONFIG.new" "$CONFIG"
-    fi
+    FILE="$1"
+    shift
+    for OPTION in "$@"; do
+        ! is_enabled "$OPTION" || return 0
+    done
+
+    grep -vxFf "$HERE/$FILE" "$CONFIG" > "$CONFIG.new"
+    mv "$CONFIG.new" "$CONFIG"
 }
 
-remove_unless CONFIG_NETUTILS_WEBCLIENT webclient.conf
-remove_unless CONFIG_OCRE_DOWNLOAD_HTTPS https.conf
-remove_unless CONFIG_NETUTILS_DROPBEAR ssh.conf
+remove_unless webclient.conf CONFIG_NETUTILS_WEBCLIENT
+# The signatures of the images and the remote control also need Mbed TLS
+remove_unless https.conf CONFIG_OCRE_DOWNLOAD_HTTPS CONFIG_OCRE_ONLY_SIGNED_IMAGES CONFIG_OCRE_SIGNATURE_P384 \
+    CONFIG_OCRE_SIGNATURE_P521 CONFIG_OCRE_REMOTE
+remove_unless ssh.conf CONFIG_NETUTILS_DROPBEAR
 
 add_options
 

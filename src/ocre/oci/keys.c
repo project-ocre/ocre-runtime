@@ -31,12 +31,39 @@ static bool keys_are_required;
 #define BEGIN	     "-----BEGIN PUBLIC KEY-----"
 #define END	     "-----END PUBLIC KEY-----"
 
-/* In base64, with the ends of the lines. A key of the right type has 124 characters. */
+/* In base64, without the ends of the lines. A key of the type P-521 has 212 characters. */
 #define MAX_KEY_TEXT 256
 
-/* What is before the two numbers of a public key: the type ECDSA, the curve P-256, and that both numbers are there */
-static const uint8_t header[] = {0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06,
-				 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04};
+/* The types that this build accepts, and the first one of them */
+#if defined(CONFIG_OCRE_SIGNATURE_P384) && defined(CONFIG_OCRE_SIGNATURE_P521)
+#define TYPES	   "P-384 or P-521"
+#define FIRST_TYPE "P-384"
+#elif defined(CONFIG_OCRE_SIGNATURE_P384)
+#define TYPES	   "P-384"
+#define FIRST_TYPE "P-384"
+#else
+#define TYPES	   "P-521"
+#define FIRST_TYPE "P-521"
+#endif
+
+/* What is before the point of a public key: the type ECDSA, the curve, and the size of the point */
+
+static const uint8_t header_p256[] = {0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+				      0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00};
+static const uint8_t header_p384[] = {0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
+				      0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00};
+static const uint8_t header_p521[] = {0x30, 0x81, 0x9b, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
+				      0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23, 0x03, 0x81, 0x86, 0x00};
+
+/* What a text can be */
+enum key_result {
+	KEY_RIGHT,
+	KEY_WRONG,
+	KEY_P256, /* A key of a type that is not accepted */
+	KEY_P384, /* This one and the next one are only the results if the firmware does not have them */
+	KEY_P521,
+	KEY_NO_MEMORY,
+};
 
 /* The build makes this file with trusted_keys.py. It has the text of all the keys, with a zero at the end. */
 
@@ -55,8 +82,54 @@ static int no_memory(struct ocre_error *error)
 	return -1;
 }
 
-/* Returns 1 if this is not a key of the right type */
-static int decode_key(const char *text, size_t size, uint8_t *point)
+static bool starts_with(const uint8_t *data, size_t size, const uint8_t *header, size_t header_size)
+{
+	return size > header_size && !memcmp(data, header, header_size);
+}
+
+/* The data is a key in the DER format */
+static enum key_result read_key(const uint8_t *data, size_t size, struct ocre_oci_key *key)
+{
+	size_t header_size = sizeof(header_p384);
+	enum key_result other = KEY_P384;
+
+	key->curve = OCRE_PLATFORM_ECDSA_P384;
+
+	if (starts_with(data, size, header_p256, sizeof(header_p256))) {
+		return KEY_P256;
+	}
+
+	if (starts_with(data, size, header_p521, sizeof(header_p521))) {
+		header_size = sizeof(header_p521);
+		other = KEY_P521;
+		key->curve = OCRE_PLATFORM_ECDSA_P521;
+	} else if (!starts_with(data, size, header_p384, sizeof(header_p384))) {
+		return KEY_WRONG;
+	}
+
+	const size_t number_size = ocre_platform_ecdsa_get_size(key->curve);
+
+	if (!number_size) {
+		return other;
+	}
+
+	if (size != header_size + 1 + 2 * number_size) {
+		return KEY_WRONG;
+	}
+
+	memcpy(key->point, data + header_size, size - header_size);
+
+	switch (ocre_platform_ecdsa_check_key(key->curve, key->point)) {
+		case OCRE_PLATFORM_ECDSA_RIGHT:
+			return KEY_RIGHT;
+		case OCRE_PLATFORM_ECDSA_WRONG:
+			return KEY_WRONG;
+		default:
+			return KEY_NO_MEMORY;
+	}
+}
+
+static enum key_result decode_key(const char *text, size_t size, struct ocre_oci_key *key)
 {
 	char packed[MAX_KEY_TEXT];
 	size_t count = 0;
@@ -67,7 +140,7 @@ static int decode_key(const char *text, size_t size, uint8_t *point)
 		}
 
 		if (count == sizeof(packed)) {
-			return 1;
+			return KEY_WRONG;
 		}
 
 		packed[count++] = text[i];
@@ -78,36 +151,61 @@ static int decode_key(const char *text, size_t size, uint8_t *point)
 	uint8_t *data = ocre_util_base64_decode(packed, count, &size);
 
 	if (!data) {
-		return errno == ENOMEM ? -1 : 1;
+		return errno == ENOMEM ? KEY_NO_MEMORY : KEY_WRONG;
 	}
 
-	const bool valid = size == sizeof(header) + OCRE_OCI_ECDSA_SIZE && !memcmp(data, header, sizeof(header)) &&
-			   ocre_oci_ecdsa_is_key(data + sizeof(header));
-
-	if (valid) {
-		memcpy(point, data + sizeof(header), OCRE_OCI_ECDSA_SIZE);
-	}
+	const enum key_result result = read_key(data, size, key);
 
 	free(data);
 
-	return valid ? 0 : 1;
+	return result;
+}
+
+static int explain(enum key_result result, const char *name, struct ocre_error *error)
+{
+	switch (result) {
+		case KEY_NO_MEMORY:
+			/* The library for the check can also have another problem, but it does not tell */
+
+			ocre_error_set(error, OCRE_ERROR_FAILED,
+				       "'%s' cannot be checked. Probably there is not enough memory", name);
+			return -1;
+		case KEY_WRONG:
+			ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' is not a public key of the type ECDSA " TYPES,
+				       name);
+			return -1;
+		default:
+			ocre_error_set(error, OCRE_ERROR_FAILED,
+				       "'%s' is a key of the type ECDSA %s, which this Ocre does not accept. Use one "
+				       "of the type " TYPES
+				       ": openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:" FIRST_TYPE
+				       " -pkeyopt ec_param_enc:named_curve -aes256 -out release.key",
+				       name,
+				       result == KEY_P256   ? "P-256"
+				       : result == KEY_P384 ? "P-384"
+							    : "P-521");
+			return -1;
+	}
 }
 
 /* Add all the keys of a text. There must be one. */
 static int add_keys(struct ocre_oci_keys *keys, const char *name, const char *text, struct ocre_error *error)
 {
 	const char *next = strstr(text, "-----BEGIN ");
-	int rc = next ? 0 : 1;
 
-	for (; !rc && next; next = strstr(next, "-----BEGIN ")) {
-		struct ocre_oci_key key;
+	if (!next) {
+		return explain(KEY_WRONG, name, error);
+	}
+
+	for (; next; next = strstr(next, "-----BEGIN ")) {
+		struct ocre_oci_key key = {0};
 		const char *start = next + strlen(BEGIN);
 		const char *end = strncmp(next, BEGIN, strlen(BEGIN)) ? NULL : strstr(start, END);
 
-		rc = end ? decode_key(start, (size_t)(end - start), key.point) : 1;
+		const enum key_result result = end ? decode_key(start, (size_t)(end - start), &key) : KEY_WRONG;
 
-		if (rc) {
-			break;
+		if (result != KEY_RIGHT) {
+			return explain(result, name, error);
 		}
 
 		struct ocre_oci_key *all = realloc(keys->keys, (keys->count + 1) * sizeof(*all));
@@ -127,13 +225,7 @@ static int add_keys(struct ocre_oci_keys *keys, const char *name, const char *te
 		next = end;
 	}
 
-	if (rc > 0) {
-		ocre_error_set(error, OCRE_ERROR_FAILED, "'%s' is not a public key of the type ECDSA P-256", name);
-	} else if (rc) {
-		no_memory(error);
-	}
-
-	return rc ? -1 : 0;
+	return 0;
 }
 
 static int add_file(struct ocre_oci_keys *keys, const char *dir, const char *name, struct ocre_error *error)

@@ -183,14 +183,23 @@ static void send_part(struct fake_registry *registry, const char *hex, bool is_b
 	}
 }
 
-/* The digest of the only image in index.json */
+/* The digest of the only image in index.json. A signature can come before it, but only the image has a name. */
 static const char *get_root(const struct fake_registry *registry)
 {
+	static const char start[] = "\"sha256:";
 	size_t size;
 	const char *index = find(registry, "index.json", &size);
-	const char *digest = memmem(index, size, "\"sha256:", strlen("\"sha256:"));
+	const char *end = index + size;
+	const char *name = memmem(index, size, "image.ref.name", strlen("image.ref.name"));
+	const char *digest = memmem(index, size, start, strlen(start));
+	const char *next = digest;
 
-	return digest + strlen("\"sha256:");
+	while (next && name && next < name) {
+		digest = next++;
+		next = memmem(next, (size_t)(end - next), start, strlen(start));
+	}
+
+	return digest + strlen(start);
 }
 
 /* index.json has the signatures. The image is there too, but nobody has to care. */

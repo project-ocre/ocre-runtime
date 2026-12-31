@@ -101,6 +101,14 @@ elseif(CONFIG_OCRE_REMOTE)
     )
 endif()
 
+# The signatures of the images
+if(CONFIG_OCRE_SIGNATURE_P384 OR CONFIG_OCRE_SIGNATURE_P521)
+    target_sources(OcrePlatform
+        PRIVATE
+        ecdsa.c
+    )
+endif()
+
 # Separate, because it needs the HTTP client of Zephyr
 if(CONFIG_OCRE_DOWNLOAD)
     add_library(OcrePlatformDownload)

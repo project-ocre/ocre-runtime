@@ -8,4 +8,8 @@
 zephyr_library()
 zephyr_library_sources(memory.c only_signed.c)
 zephyr_library_sources_ifdef(CONFIG_DNS_RESOLVER name_server.c)
-zephyr_library_include_directories(../../../../src/ocre)
+zephyr_library_include_directories(
+    ../../../../src/ocre
+    ../../../../src/platform/include
+    ../../../../src/platform/zephyr/include
+)

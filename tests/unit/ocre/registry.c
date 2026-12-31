@@ -44,7 +44,7 @@
 #define MANIFEST   "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"
 
 /* The signature in signed.tar.gz */
-#define BUNDLE	   "6286"
+#define BUNDLE	   "94fe"
 
 static int port;
 static struct bytes tar;
@@ -761,7 +761,7 @@ static void test_lost_documents(void)
 		   "/v2/user/hello/referrers/3834\n"
 		   "/v2/user/hello/referrers/3834\n"
 		   "/v2/user/hello/referrers/3834\n"
-		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/manifests/e359\n"
 		   "/v2/user/hello/blobs/" BUNDLE "\n"
 		   "/v2/user/hello/blobs/a67f\n");
 	TEST_ASSERT_EQUAL_INT(4, pauses);
@@ -1036,7 +1036,7 @@ static void test_signature(void)
 	assert_log("/v2/user/hello/manifests/1.0\n"
 		   "/v2/user/hello/blobs/8ef1\n"
 		   "/v2/user/hello/referrers/3834\n"
-		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/manifests/e359\n"
 		   "/v2/user/hello/blobs/" BUNDLE "\n"
 		   "/v2/user/hello/blobs/a67f\n");
 
@@ -1056,7 +1056,7 @@ static void test_signature_of_old_registry(void)
 		   "/v2/user/hello/blobs/8ef1\n"
 		   "/v2/user/hello/referrers/3834\n"
 		   "/v2/user/hello/manifests/tag-3834\n"
-		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/manifests/e359\n"
 		   "/v2/user/hello/blobs/" BUNDLE "\n"
 		   "/v2/user/hello/blobs/a67f\n");
 }
@@ -1119,7 +1119,7 @@ static void test_signature_only_has_tag(void)
 		   "/v2/user/hello/blobs/8ef1\n"
 		   "/v2/user/hello/referrers/3834\n"
 		   "/v2/user/hello/manifests/tag-3834\n"
-		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/manifests/e359\n"
 		   "/v2/user/hello/blobs/" BUNDLE "\n"
 		   "/v2/user/hello/blobs/a67f\n");
 }
@@ -1134,7 +1134,7 @@ static void test_wrong_signature(void)
 	/* It is not possible to know if it is signed */
 
 	use_signed_image("trusted.pem");
-	registry.missing = "a6b6";
+	registry.missing = "e359";
 	ASSERT_REFUSED("The registry has no image for this name anymore", name);
 	registry.missing = NULL;
 	registry.damaged = BUNDLE;
@@ -1161,7 +1161,7 @@ static void test_later_signature(void)
 	ASSERT_PULLED(name);
 	assert_log("/v2/user/hello/manifests/1.0\n"
 		   "/v2/user/hello/referrers/3834\n"
-		   "/v2/user/hello/manifests/a6b6\n"
+		   "/v2/user/hello/manifests/e359\n"
 		   "/v2/user/hello/blobs/" BUNDLE "\n");
 	TEST_ASSERT_NOT_NULL(create());
 	TEST_ASSERT_EQUAL_INT(
@@ -1278,7 +1278,7 @@ static void test_signature_not_required(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_image(context, name, NULL));
 		use_signed_image(i == 2 ? "other.pem" : "trusted.pem");
 		ocre_oci_keys_require(false);
-		registry.missing = i == 0 ? "a6b6" : NULL;
+		registry.missing = i == 0 ? "e359" : NULL;
 		registry.damaged = i == 1 ? BUNDLE : NULL;
 		ASSERT_PULLED(name);
 		TEST_ASSERT_NOT_NULL_MESSAGE(create(), error.text);

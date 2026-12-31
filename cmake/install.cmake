@@ -12,6 +12,7 @@ include(GNUInstallDirs)
 # with it. The runtime engine installs itself. tests/system/posix builds a program with the result.
 install(
     TARGETS OcreCore OcreOci OcreRuntimeWamr OcreVfs OcreUtil OcrePlatform OcreCommon OcrePull OcrePlatformDownload
+        OcrePlatformEcdsa
     DESTINATION lib
 )
 
@@ -73,7 +74,6 @@ ocre_add_license("cloudabi-utils"
 ocre_add_license("sha256" ${OCRE_SOURCE_DIR}/src/ocre/sha256/LICENSE)
 ocre_add_license("coreJSON" ${OCRE_SOURCE_DIR}/src/core_json/LICENSE)
 ocre_add_license("miniz" ${OCRE_SOURCE_DIR}/src/miniz/LICENSE)
-ocre_add_license("p256-m" ${OCRE_SOURCE_DIR}/src/p256-m/apache-2.0.txt)
 
 # The build of the runtime engine downloads this one, but not for all the processors
 include(FetchContent)

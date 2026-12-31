@@ -15,7 +15,6 @@
 #include <unity.h>
 
 #include "oci/digest.h"
-#include "oci/ecdsa.h"
 #include "oci/keys.h"
 #include "oci/signature.h"
 #include "util/base64.h"
@@ -25,12 +24,59 @@
 #include "files.h"
 #include "oci_fixture.h"
 
-#define IMAGE "sha256:383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"
+#define IMAGE	  "sha256:383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"
+
+#define WRONG_KEY "is not a public key of the type ECDSA P-384 or P-521"
 
 static struct bytes lines;
 static struct ocre_oci_keys keys;
 static struct ocre_oci_signatures signatures;
 static uint8_t digest[OCRE_OCI_DIGEST_SIZE];
+
+/* The library for the check can have too little memory too. This is the number of the call that fails, or 0. */
+static int failing_call;
+
+static bool library_fails(void)
+{
+	return failing_call && !--failing_call;
+}
+
+enum ocre_platform_ecdsa_result __real_ocre_platform_ecdsa_check_key(enum ocre_platform_ecdsa_curve curve,
+								     const uint8_t *key);
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_check_key(enum ocre_platform_ecdsa_curve curve,
+								     const uint8_t *key);
+
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_check_key(enum ocre_platform_ecdsa_curve curve,
+								     const uint8_t *key)
+{
+	return library_fails() ? OCRE_PLATFORM_ECDSA_NOT_CHECKED : __real_ocre_platform_ecdsa_check_key(curve, key);
+}
+
+int __real_ocre_platform_ecdsa_hash(enum ocre_platform_ecdsa_curve curve, const void *start, size_t start_size,
+				    const void *data, size_t size, uint8_t *hash);
+int __wrap_ocre_platform_ecdsa_hash(enum ocre_platform_ecdsa_curve curve, const void *start, size_t start_size,
+				    const void *data, size_t size, uint8_t *hash);
+
+int __wrap_ocre_platform_ecdsa_hash(enum ocre_platform_ecdsa_curve curve, const void *start, size_t start_size,
+				    const void *data, size_t size, uint8_t *hash)
+{
+	return library_fails() ? -1 : __real_ocre_platform_ecdsa_hash(curve, start, start_size, data, size, hash);
+}
+
+enum ocre_platform_ecdsa_result __real_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash);
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash);
+
+enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_platform_ecdsa_curve curve,
+								  const uint8_t *key, const uint8_t *signature,
+								  const uint8_t *hash)
+{
+	return library_fails() ? OCRE_PLATFORM_ECDSA_NOT_CHECKED
+			       : __real_ocre_platform_ecdsa_verify(curve, key, signature, hash);
+}
 
 void setUp(void)
 {
@@ -43,6 +89,7 @@ void setUp(void)
 void tearDown(void)
 {
 	fail_alloc_stop();
+	failing_call = 0;
 	ocre_oci_keys_free(&keys);
 	ocre_oci_signatures_free(&signatures);
 	bytes_free(&lines);
@@ -168,8 +215,7 @@ static void test_names_of_keys(void)
 		TEST_ASSERT_TRUE_MESSAGE(has_key(path), names[i]);
 
 		tmp_write(path, "x", 1);
-		snprintf(message, sizeof(message), "'%s/%s' is not a public key of the type ECDSA P-256", tmp_dir,
-			 path);
+		snprintf(message, sizeof(message), "'%s/%s' " WRONG_KEY, tmp_dir, path);
 		ASSERT_FAILS(message, read_keys());
 		snprintf(message, sizeof(message), "%s/%s", tmp_dir, path);
 		TEST_ASSERT_EQUAL_INT(0, remove(message));
@@ -186,16 +232,32 @@ static void test_wrong_keys(void)
 		"-----BEGIN PUBLIC KEY-----\nMFkw\n-----END PUBLIC KEY-----\n",
 		"-----BEGIN PUBLIC KEY-----\nMFk?\n-----END PUBLIC KEY-----\n",
 		"-----BEGIN EC PRIVATE KEY-----\nMFkw\n-----END EC PRIVATE KEY-----\n",
-		/* The curve P-384 */
-		"-----BEGIN PUBLIC KEY-----\n"
-		"MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEqsdBVVOYVRYN9pLYVYBFvXGkLgsBXTuO\n"
-		"mgfVGFZvNMSTGPRbBeGHkFQdMNEJLKr0wXGqFOYpoqr1Lqs8FgCDPKNUFiVOAhKZ\n"
-		"-----END PUBLIC KEY-----\n",
-		/* The right type, but not a point of the curve */
-		"-----BEGIN PUBLIC KEY-----\n"
-		"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
-		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n"
-		"-----END PUBLIC KEY-----\n",
+#define KEY(text) "-----BEGIN PUBLIC KEY-----\n" text "\n-----END PUBLIC KEY-----\n"
+		/* Ed25519, and the curves secp256k1 and brainpoolP384r1 */
+		KEY("MCowBQYDK2VwAyEA86OS7iBRdVsDALoi81kLDk7biHvDH6SxgLr6hG2qCyI="),
+		KEY("MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEOpoC3n29bRhH/aL414fLd2im9BmrpnSB5E30a/m9hpdSo6bMlU9tRcS1EiL1HxuU"
+		    "VYgU3smiXcXgflylvEye+Q=="),
+		KEY("MHowFAYHKoZIzj0CAQYJKyQDAwIIAQELA2IABBsAh0a/dvFIYgHtlMNhzXPMVbSG1DTDXpZoQj2O52Z10nIseiSZ4FZaISAC"
+		    "Hd+9OEvjwx3FTpA2MjRowyZU0Vm1QyPRI8OV1/hkcZ+2pFifTKgMSibck/N4EaZvmJrzDQ=="),
+		/* P-384 with only the number X */
+		KEY("MEYwEAYHKoZIzj0CAQYFK4EEACIDMgADaO19+11g/GrDgJlBwYbtySlp0u1KKXPNTIyeaZ7HxND3BCt7oa1ZXp1JO9giB2Bf"),
+	/* The keys of the tests, with only zeros as the point, with one more byte, and with one less */
+#define START_384 "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE"
+#define POINT_384                                                                                                      \
+	"wleEGAy4dh5EBgS4yLx5pTEdlLSQgcvWrU76PsFSHTSGM0jJmaguL0wlqXpyZzRQiamXf7Zb0X8MDiKsC0pKmew3HTuN9s/SfbCKJ4RFTSxU" \
+	"gR9TQT/eONDdx3B8oc"
+		KEY(START_384 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+			      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+		KEY(START_384 POINT_384 "aeAA=="),
+		KEY(START_384 POINT_384 "Y="),
+#define START_521 "MIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQA"
+#define POINT_521                                                                                                      \
+	"gvnxC1GT1z+2qSjIVezdcCUsTcgVGnlxkhabRoF4odThCqg0GMClxUp8iZ/uFEc3UsPGvyytIcvuuazqyofd3N0A5ZlKdsMiMPv1QdcUswlK" \
+	"3d8lmMRtNm3u8J/Bss5QmG+Pin2Vg/Z3H6LerTHt7DJkq/wTr2GnVGkq9r7Mn1Uz3"
+		KEY(START_521 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+			      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+		KEY(START_521 POINT_521 "/YA"),
+		KEY(START_521 POINT_521 "w=="),
 	};
 
 	/* One mistake is enough, also if another key is right */
@@ -204,13 +266,25 @@ static void test_wrong_keys(void)
 
 	for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
 		tmp_write("trust/b.pem", texts[i], strlen(texts[i]));
-		ASSERT_FAILS("/trust/b.pem' is not a public key of the type ECDSA P-256", read_keys());
+		ASSERT_FAILS("/trust/b.pem' " WRONG_KEY, read_keys());
 		TEST_ASSERT_EQUAL_size_t(0, keys.count);
 	}
 
 	tmp_mkdir("trust/c.pem");
 	copy_key("other.pem", "trust/b.pem");
 	ASSERT_FAILS("/trust/c.pem' cannot be read: ", read_keys());
+}
+
+/* cosign makes keys of this type, so the message tells what to do */
+static void test_small_key(void)
+{
+	copy_key("trusted.pem", "trust/a.pem");
+	copy_key("small.pem", "trust/b.pem");
+	ASSERT_FAILS("/trust/b.pem' is a key of the type ECDSA P-256, which this Ocre does not accept. Use one of the "
+		     "type P-384 or P-521: openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 "
+		     "-pkeyopt ec_param_enc:named_curve -aes256 -out release.key",
+		     read_keys());
+	TEST_ASSERT_EQUAL_size_t(0, keys.count);
 }
 
 /* Signatures */
@@ -267,12 +341,15 @@ static void test_results(void)
 	} tests[] = {
 		{"right", OCRE_OCI_SIGNED},
 		{"several subjects", OCRE_OCI_SIGNED},
-		{"several signatures", OCRE_OCI_SIGNED},
 		{"other key", OCRE_OCI_SIGNED_BY_OTHERS},
+		{"small key", OCRE_OCI_SIGNED_BY_OTHERS},
 		{"other signature", OCRE_OCI_SIGNED_BY_OTHERS},
 		{"other type in the signature", OCRE_OCI_SIGNED_BY_OTHERS},
-		{"no signature", OCRE_OCI_SIGNED_BY_OTHERS},
-		{"too many signatures", OCRE_OCI_SIGNED_BY_OTHERS},
+		{"hash of a small key", OCRE_OCI_SIGNED_BY_OTHERS},
+		{"hash of a large key", OCRE_OCI_SIGNED_BY_OTHERS},
+		{"no signature", OCRE_OCI_NOT_SIGNED},
+		{"several signatures", OCRE_OCI_NOT_SIGNED},
+		{"other things and a signature", OCRE_OCI_NOT_SIGNED},
 		{"other image", OCRE_OCI_NOT_SIGNED},
 		{"other hash", OCRE_OCI_NOT_SIGNED},
 		{"no subject", OCRE_OCI_NOT_SIGNED},
@@ -371,41 +448,45 @@ static void test_stored(void)
 	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_signatures_read(tmp_dir, "trust", &signatures));
 }
 
-/* Every bit counts: the signature is in base64, so change what is below it */
-static void test_changed_signature(void)
+/* Every byte counts: the signature is in base64, so change what is below it. Only one bit of each, to save time. */
+static void check_changed_signature(const char *name)
 {
 	size_t size;
-	char *bundle = find_bundle("right");
+	char *bundle = find_bundle(name);
 	char *start = strstr(bundle, "\"sig\": \"") + strlen("\"sig\": \"");
 	const size_t text_size = strcspn(start, "\"");
 	uint8_t *data = ocre_util_base64_decode(start, text_size, &size);
 
 	TEST_ASSERT_NOT_NULL(data);
-	copy_key("trusted.pem", "trust/a.pem");
-	ASSERT_WORKS(read_keys());
 
 	for (size_t i = 0; i < size; i++) {
-		for (int bit = 0; bit < 8; bit++) {
-			char message[48];
+		char message[32];
 
-			data[i] ^= 1 << bit;
+		data[i] ^= 1 << i % 8;
 
-			char *text = ocre_util_base64_encode(data, size);
+		char *text = ocre_util_base64_encode(data, size);
 
-			data[i] ^= 1 << bit;
-			snprintf(message, sizeof(message), "byte %zu, bit %d", i, bit);
-			memcpy(start, text, text_size);
-			free(text);
-			ocre_oci_signatures_free(&signatures);
-			TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_add(&signatures, bundle, strlen(bundle)));
-			TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_OCI_SIGNED_BY_OTHERS,
-						      ocre_oci_signatures_check(&signatures, digest, &keys, NULL),
-						      message);
-		}
+		data[i] ^= 1 << i % 8;
+		snprintf(message, sizeof(message), "byte %zu", i);
+		memcpy(start, text, text_size);
+		free(text);
+		ocre_oci_signatures_free(&signatures);
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_add(&signatures, bundle, strlen(bundle)));
+		TEST_ASSERT_EQUAL_INT_MESSAGE(OCRE_OCI_SIGNED_BY_OTHERS,
+					      ocre_oci_signatures_check(&signatures, digest, &keys, NULL), message);
 	}
 
 	free(data);
 	free(bundle);
+}
+
+static void test_changed_signature(void)
+{
+	copy_key("trusted.pem", "trust/a.pem");
+	copy_key("other.pem", "trust/b.pem");
+	ASSERT_WORKS(read_keys());
+	check_changed_signature("right");
+	check_changed_signature("other key");
 }
 
 /* The form of the two numbers. One that is not exact is refused, because then a signature could be written in several
@@ -415,7 +496,7 @@ static void test_form_of_signature(void)
 {
 	static const struct {
 		uint8_t size;
-		uint8_t data[80];
+		uint8_t data[140];
 	} forms[] = {
 		{0, {0}},
 		{1, {0x30}},
@@ -431,11 +512,22 @@ static void test_form_of_signature(void)
 		{8, {0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01}},
 		{8, {0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x01}},
 		{8, {0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01}},
-		/* A number with 33 bytes that are not a zero and 32 others */
-		{40, {0x30, 0x26, 0x02, 0x21, 0x01, [37] = 0x02, 0x01, 0x01}},
+		/* Numbers with 32, 48, 49, 66 and 67 bytes */
+		{39, {0x30, 0x25, 0x02, 0x20, 0x01, [36] = 0x02, 0x01, 0x01}},
+		{55, {0x30, 0x35, 0x02, 0x30, 0x01, [52] = 0x02, 0x01, 0x01}},
+		{56, {0x30, 0x36, 0x02, 0x31, 0x01, [53] = 0x02, 0x01, 0x01}},
+		{73, {0x30, 0x47, 0x02, 0x42, 0x01, [70] = 0x02, 0x01, 0x01}},
+		{74, {0x30, 0x48, 0x02, 0x43, 0x01, [71] = 0x02, 0x01, 0x01}},
+		/* The long form of the size: right, for a short one, in two bytes, and cut off */
+		{139, {0x30, 0x81, 0x88, 0x02, 0x42, 0x01, [71] = 0x02, 0x42, 0x01}},
+		{9, {0x30, 0x81, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01}},
+		{140, {0x30, 0x82, 0x00, 0x88, 0x02, 0x42, 0x01, [72] = 0x02, 0x42, 0x01}},
+		{3, {0x30, 0x81, 0x88}},
+		{2, {0x30, 0x81}},
 	};
 
 	copy_key("trusted.pem", "trust/a.pem");
+	copy_key("other.pem", "trust/b.pem");
 	ASSERT_WORKS(read_keys());
 
 	for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
@@ -544,8 +636,39 @@ static void test_no_memory(void)
 	struct ocre_error error = {0};
 
 	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_signature_explain(OCRE_OCI_NOT_CHECKED, &error));
-	TEST_ASSERT_EQUAL_STRING("There is not enough memory", error.text);
+	TEST_ASSERT_EQUAL_STRING("The signature cannot be checked. Probably there is not enough memory", error.text);
 	ocre_error_clear(&error);
+}
+
+/* The same if only the library has too little, or fails for another reason */
+static void test_library_fails(void)
+{
+	copy_key("trusted.pem", "trust/a.pem");
+	copy_key("other.pem", "trust/b.pem");
+
+	for (int i = 1; i <= 2; i++) {
+		failing_call = i;
+		ASSERT_FAILS(".pem' cannot be checked. Probably there is not enough memory", read_keys());
+		TEST_ASSERT_EQUAL_INT(0, failing_call);
+		TEST_ASSERT_EQUAL_size_t(0, keys.count);
+	}
+
+	/* The first call makes the hash, and the second one checks the signature. It is also not known if a signature
+	 * is from somebody else.
+	 */
+
+	ASSERT_WORKS(read_keys());
+
+	for (int i = 1; i <= 2; i++) {
+		failing_call = i;
+		TEST_ASSERT_EQUAL_INT(OCRE_OCI_NOT_CHECKED, check("right"));
+		TEST_ASSERT_EQUAL_INT(0, failing_call);
+		failing_call = i;
+		TEST_ASSERT_EQUAL_INT(OCRE_OCI_NOT_CHECKED, check("other signature"));
+		TEST_ASSERT_EQUAL_INT(0, failing_call);
+	}
+
+	TEST_ASSERT_EQUAL_INT(OCRE_OCI_SIGNED, check("right"));
 }
 
 int main(void)
@@ -555,6 +678,7 @@ int main(void)
 	RUN_TEST(test_keys);
 	RUN_TEST(test_names_of_keys);
 	RUN_TEST(test_wrong_keys);
+	RUN_TEST(test_small_key);
 	RUN_TEST(test_results);
 	RUN_TEST(test_several);
 	RUN_TEST(test_stored);
@@ -562,5 +686,6 @@ int main(void)
 	RUN_TEST(test_form_of_signature);
 	RUN_TEST(test_manifest);
 	RUN_TEST(test_no_memory);
+	RUN_TEST(test_library_fails);
 	return UNITY_END();
 }

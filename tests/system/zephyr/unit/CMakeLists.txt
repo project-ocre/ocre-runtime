@@ -67,7 +67,8 @@ set(KEYS ${CMAKE_CURRENT_BINARY_DIR}/firmware_keys)
 set(KEY_FILES ${UNIT}/ocre/oci/data/trusted.pem ${UNIT}/ocre/oci/data/other.pem)
 file(MAKE_DIRECTORY ${KEYS})
 add_custom_command(OUTPUT ${KEYS}/trusted_keys.inc
-    COMMAND ${PYTHON_EXECUTABLE} ${OCRE_ROOT}/src/ocre/oci/trusted_keys.py ${KEYS}/trusted_keys.inc ${KEY_FILES}
+    COMMAND ${PYTHON_EXECUTABLE} ${OCRE_ROOT}/src/ocre/oci/trusted_keys.py ${KEYS}/trusted_keys.inc
+        "P-384 P-521" ${KEY_FILES}
     DEPENDS ${OCRE_ROOT}/src/ocre/oci/trusted_keys.py ${KEY_FILES}
     VERBATIM
 )

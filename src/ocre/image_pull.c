@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <ocre/ocre.h>
+#include <ocre/platform/ecdsa.h>
 
 #include "image.h"
 #include "image_pull.h"
@@ -56,6 +57,7 @@ static int fetch(void *arg, const struct ocre_oci_descriptor *part, int fd, stru
 	return 0;
 }
 
+#ifdef OCRE_PLATFORM_HAS_ECDSA
 static int find_signatures(void *arg, const uint8_t *digest, bool needed, size_t *next, char **text, size_t *size,
 			   struct ocre_error *error)
 {
@@ -63,6 +65,7 @@ static int find_signatures(void *arg, const uint8_t *digest, bool needed, size_t
 
 	return ocre_registry_find_signatures(pull->registry, digest, needed, next, text, size, error);
 }
+#endif
 
 static int parse_name(const char *name, struct ocre_oci_reference *reference, struct ocre_error *error)
 {
@@ -149,7 +152,13 @@ struct ocre_image_pull *ocre_image_pull_start(const char *workdir, const char *n
 		.arg = options ? options->arg : NULL,
 	};
 
-	const struct ocre_image_source source = {.fetch = fetch, .find_signatures = find_signatures, .arg = pull};
+	const struct ocre_image_source source = {
+		.fetch = fetch,
+#ifdef OCRE_PLATFORM_HAS_ECDSA
+		.find_signatures = find_signatures,
+#endif
+		.arg = pull,
+	};
 
 	if (ocre_registry_complete_name(pull->options.config_dir, name, &pull->full_name, error) < 0) {
 		free(pull);

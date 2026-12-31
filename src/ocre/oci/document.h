@@ -63,7 +63,7 @@ struct ocre_oci_descriptor {
 struct ocre_oci_index_entry {
 	struct ocre_oci_descriptor descriptor;
 	bool is_image;	   /**< false for a signature, or a record of the build */
-	bool is_signature; /**< Only if the index says it */
+	bool is_signature; /**< Only if the index says it, and if this build can check signatures */
 	char *platform;	   /**< NULL if the index does not say it */
 	char *name;	   /**< The name of the image, or only its tag. NULL without one. Only in index.json */
 };

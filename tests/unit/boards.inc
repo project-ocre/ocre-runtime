@@ -71,6 +71,7 @@ UNIT_TEST_DATA("tests/unit/ocre/oci/data/podman-gzip.tar.gz")
 UNIT_TEST_DATA("tests/unit/ocre/oci/data/podman.tar.gz")
 UNIT_TEST_DATA("tests/unit/ocre/oci/data/references.txt")
 UNIT_TEST_DATA("tests/unit/ocre/oci/data/signatures.txt")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/small.pem")
 UNIT_TEST_DATA("tests/unit/ocre/oci/data/trusted.pem")
 
 /* Functions that the linker replaces in the whole firmware, for all the tests: check fail_alloc.h and fake_runtime.c */
@@ -89,6 +90,9 @@ UNIT_TEST_WRAP(error, pthread_create)
 UNIT_TEST_WRAP(oci_layers, ocre_platform_sha256_create)
 UNIT_TEST_WRAP(oci_layers, ocre_platform_sha256_finish)
 UNIT_TEST_WRAP(oci_layers, ocre_platform_sha256_update)
+UNIT_TEST_WRAP(oci_signatures, ocre_platform_ecdsa_check_key)
+UNIT_TEST_WRAP(oci_signatures, ocre_platform_ecdsa_hash)
+UNIT_TEST_WRAP(oci_signatures, ocre_platform_ecdsa_verify)
 UNIT_TEST_WRAP(oci_store, readdir)
 UNIT_TEST_WRAP(vfs_random, ocre_platform_random_try)
 
@@ -130,7 +134,10 @@ UNIT_TEST_ONLY_LINUX(keep_containers)
 UNIT_TEST_ONLY_LINUX(library)
 UNIT_TEST_ONLY_LINUX(oci_load)
 UNIT_TEST_ONLY_LINUX(oci_save)
+UNIT_TEST_ONLY_LINUX(oci_only_p384)
+UNIT_TEST_ONLY_LINUX(oci_only_p521)
 UNIT_TEST_ONLY_LINUX(oci_without_gzip)
+UNIT_TEST_ONLY_LINUX(oci_without_signatures)
 UNIT_TEST_ONLY_LINUX(pull)
 UNIT_TEST_ONLY_LINUX(random_try_nuttx_arch)
 UNIT_TEST_ONLY_LINUX(random_try_nuttx_calculated)
@@ -182,6 +189,11 @@ UNIT_TEST_ONLY_LINUX(vfs_stream)
 /* It starts a process for each user, to see which daemons the client trusts. A board has no users. */
 
 UNIT_TEST_ONLY_LINUX(system_socket)
+
+/* It makes OpenSSL fail, which only Linux uses. The suite "lib" of the system tests checks the same signatures with the
+ * library of each board. */
+
+UNIT_TEST_ONLY_LINUX(oci_ecdsa)
 
 /* An alternative that no system uses */
 
