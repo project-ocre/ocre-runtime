@@ -781,6 +781,13 @@ static int poll_pipe(struct ocre_vfs_stream *stream, int64_t *timeout)
 		ocre_vfs_watch(stream->file, stream->write_fd, OCRE_VFS_WRITE, timeout);
 	}
 
+	/* The pipe is full, and the second side is not there. It can come and not read anything. The kernel does not
+	 * tell this, because the first side still has both ends. */
+
+	if (stream->first && !stream->joined && !(events & OCRE_VFS_WRITE) && *timeout > LONGEST_WAIT_NS) {
+		*timeout = LONGEST_WAIT_NS;
+	}
+
 	return events;
 }
 
