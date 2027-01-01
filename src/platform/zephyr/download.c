@@ -332,8 +332,7 @@ static int response_cb(struct http_response *rsp, enum http_final_call final_dat
 #ifdef CONFIG_OCRE_TLS_EXTERNAL_RAM
 /* The heap of the C library is in the internal RAM. If something else needs a part of it, such as the SSH server, there
  * is not enough for a large certificate, and Mbed TLS only tells that the certificate is not trusted. Zephyr has the
- * option CONFIG_MBEDTLS_ENABLE_HEAP to put it somewhere else, but this heap has no lock, and SSH and a download can use
- * it at the same time.
+ * option CONFIG_MBEDTLS_ENABLE_HEAP to put it somewhere else, but this heap is always reserved, and its size is fixed.
  */
 static void *allocate_external(size_t count, size_t size)
 {
