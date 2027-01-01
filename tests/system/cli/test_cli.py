@@ -525,12 +525,24 @@ TIMER_OPTIONS = ("The options are every=TIME with after=TIME, or once=TIME. "
                  "A time is a number that is not 0, with us, ms or s")
 
 
+def receive_bytes(client, size):
+    """What the other side sends can arrive in several parts"""
+    data = b""
+    while len(data) < size:
+        part = client.recv(4096)
+        if not part:
+            break
+        data += part
+    return data
+
+
 class TestCase(unittest.TestCase):
     maxDiff = None
     skipped = False
 
     def setUp(self):
         self.pulled = []
+        self.has_proxy = False
         self.addCleanup(self.clean)
         target.before_test()
 
@@ -542,6 +554,11 @@ class TestCase(unittest.TestCase):
         # Before the first clean-up, because in each of them this is true again
         self.failed = not self._outcome.success and not self.skipped
         return super().doCleanups()
+
+    def use_proxy(self):
+        """Until the end of this case. Then clean() removes it, when the terminal can be used again."""
+        self.has_proxy = True
+        target.use_proxy()
 
     def clean(self):
         count = len(Terminal.finished)
@@ -567,6 +584,8 @@ class TestCase(unittest.TestCase):
                     except AssertionError as e:
                         raise Ended(
                             "The terminal cannot be used anymore") from e
+            if self.has_proxy:
+                target.forget_proxy()
             for name in self.containers():
                 first.run(f"ocre kill {name}")
                 first.run(f"ocre rm {name}")
@@ -594,6 +613,16 @@ class TestCase(unittest.TestCase):
         global second
         if not second and target.has_two_terminals:
             second = target.open_terminal()
+
+    def restart_device(self):
+        global first, second
+        first, second = target.crash(first, second)
+        self.open_second()
+
+    def read_files_again(self):
+        """After this, Ocre has seen what the test has changed in its files"""
+        if not target.reads_files_again:
+            self.restart_device()
 
     @staticmethod
     def path_to_save():
@@ -979,7 +1008,7 @@ class Images(TestCase):
     @needs("has_proxy")
     @needs("has_network")
     def test_pull_with_proxy(self):
-        target.use_proxy()
+        self.use_proxy()
         self.addCleanup(server.redirections.clear)
         self.addCleanup(setattr, server, "expected_login", None)
         # This server does not exist, so only the proxy can answer. All the other downloads do not use it, because of
@@ -2182,7 +2211,7 @@ class Https(TestCase):
     @needs("has_proxy")
     def test_proxy(self):
         # The proxy only connects us to the server. It does not see what is in the image.
-        target.use_proxy()
+        self.use_proxy()
         self.addCleanup(server.redirections.clear)
         self.addCleanup(setattr, server, "expected_login", None)
         https = self.serve(self.trusted(
@@ -2373,46 +2402,61 @@ class Containers(TestCase):
             self.assertEqual(("", f"{code}\n"), self.run_and_wait(
                 f"cli exit {code}"))
 
+    def assertCannotStart(self, name, reason, status):
+        """The container cannot start with the files that are there now"""
+        if not target.reads_files_again:
+            # The device has found out when it started. This lasts until the next restart.
+            unusable = "cannot be used. It can only be removed"
+            reason = f"Container '{name}' {unusable}"
+            status = "ERROR"
+        self.refuses(f"ocre start {name}",
+                     f"Failed to start container: {reason}")
+        self.assertEqual(status, self.containers()[name][0])
+
     @needs("can_change_files")
     def test_failed_start(self):
         # It is as if nobody had tried to start it
-        layers = os.path.join(target.workdir, "images", "layers")
-        moved = os.path.join(target.workdir, "layers")
+        layers, moved = f"{target.data}/images/layers", f"{target.data}/layers"
         self.ok("ocre create -n c cli exit 3")
-        for status in ("CREATED", "EXITED"):
+        for status in ("CREATED", "EXITED") if target.keeps_results else ("CREATED",):
             with self.subTest(status):
                 # Somebody removes the files, and not with "ocre image rm", which refuses it
-                os.rename(layers, moved)
+                target.move(layers, moved)
                 try:
-                    self.refuses("ocre start c",
-                                 "Failed to start container: Image 'cli' does not exist")
-                    self.assertStatus(status, "c")
+                    self.read_files_again()
+                    self.assertCannotStart(
+                        "c", "Image 'cli' does not exist", status)
                     if status == "EXITED":
                         # From the last time that it could start
                         self.assertEqual("3\n", self.ok("ocre wait c"))
-                    else:
+                    elif target.reads_files_again:
                         self.refuses("ocre wait c",
                                      "Failed to wait for container: Container 'c' has not started")
                 finally:
-                    os.rename(moved, layers)
+                    target.move(moved, layers)
+                self.read_files_again()
                 first.run("ocre start c")
                 self.assertEqual("3\n", self.ok("ocre wait c"))
 
     @needs("can_change_files")
     def test_failed_start_with_restart_policy(self):
         # The user knows that it has failed, so it must not start later by itself
-        layers = os.path.join(target.workdir, "images", "layers")
-        moved = os.path.join(target.workdir, "layers")
-        self.ok("ocre run -d -n c --restart always cli wait")
+        layers, moved = f"{target.data}/images/layers", f"{target.data}/layers"
+        # With "always", it also starts with the device if the user has stopped it
+        policy = "always" if target.reads_files_again else "unless-stopped"
+        self.ok(f"ocre run -d -n c --restart {policy} cli wait")
         self.ok("ocre kill c")
-        os.rename(layers, moved)
+        target.move(layers, moved)
         try:
-            self.refuses("ocre start c",
-                         "Failed to start container: Image 'cli' does not exist")
+            self.read_files_again()
+            self.assertCannotStart(
+                "c", "Image 'cli' does not exist", "STOPPED")
         finally:
-            os.rename(moved, layers)
-        first.wait(3)
-        self.assertStatus("STOPPED", "c")
+            target.move(moved, layers)
+        self.read_files_again()
+        first.wait(3 + (target.start_delay or 0))
+        self.assertStatus(
+            "STOPPED" if target.keeps_results else "CREATED", "c")
         self.ok("ocre start c")
         self.assertStatus("RUNNING", "c")
 
@@ -2458,8 +2502,8 @@ class Containers(TestCase):
         self.assertEqual({"ocre-supervisor": "ocre: supervisor web",
                           "ocre-container": "ocre: container web (cli)"}, names)
 
-    # NuttX and Zephyr read the settings only once, when the device starts
     @needs("can_change_files")
+    @needs("reads_files_again")
     def test_unreadable_container(self):
         self.ok("ocre create -n c -v data:/data cli write /data/a.txt hello")
         self.ok("ocre start c")
@@ -2500,27 +2544,62 @@ class Containers(TestCase):
         self.assertEqual({}, self.containers())
 
     @needs("can_change_files")
+    def test_damaged_container(self):
+        # The settings cannot be read, so Ocre does not know what the container uses. It must not hide it, or remove
+        # something that it needs.
+        self.ok("ocre run --rm -v data:/data cli write /data/a.txt hello")
+        self.ok("ocre create -n c -v data:/data cli")
+        config = f"{target.data}/containers/c/config"
+        moved = f"{target.data}/config"
+        target.move(config, moved)
+        try:
+            target.write_file(config, "damaged")
+            self.read_files_again()
+            # Without a daemon, there is also a line with the reason of the system
+            self.assertIn("c\tERROR\t", self.ok("ocre ps"))
+            for command in ("volume rm data", "image rm cli", "start c"):
+                with self.subTest(command):
+                    self.assertFalse(first.run(f"ocre {command}")[1])
+            self.refuses("ocre create -n c cli",
+                         "Failed to create container: Container with ID 'c' already exists")
+        finally:
+            target.delete_file(config)
+            target.move(moved, config)
+        self.read_files_again()
+        self.assertStatus("CREATED", "c")
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm -v data:/data cli read /data/a.txt"))
+
+    @needs("can_change_files")
     def test_mount_disappears(self):
         # The source of a mount must exist each time that the container starts, for example a USB stick
-        for number, (options, starts) in enumerate((("-v {}:/a", True), ("-D /a=bind,src={}", True),
-                                                    ("-v {}:/a:ro", False), ("-v {}:/a -D /b=null", False))):
+        cases = (("-v {}:/a", True), ("-D /a=bind,src={}", True),
+                 ("-v {}:/a:ro", False), ("-v {}:/a -D /b=null", False))
+        paths = [target.create_directory(f"source{i}")
+                 for i in range(len(cases))]
+        for i, (options, _) in enumerate(cases):
+            self.ok(
+                f"ocre create -n c{i} {options.format(paths[i])} cli out hello")
+        for path in paths:
+            target.delete_directory(path)
+        self.read_files_again()
+        for i, (options, starts) in enumerate(cases):
             with self.subTest(options):
-                path = target.make_directory(first, f"source{number}")
-                self.ok(
-                    f"ocre create -n c {options.format(path)} cli out hello")
-                os.rmdir(path)
                 if starts:
                     # The runtime engine opens a directory, so this can be tried again with a restart policy
                     self.assertIn(
-                        "The program of the image cannot be executed: ", first.run("ocre start c")[0])
-                    self.assertEqual("127\n", self.ok("ocre wait c"))
+                        "The program of the image cannot be executed: ", first.run(f"ocre start c{i}")[0])
+                    self.assertEqual("127\n", self.ok(f"ocre wait c{i}"))
                 else:
-                    self.refuses("ocre start c",
-                                 f"Failed to start container: Cannot use '{path}': No such file or directory")
-                    self.assertStatus("CREATED", "c")
-                os.mkdir(path)
-                self.assertEqual("hello\n", self.ok("ocre start c"))
-                self.ok("ocre rm c")
+                    self.assertCannotStart(
+                        f"c{i}", f"Cannot use '{paths[i]}': No such file or directory", "CREATED")
+        for i, path in enumerate(paths):
+            self.assertEqual(path, target.create_directory(f"source{i}"))
+        self.read_files_again()
+        for i, path in enumerate(paths):
+            self.assertEqual("hello\n", self.ok(f"ocre start c{i}"))
+            self.ok(f"ocre rm c{i}")
+            target.delete_directory(path)
         self.refuses("ocre create -n c -v /does/not/exist:/a cli",
                      "Failed to create container: Cannot use '/does/not/exist': No such file or directory")
         self.assertEqual({}, self.containers())
@@ -3535,11 +3614,13 @@ class NuttxDaemon(TestCase):
         first.run("ocre wait c &")
         first.wait(0.5)
         self.assertStatus("RUNNING", "c")
-        self.ok("ocre kill c")
-        self.ok("pkill -9 request")
-        self.ok("rm /tmp/read.txt")
+        # What the others print when they end can be anywhere in the output
+        first.run("ocre kill c")
+        first.run("pkill -9 request")
         first.wait(0.5)
         first.synchronize()
+        self.ok("ocre rm c")
+        self.ok("rm /tmp/read.txt")
 
     def test_messages(self):
         # What ocred has to tell goes to its standard error. The reason of a failure is only for who sent the command.
@@ -3585,12 +3666,96 @@ class NuttxDaemon(TestCase):
         first.synchronize()
         target.start_daemon()
 
+
+@needs("can_fill_storage")
+class FullStorage(TestCase):
+    """The flash of a device is small, so users will see this. Nothing may break, and removing something must help."""
+
+    def test_full_storage(self):
+        self.ok("ocre image prune")
+        self.ok("ocre run --rm -v data:/data cli write /data/a.txt before")
+        self.ok("ocre create -n old -v data:/data cli read /data/a.txt")
+        # It stays, because its directory would be free again. The second file takes what was too small for the first.
+        self.ok(
+            "ocre create -n filler -v full:/full cli fill /full/a 64 fill /full/b 2")
+        # A flash is slow
+        output, success = first.run("ocre start filler", 600)
+        self.assertEqual(("error 51\nerror 51\n", True), (output, success))
+        images_before = self.images()
+        # A file ends where its next block has no space, but a small container can still have some
+        names = {"old", "filler"}
+        while first.run(f"ocre create -n small{len(names)} cli")[1]:
+            names.add(f"small{len(names)}")
+            self.assertLess(len(names), 12)
+
+        for restarted in (False, True):
+            if restarted and not (target.keeps_containers and target.can_crash):
+                break
+            with self.subTest(restarted=restarted):
+                if restarted:
+                    self.restart_device()
+                self.assertEqual(names, set(self.containers()))
+                # Nothing of these is left
+                for command in ("create -n new cli", "run -n new cli out hello", "run -n new -v new:/new cli out hello"):
+                    output, success = first.run(f"ocre {command}")
+                    self.assertFalse(success, command)
+                    self.assertIn("space", output)
+                self.assertEqual(names, set(self.containers()))
+                self.assertEqual(["data", "full"], sorted(self.volumes()))
+                if target.has_network:
+                    self.fails(
+                        f"ocre load {server.url('needs.tar')}", "space")
+                self.assertEqual(images_before, self.images())
+                # What was there goes on
+                self.assertEqual("before\n", self.ok("ocre start old"))
+
+        for name in names - {"old"}:
+            self.ok(f"ocre rm {name}")
+        self.ok("ocre volume rm full")
+        self.assertEqual("hello\n", self.ok(
+            "ocre run --rm -v new:/new cli write /new/a.txt hello read /new/a.txt"))
+        self.assertEqual("before\n", self.ok("ocre start old"))
+
+
+@needs("has_used_memory")
+class Memory(TestCase):
+    """Nothing keeps memory after its end. The daemon and the supervisors on Linux have tests of their own."""
+
+    def start_threads(self):
+        """ocred keeps a thread for each command that has run at the same time as others. It needs no more than these. With
+        the remote control, this can also happen to commands one after the other. Returns how long a command needs."""
+        start = time.monotonic()
+        self.ok("ocre ps")
+        delay = time.monotonic() - start + 0.5
+        # In the remote control, one place has to stay free for the next command
+        count = 5 if target.has_background_commands else 0
+        if target.remote_places:
+            count = min(count, target.remote_places - 1)
+
+        self.ok("ocre run -d -n c cli wait")
+        for _ in range(count):
+            first.run("ocre wait c &")
+        first.wait(delay)
+        # They end now, and what they and the shell say about it can be anywhere in the output. Only a container that has
+        # ended can be removed.
+        first.run("ocre kill c")
+        first.wait(delay)
+        first.synchronize()
+        self.ok("ocre rm c")
+        return delay
+
     def used_memory(self):
-        lines = self.ok("free").splitlines()
-        self.assertEqual("used", lines[0].split()[1])
-        return sum(int(line.split()[1]) for line in lines[1:])
+        """When a command ends, the device still has its connection for a moment, and this needs 30 KB with encryption. So
+        this is the lowest number of two seconds."""
+        deadline = time.monotonic() + 2
+        used = target.used_memory()
+        while time.monotonic() < deadline:
+            first.wait(0.2)
+            used = min(used, target.used_memory())
+        return used
 
     def test_memory(self):
+        self.start_threads()
         commands = ("ocre ps", "ocre run --rm -k filesystem cli write /a.txt hello", "ocre nothing",
                     "ocre create -n a -e", "ocre run -d -n c cli out hello", "ocre wait c", "ocre logs c",
                     "ocre rm c")
@@ -3600,11 +3765,18 @@ class NuttxDaemon(TestCase):
         for command in commands * 10:
             first.run(command)
         self.assertLess(self.used_memory() - before, 4096)
+        # The number shows something
+        self.ok("ocre create -n a cli")
+        self.assertGreater(self.used_memory() - before, 8192)
 
     def test_memory_after_ctrl_c(self):
-        # NuttX gets back the memory and the files of a program that Ctrl-C ends
+        # The system gets back the memory and the files of a program that Ctrl-C ends
         commands = ("ocre run --rm cli out ready wait", "ocre logs -f c", "ocre stop c", "ocre wait c",
                     "ocre attach c")
+
+        # Ctrl-C before a command has even sent its request would test nothing, and then "ocre stop" does not stop it. With
+        # the remote control of a board, this takes the longest.
+        delay = self.start_threads()
 
         def interrupt():
             self.ok(
@@ -3615,21 +3787,11 @@ class NuttxDaemon(TestCase):
                     # Before it starts, nobody would remove the container
                     first.expect("ready\n")
                 else:
-                    first.wait(0.5)
+                    first.wait(delay)
                 first.type(CTRL_C)
                 first.finish_command()
             self.ok("ocre wait c")
             self.ok("ocre rm c")
-
-        # ocred keeps a thread for each command that has run at the same time as others. It needs no more than these.
-        self.ok("ocre run -d -n c cli wait")
-        for _ in range(5):
-            first.run("ocre wait c &")
-        first.wait(0.5)
-        self.ok("ocre kill c")
-        first.wait(0.5)
-        first.synchronize()
-        self.ok("ocre rm c")
 
         interrupt()
         before = self.used_memory()
@@ -3907,6 +4069,42 @@ class Remote(TestCase):
             self.assertIn("c\tSTOPPED", output)
             self.assertIn("b\tRUNNING", output)
         self.ok("ocre kill b")
+
+    @needs("can_leave_network")
+    def test_device_without_network(self):
+        # For example, somebody restarts the router
+        port = target.choose_port()
+        self.ok(f"ocre run -d -n server -D /s=tcp_server,port={port} "
+                "cli open /s out ready serve /s 1 serve /s 1 wait")
+        self.wait_until_ready("server")
+        self.ok("ocre run -d -n alone cli tick")
+        second.start_command("ocre run -n c cli out ready wait")
+        second.expect("ready\n")
+
+        def talk():
+            with socket.create_connection((target.address, port), 20) as client:
+                # On Zephyr, shutdown() would end both directions
+                client.sendall(b"hello\n")
+                self.assertEqual(b"hello\n", receive_bytes(client, 6))
+
+        talk()
+        with target.leave_network():
+            # Its client is gone, as if somebody had closed the terminal. The others do not need the network.
+            for _ in range(120):
+                output, _ = target.run_without_network(first, "ocre ps")
+                if "c\tSTOPPED" in output:
+                    break
+                first.wait(0.5)
+            self.assertIn("c\tSTOPPED", output)
+            self.assertIn("alone\tRUNNING", output)
+            self.assertIn("server\tRUNNING", output)
+        # The board is back with the same address, and nobody has started anything again
+        talk()
+        self.assertStatus("RUNNING", "alone")
+        self.ok("ocre kill alone")
+        # It cannot know more than that the connection was lost
+        second.type(CTRL_C)
+        self.assertFalse(second.finish_command(60)[1])
 
     @needs("can_signal_processes")
     def test_stopped_client(self):
@@ -4417,12 +4615,7 @@ class Network(TestCase):
 
     def exchange(self, client, text):
         client.sendall(text)
-        data = b""
-        while len(data) < len(text):
-            received = client.recv(4096)
-            self.assertTrue(received, "The connection was closed")
-            data += received
-        self.assertEqual(text, data)
+        self.assertEqual(text, receive_bytes(client, len(text)))
 
     @needs("has_network")
     def test_server(self):
@@ -4447,7 +4640,7 @@ class Network(TestCase):
             # It waited for this the whole time, and gets what arrived in the meantime
             self.ok("ocre unpause c")
             client.settimeout(10)
-            self.assertEqual(b"during\n", client.recv(4096))
+            self.assertEqual(b"during\n", receive_bytes(client, 7))
             self.exchange(client, b"after\n")
         self.assertEqual("0\n", self.ok("ocre wait c"))
 
@@ -4530,9 +4723,9 @@ class Network(TestCase):
         self.assertLessEqual(set(output.splitlines()), {"127.0.0.1", "[::1]"})
         self.assertTrue(output)
 
-    @needs("name_server_port")
+    @needs("can_change_name_server")
     def test_names(self):
-        with serve(NameServer, socketserver.ThreadingUDPServer, target.name_server_port):
+        with serve(NameServer, socketserver.ThreadingUDPServer) as port, target.name_server(port):
             self.assertEqual("192.0.2.1\n", self.ok(
                 "ocre run --rm -k networking cli read /net/dns/one.test"))
             for name in ("empty.test", "other.test"):
@@ -4613,7 +4806,7 @@ class TcpServer(TestCase):
         two = f"{self.device} cli open /s"
         self.assertEqual(("", "104\n"), self.run_and_wait(two))
         client = self.connect()
-        self.assertEqual(b"1\n", client.recv(100))
+        self.assertEqual(b"1\n", receive_bytes(client, 2))
         self.assertEqual(("", "104\n"), self.run_and_wait(two))
         # When the first one ends, the port is free at once, also with a connection that was open
         self.ok("ocre kill one")
@@ -4843,15 +5036,37 @@ class PublicServer(TestCase):
         # GitHub sends the client to another server, which has a large certificate. So it needs the most memory, also
         # while other containers run and somebody uses SSH. The file is not an image, and only its content can tell this.
         # In the simulators, the way to the internet is the proxy of the tests. This can restart the daemon.
-        target.use_proxy()
+        if not target.has_several_public_servers:
+            self.use_proxy()
+            ImageServer.ports.add(443)
+            self.addCleanup(ImageServer.ports.discard, 443)
         self.ok("ocre run -d -n c cli wait")
-        ImageServer.ports.add(443)
-        self.addCleanup(ImageServer.ports.discard, 443)
         output, success = first.run(
             "ocre load https://github.com/project-ocre/ocre-runtime/raw/main/LICENSE", 120)
         self.assertFalse(success, output)
         self.assertIn(
             "Failed to load image: The file is not valid: it is not a tar file", output)
+
+    @needs("has_several_public_servers")
+    def test_several_public_servers(self):
+        # With low and high addresses, and with authorities of several companies
+        for url in ("https://dns.google/resolve?name=example.com", "https://gitlab.com/robots.txt",
+                    "https://raw.githubusercontent.com/project-ocre/ocre-runtime/main/LICENSE"):
+            with self.subTest(url):
+                output, success = first.run(f"ocre load '{url}'", 120)
+                self.assertFalse(success, output)
+                # A short one is not even as long as a tar file
+                self.assertIn(
+                    "Failed to load image: The file is not valid: ", output)
+
+    @needs("has_several_public_servers")
+    def test_public_registry(self):
+        name = "ghcr.io/project-ocre/samples/hello-world:edge"
+        self.pulled.append(name)
+        output, success = first.run(f"ocre pull {name}", 180)
+        self.assertTrue(success, output)
+        self.assertIn(name, self.images())
+        self.assertIn("owered by", self.ok(f"ocre run --rm {name}"))
 
 
 class RandomNumbers(TestCase):
@@ -7046,8 +7261,9 @@ NOT_EVERYWHERE = {
     "interface": ["-D tcp_client,interface=NAME", "-D tcp_server,interface=NAME", "-D net,interface=NAME"],
     "led": ["-D gpio", "-D gpio,name=NAME", "-D gpio,out"],
     "gpio_port": ["-D gpio,port=LABEL", "-D gpio,pin=N"],
-    "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up", "-D gpio,pull=down",
+    "has_gpio_inputs": ["-D gpio,low", "-D gpio,pull=up",
                         "-D gpio,edge=rising", "-D gpio,edge=falling", "-D gpio,edge=both"],
+    "has_pull_down": ["-D gpio,pull=down"],
     "has_mmio": ["-D mmio", "-D mmio,addr=ADDRESS", "-D mmio,size=BYTES", "-D mmio,width=N", "-D mmio,ro"],
     "remote_key": ["ocre -K KEY_FILE"],
     "has_redirection": ["ocre login --password-stdin"],
@@ -7279,6 +7495,9 @@ def main():
         arguments.add_argument(
             "--clients", metavar="N", type=int, default=2,
             help="CONFIG_OCRE_REMOTE_MAX_CLIENTS of the firmware, for --remote")
+        arguments.add_argument(
+            "--rp2350-e9", action="store_true",
+            help="the chip has this error, so a pin with pull=down can stay high, and the test does not use it")
 
     image = programs.add_parser("image")
     image.add_argument(
@@ -7339,6 +7558,9 @@ def main():
         else:
             target = (targets.NuttxBoard if nuttx else targets.Board)(
                 *arguments)
+        if args.rp2350_e9:
+            target.pulled_levels = {options: level for options, level in target.pulled_levels.items()
+                                    if "pull=down" not in options}
     else:
         firmware = targets.ZephyrRemote if args.remote else targets.Firmware
         target = firmware(args.build_dir, args.published,
@@ -7349,8 +7571,8 @@ def main():
     if differences:
         sys.exit("\n".join(differences))
 
-    # A real board with NuttX can need 30 minutes, and the others less than 10
-    limit = 3600 if args.target in ("board", "nuttx-board") else 1800
+    # A real board can need more than an hour, and the others less than 10 minutes
+    limit = 7200 if args.target in ("board", "nuttx-board") else 1800
     seconds = int(os.environ.get("OCRE_CLI_TIMEOUT", limit))
     timer = threading.Timer(seconds, give_up, [seconds])
     timer.daemon = True

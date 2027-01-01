@@ -66,9 +66,20 @@ class Target:
     #: The test can send a signal to the daemon, to the supervisor of a container and to its process
     can_signal_processes = True
 
-    #: The test can change the files of the working directory, and the directories of the mounts, behind Ocre,
-    #: and Ocre looks at them each time that a container starts
+    #: The test can change the files of the working directory, and the directories of the mounts, behind Ocre
     can_change_files = True
+
+    #: used_memory() works
+    has_used_memory = False
+
+    #: The test can use all the space that there is for containers and images
+    can_fill_storage = False
+
+    #: The shell of the first terminal can start a command and go on, with "&"
+    has_background_commands = True
+
+    #: Ocre looks at these files each time that a container starts. Without this, only when the device starts.
+    reads_files_again = True
 
     #: A terminal that stops to take the output only stops the command there
     has_separate_terminals = True
@@ -126,6 +137,9 @@ class Target:
 
     #: It trusts the authorities of a release, and has a network. The test uses a server in the internet for this.
     has_public_server = False
+
+    #: The same, and the test does not use a proxy, so the system itself connects to them
+    has_several_public_servers = False
 
     #: Its random numbers come from a device of QEMU, which can be missing: start_without_random()
     has_random_device = False
@@ -185,8 +199,8 @@ class Target:
     #: The test sees the same address of a client as the container
     knows_clients = True
 
-    #: The system asks this port of the test for the addresses of names, and nobody else
-    name_server_port = None
+    #: name_server() works
+    can_change_name_server = False
 
     #: The virtual files for the network do not have the option "interface"
     has_no_interfaces = False
@@ -241,8 +255,19 @@ class Target:
     #: How many clients can be connected there
     remote_places = 0
 
-    #: The test can drop all the packets of remote_address: cut_network()
+    #: The test can stop all the packets of remote_address: cut_network()
     can_cut_network = False
+
+    def cut_network(self):
+        """In the context that this returns, nobody gets an answer from the other side, as if somebody had pulled the cable"""
+        raise NotImplementedError
+
+    #: The device can leave the network: leave_network()
+    can_leave_network = False
+
+    def leave_network(self):
+        """In the context that this returns, the device has no network"""
+        raise NotImplementedError
 
     def run_without_network(self, terminal, command):
         """Run a command where the containers are, when remote_address is set"""
@@ -295,6 +320,9 @@ class Target:
     def use_proxy(self):
         """Called before a test needs the proxy, if this was not possible at the start"""
 
+    def forget_proxy(self):
+        """Called after such a test. The next ones, or the next run on a board, have other servers."""
+
     def start(self):
         """Start it, with no images and no containers"""
 
@@ -342,6 +370,43 @@ class Target:
     def group(self, terminal, *commands):
         """Several commands, to be used like one of them, for example in a pipe"""
         return f"({'; '.join(commands)})"
+
+    @property
+    def data(self):
+        """The working directory of Ocre"""
+        raise NotImplementedError
+
+    def used_memory(self):
+        """In all the heaps of the device"""
+        raise NotImplementedError
+
+    def name_server(self, port):
+        """In the context that this returns, the system asks this port of the test for the addresses of names"""
+        raise NotImplementedError
+
+    @property
+    def has_pull_down(self):
+        return self.has_gpio_inputs and any("pull=down" in options for options in self.pulled_levels)
+
+    def move(self, source, destination):
+        """A file or a directory, behind Ocre"""
+        raise NotImplementedError
+
+    def write_file(self, path, *lines):
+        """A file with this path, behind Ocre"""
+        raise NotImplementedError
+
+    def delete_file(self, path):
+        """Behind Ocre"""
+        raise NotImplementedError
+
+    def create_directory(self, name):
+        """As make_directory(), but it is still there after a restart"""
+        raise NotImplementedError
+
+    def delete_directory(self, path):
+        """An empty one, behind Ocre"""
+        raise NotImplementedError
 
     def file_size(self, terminal, name):
         """The size of a file in the directory of the terminals"""
@@ -502,8 +567,7 @@ class Linux(Target):
         # A build that is not for a package uses the directory where the program was started
         path = os.path.join(self.directory, "src/ocre/etc/ocre", name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("".join(f"{line}\n" for line in lines))
+        self.write_file(path, *lines)
         return path
 
     def remove_configuration(self, name):
@@ -528,6 +592,26 @@ class Linux(Target):
         path = os.path.join(self.directory, name)
         os.makedirs(path, exist_ok=True)
         return path
+
+    @property
+    def data(self):
+        return self.workdir
+
+    def move(self, source, destination):
+        os.rename(source, destination)
+
+    def write_file(self, path, *lines):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(f"{line}\n" for line in lines))
+
+    def delete_file(self, path):
+        os.remove(path)
+
+    def create_directory(self, name):
+        return self.make_directory(None, name)
+
+    def delete_directory(self, path):
+        os.rmdir(path)
 
     @contextlib.contextmanager
     def limited_user(self):
@@ -836,7 +920,6 @@ class DaemonTcp(Daemon):
 
     @contextlib.contextmanager
     def cut_network(self):
-        """Nobody gets an answer from the other side, as if somebody had pulled the cable"""
         port = self.remote_address.rsplit(":", 1)[1]
         rules = [["INPUT", "-p", "tcp", option, port, "-j", "DROP"]
                  for option in ("--dport", "--sport")]
@@ -1060,7 +1143,7 @@ class Zephyr(Target):
     reader = "zephyr"
     has_shutdown = False
     can_signal_processes = False
-    can_change_files = False
+    reads_files_again = False
     has_engine_messages_in_log = False
     has_users = False
     log_size = 4096
@@ -1071,6 +1154,9 @@ class Zephyr(Target):
     keeps_results = False
     has_kill_without_terminal = True
     password = None
+    data = "/lfs/ocre"
+    can_fill_storage = True
+    has_background_commands = False
 
     #: Where the SSH server listens. None if this is on all the addresses.
     ssh_address = None
@@ -1099,22 +1185,58 @@ class Zephyr(Target):
             output, success = self.console.run(f"posix env set {name}={value}")
             assert success, output
 
+    def forget_proxy(self):
+        for name in ("http_proxy", "https_proxy", "no_proxy"):
+            self.console.run(f"posix env unset {name}")
+
+    def run_on_device(self, command):
+        output, success = self.console.run(command)
+        assert success, f"{command}: {output}"
+
+    def used_memory(self):
+        output, success = self.console.run("used_memory")
+        assert success, output
+        return int(output)
+
+    @contextlib.contextmanager
+    def name_server(self, port):
+        try:
+            # It can also fail after it has removed the other one
+            self.run_on_device(f"name_server {self.server}:{port}")
+            yield
+        finally:
+            self.run_on_device("name_server")
+
+    def move(self, source, destination):
+        self.run_on_device(f"fs mv {source} {destination}")
+
+    def create_directory(self, name):
+        # This one is in the flash
+        return self.make_directory(self.console, name)
+
+    def delete_directory(self, path):
+        self.run_on_device(f"fs rm {path}")
+
     def write_configuration(self, name, *lines):
-        path = f"/lfs/ocre/{name}"
-        data = "".join(f"{line}\n" for line in lines).encode()
+        path = f"{self.data}/{name}"
         if "/" in name:
             # It can be there already
             self.console.run(f"fs mkdir {os.path.dirname(path)}")
         self.console.run(f"fs rm {path}")
-        for i in range(0, len(data), 16):
-            output, success = self.console.run(
-                f"fs write {path} {data[i:i + 16].hex(' ')}")
-            assert success, output
+        self.write_file(path, *lines)
         return path
 
+    def write_file(self, path, *lines):
+        data = "".join(f"{line}\n" for line in lines).encode()
+        for i in range(0, len(data), 16):
+            self.run_on_device(
+                f"fs write {path} {data[i:i + 16].hex(' ')}")
+
+    def delete_file(self, path):
+        self.run_on_device(f"fs rm {path}")
+
     def remove_configuration(self, name):
-        output, success = self.console.run(f"fs rm /lfs/ocre/{name}")
-        assert success, output
+        self.delete_file(f"{self.data}/{name}")
 
     def log_in(self):
         return ZephyrSshTerminal(
@@ -1157,8 +1279,8 @@ class Firmware(Zephyr):
             self.address = address_of_part(self.part)
         elif self.part:
             self.ssh_address = address_of_part(self.part)
-        # Check qemu.conf
-        self.name_server_port = 10053 if qemu and not published else None
+        self.can_change_name_server = qemu and not published
+        self.has_used_memory = not published
         # Check the options of the board in the sample
         self.ssh_port = 2223 if qemu else int(
             re.search("^CONFIG_SSH_PORT=(.*)", config, re.MULTILINE)[1])
@@ -1191,6 +1313,7 @@ class Firmware(Zephyr):
         # The flash of QEMU is only in its memory
         self.keeps_images = not qemu
         self.keeps_containers = not qemu
+        self.can_change_files = not qemu
         self.start_delay = None if qemu else 5
         self.flash_file = None if qemu else os.path.join(
             self.directory_of_part, "flash.bin")
@@ -1252,13 +1375,18 @@ class Board(Zephyr):
             self.gpio_port = "gpio0"
             self.gpio_pin = 4
             self.has_gpio_inputs = True
-            self.pulled_levels = {"pull=up": 1, "low,pull=up": 0,
+            self.pulled_levels = {"pull=up": 1, "low,pull=up": 0, "pull=down": 0, "low,pull=down": 1,
                                   "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
         # Check build.sh
         self.has_udp = not published and address is not None
+        self.can_change_name_server = not published and address is not None
+        self.has_used_memory = not published
         if self.has_udp:
             self.examples += ("udp",)
-        self.has_public_server = published and address is not None
+        # The firmware for the tests also trusts the authorities of a release, if it has https
+        self.has_public_server = address is not None and (
+            published or certificates is not None)
+        self.has_several_public_servers = self.has_public_server
         self.certificates = certificates
         self.address = address
         self.has_network = address is not None
@@ -1269,6 +1397,7 @@ class Board(Zephyr):
         # As for NuttxBoard
         self.connect_commands = connect
         self.can_crash = address is None or connect is not None
+        self.can_change_files = self.can_crash
         if not self.can_crash:
             self.start_delay = None
         self.has_connection = True
@@ -1335,9 +1464,12 @@ class Nuttx(Target):
             "name=sw0": ("", ",edge=rising", ",edge=both")}
     has_connected_button = True
     container_port = 2324
+    data = "/data/ocre"
+    has_used_memory = True
+    can_fill_storage = True
     has_shutdown = False
     can_signal_processes = False
-    can_change_files = False
+    reads_files_again = False
     has_engine_messages_in_log = False
     has_terminal_end = False
     has_users = False
@@ -1366,6 +1498,7 @@ class Nuttx(Target):
         self.has_public_server = published
         self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
         self.has_mmio = "CONFIG_OCRE_VFS_MMIO=y\n" in config
+        self.can_change_name_server = not published
         if self.has_udp:
             self.examples += ("udp",)
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
@@ -1503,20 +1636,62 @@ class Nuttx(Target):
             assert success, output
         self.start_daemon()
 
+    def forget_proxy(self):
+        self.stop_daemon()
+        for name in ("http_proxy", "https_proxy", "no_proxy"):
+            self.console.run(f"unset {name}")
+        self.start_daemon()
+
+    def run_on_device(self, command):
+        output, success = self.console.run(command)
+        assert success, f"{command}: {output}"
+
+    def used_memory(self):
+        output, success = self.console.run("free")
+        assert success, output
+        lines = [line.split() for line in output.splitlines()]
+        assert lines[0][1] == "used", output
+        return sum(int(line[1]) for line in lines[1:])
+
+    @contextlib.contextmanager
+    def name_server(self, port):
+        try:
+            # It can also fail after it has removed the other one
+            self.run_on_device(f"name_server {self.server} {port}")
+            yield
+        finally:
+            self.run_on_device("name_server")
+
+    def move(self, source, destination):
+        self.run_on_device(f"mv {source} {destination}")
+
+    def create_directory(self, name):
+        # The files in /tmp are only in the memory
+        path = f"/data/{name}"
+        self.console.run(f"mkdir {path}")
+        return path
+
+    def delete_directory(self, path):
+        self.run_on_device(f"rmdir {path}")
+
     def write_configuration(self, name, *lines):
-        path = f"/data/ocre/{name}"
+        path = f"{self.data}/{name}"
         if "/" in name:
             # It can be there already
             self.console.run(f"mkdir {os.path.dirname(path)}")
         self.console.run(f"rm {path}")
-        for line in lines:
-            output, success = self.console.run(f'echo "{line}" >> {path}')
-            assert success, output
+        self.write_file(path, *lines)
         return path
 
+    def write_file(self, path, *lines):
+        for line in lines:
+            self.run_on_device(f'echo "{line}" >> {path}')
+
+    def delete_file(self, path):
+        self.run_on_device(f"rm {path}")
+
     def remove_configuration(self, name):
-        output, success = self.console.run(f"rm /data/ocre/{name}")
-        assert success, output
+        self.delete_file(f"{self.data}/{name}")
 
     def is_daemon_running(self):
         return self.console.run("pidof ocred")[1]
@@ -1576,6 +1751,7 @@ class RemoteDevice:
     verbose_message = Daemon.verbose_message
     leave_command = Target.leave_command
     has_socket_option = True
+    has_background_commands = True
     has_redirection = True
     has_terminal_end = True
     has_kill_without_terminal = False
@@ -1756,8 +1932,7 @@ class NuttxBoard(Nuttx):
     gpio_pin = 4
     gpio_name = "gpio4"
     has_gpio_inputs = True
-    # Not with pull=down: the first RP2350 have an error (RP2350-E9)
-    pulled_levels = {"pull=up": 1, "low,pull=up": 0,
+    pulled_levels = {"pull=up": 1, "low,pull=up": 0, "pull=down": 0, "low,pull=down": 1,
                      "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
     pins = {**Nuttx.pins,
             "port=gpio0,pin=4": ("", ",out", ",low,pull=up", ",pull=up,edge=both")}
@@ -1770,14 +1945,19 @@ class NuttxBoard(Nuttx):
         self.has_test_options = not published
         self.has_mmio = not published
         self.has_udp = not published
+        self.can_change_name_server = not published and address is not None
         if self.has_udp:
             self.examples += ("udp",)
-        self.has_public_server = published and address is not None
+        # The firmware for the tests also trusts the authorities of a release, if it has https
+        self.has_public_server = address is not None and (
+            published or certificates is not None)
+        self.has_several_public_servers = self.has_public_server
         self.certificates = certificates
         self.serial = serial
         # The commands that connect it to the network. Without them, the test cannot do this after a restart.
         self.connect_commands = connect
         self.can_crash = address is None or connect is not None
+        self.can_change_files = self.can_crash
         if not self.can_crash:
             self.start_delay = None
         self.address = address
@@ -1864,6 +2044,9 @@ class RemoteBoard(RemoteDevice):
     remote_key = ("test", secrets.token_hex(32))
     # First it has to connect to the network
     is_faster_than_start = False
+    can_leave_network = True
+    #: How the board does it
+    disconnect_command = None
 
     def prepare_board(self, ocre, clients):
         self.has_key_file = False
@@ -1883,6 +2066,17 @@ class RemoteBoard(RemoteDevice):
                     raise AssertionError(
                         f"The remote control does not answer: {e.strerror}") from None
                 time.sleep(0.5)
+
+    @contextlib.contextmanager
+    def leave_network(self):
+        try:
+            output, success = self.console.run(
+                self.disconnect_command, timeout=60)
+            assert success, output
+            yield
+        finally:
+            self.connect()
+            self.wait_for_remote_control()
 
     def restart_board(self):
         """Nothing is stopped before. Returns when the console works again."""
@@ -1912,6 +2106,8 @@ class RemoteBoard(RemoteDevice):
 
 
 class NuttxBoardRemote(RemoteBoard, NuttxBoard):
+    disconnect_command = f"ifdown {NuttxBoard.interface}"
+
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(self, serial, address, server, certs, connect, published, ocre, clients):
         NuttxBoard.__init__(self, serial, address, server,
@@ -1943,6 +2139,7 @@ class NuttxBoardRemote(RemoteBoard, NuttxBoard):
 
 
 class ZephyrBoardRemote(RemoteBoard, Board):
+    disconnect_command = "wifi disconnect"
     # It never reads what the user types
     has_terminal_end = False
 

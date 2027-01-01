@@ -17,5 +17,7 @@ config OCRE_TEST_COMMANDS
 	depends on SYSTEM_OCRE_DAEMON
 	---help---
 		Small versions of yes, seq, head and tail, which the shell of NuttX does
-		not have, request, which sends any bytes to ocred, and only_signed,
-		which turns CONFIG_OCRE_ONLY_SIGNED_IMAGES on and off.
+		not have, request, which sends any bytes to ocred, only_signed, which
+		turns CONFIG_OCRE_ONLY_SIGNED_IMAGES on and off, and with
+		CONFIG_NETDB_DNSCLIENT also name_server, which changes the server for
+		names.
