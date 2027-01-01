@@ -1483,10 +1483,15 @@ static void test_attach_input_of_the_next_run(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 }
 
+/* The size of a text that is pasted: more than what fits before the container, which is 4096, but it fits into the
+ * keyboard. For a user with many pipes, Linux only makes pipes of 8192 bytes.
+ */
+#define PASTE_SIZE 8000
+
 /* Somebody pastes a long text. The container is slow, but it gets all of it. */
 static void test_attach_paste(void)
 {
-	static char lines[20000], received[sizeof(lines)];
+	static char lines[PASTE_SIZE], received[sizeof(lines)];
 	char echo[1000];
 	size_t len = 0;
 	struct worker worker;

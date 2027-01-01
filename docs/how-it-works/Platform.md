@@ -210,7 +210,7 @@ For the options of an application, check [Configuration for Zephyr](../building/
 
 **Logs of the containers.** They work as on NuttX: `stream.c` makes the file descriptor, and `CONFIG_OCRE_CONTAINER_LOG_SIZE` is the size of the log.
 
-**Input of the containers.** A shell of Zephyr is not a file, and only the thread that waits for the container can read its keys. So this thread gives them to the container through a pipe in `local.c`, and looks for Ctrl-C. This pipe has 1024 bytes, so that Ctrl-C and the keys to leave do not stay in the shell behind a text that the container has not read yet. The memory for it is only there while a container with an input runs. `ocre_platform_local_is_wanted()` tells if the container has read from it yet. If not, the keys stay in the shell for the first second of the program, because they can be the next command.
+**Input of the containers.** A shell of Zephyr is not a file, and only the thread that waits for the container can read its keys. So this thread gives them to the container through a pipe in `local.c`, and looks for Ctrl-C. This pipe has 1024 bytes, so that Ctrl-C and the keys to leave do not stay in the shell behind a text that the container has not read yet. The memory for it is only there while a container with an input runs. `ocre_platform_local_is_wanted()` tells if the container has tried to read from it yet, or has waited for something to read. If not, the keys stay in the shell for the first second of the program, because they can be the next command.
 
 **Download of the images.** With `CONFIG_OCRE_DOWNLOAD_HTTPS`, `ocre_context_download_image()` also supports [https](../building/application/ZephyrConfiguration.md#downloads-with-https), with Mbed TLS.
 

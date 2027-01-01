@@ -45,8 +45,11 @@ static atomic_bool hold_reader, reader_is_held;
 static atomic_bool is_wanted;
 static atomic_int checks;
 
-/* The connection of the terminal was lost */
-static atomic_bool is_gone;
+/* The connection of the terminal was lost, and if somebody has noticed it */
+static atomic_bool is_gone, gone_is_read;
+
+/* How often somebody has waited for a change of the container */
+static atomic_int waits;
 
 /* If this is true, the time is now_ms, and only changes when the test says it */
 static atomic_bool is_frozen;
@@ -101,6 +104,7 @@ int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, 
 		(deadline->tv_sec - now.tv_sec) * 1000LL + (deadline->tv_nsec - now.tv_nsec) / 1000000;
 
 	long_waits += left_ms > 20 && count_unread(keyboard[0]) > 0;
+	waits++;
 
 	if (!is_frozen) {
 		return __real_pthread_cond_timedwait(cond, mutex, deadline);
@@ -143,6 +147,7 @@ bool ocre_platform_local_is_wanted(int end)
 ssize_t ocre_platform_read_available(int fd, void *data, size_t size)
 {
 	if (is_gone) {
+		gone_is_read = true;
 		errno = ECONNRESET;
 		return -1;
 	}
@@ -227,8 +232,8 @@ void setUp(void)
 	is_terminal = true;
 	hold_reader = reader_is_held = false;
 	is_wanted = true;
-	is_gone = is_frozen = false;
-	checks = echo_writes = long_waits = 0;
+	is_gone = gone_is_read = is_frozen = false;
+	checks = echo_writes = long_waits = waits = 0;
 	TEST_ASSERT_EQUAL_INT(0, pipe2(keyboard, O_NONBLOCK));
 	TEST_ASSERT_EQUAL_INT(0, pipe2(screen, O_NONBLOCK));
 	TEST_ASSERT_EQUAL_INT(0, pipe2(cancel, O_NONBLOCK));
@@ -539,6 +544,11 @@ static void test_unwanted_keys(void)
 	finish(&worker);
 }
 
+/* The size of a text that is pasted: more than what fits before the container, which is 4096, but it fits into the
+ * keyboard. For a user with many pipes, Linux only makes pipes of 8192 bytes.
+ */
+#define PASTE_SIZE 8000
+
 /* The user pastes more than what fits before the container. Returns how long it is. */
 static size_t paste_lines(char *lines, size_t size)
 {
@@ -618,7 +628,7 @@ static void test_paste_at_once(void)
 /* Nothing is lost if the container is only slow */
 static void test_paste(void)
 {
-	static char lines[20000], received[sizeof(lines)];
+	static char lines[PASTE_SIZE], received[sizeof(lines)];
 	char echo[1000];
 	size_t len = 0;
 	struct worker worker;
@@ -656,7 +666,7 @@ static void test_paste(void)
 /* If it does not read at all, the rest is lost, because Ctrl-C can come after it */
 static void test_paste_without_reader(void)
 {
-	static char lines[20000], received[sizeof(lines)];
+	static char lines[PASTE_SIZE], received[sizeof(lines)];
 	struct worker worker;
 	struct ocre_container *container = create();
 
@@ -704,7 +714,23 @@ static void test_lost_terminal(void)
 	type("one\r");
 	expect(fake_last()->fds[0], "one\n");
 	is_gone = true;
-	usleep(200000);
+
+	for (int i = 0; i < 5000 && !gone_is_read; i++) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_TRUE(gone_is_read);
+
+	/* When it waits again, it has done everything that it does because of this. The first time can be the one
+	 * before. */
+
+	const int before = waits;
+
+	for (int i = 0; i < 5000 && waits < before + 2; i++) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(before + 2, waits);
 	expect_nothing(fake_last()->fds[0]);
 	TEST_ASSERT_EQUAL_INT(1, write(cancel[1], "x", 1));
 	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
