@@ -24,7 +24,7 @@
 #include "util/file.h"
 #include "util/string_array.h"
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 #include "../vfs/vfs_container.h"
 #endif
 
@@ -38,14 +38,14 @@ LOG_MODULE_REGISTER(container_files, CONFIG_OCRE_LOG_LEVEL);
 #define COPY_SIZE 4096
 
 struct ocre_image_files {
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	struct ocre_vfs_image image; /* Has to be the first */
 #endif
 	struct ocre_oci_files table;
 	char **layers; /* The paths of the tar files */
 };
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 
 /* For the driver */
 
@@ -103,7 +103,7 @@ struct ocre_image_files *ocre_container_files_open(const char *images_dir, const
 		goto no_memory;
 	}
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	files->image = (struct ocre_vfs_image){.find = find, .list = list};
 #endif
 

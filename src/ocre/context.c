@@ -152,7 +152,7 @@ static int remove_files(char *directory, struct ocre_error *error)
 {
 	int ret = 0;
 
-#if CONFIG_OCRE_FILESYSTEM
+#ifdef CONFIG_OCRE_FILESYSTEM
 	if (directory && ocre_util_rm_rf(directory) && errno != ENOENT) {
 		/* The container does not exist anymore. The next start tries this again. */
 
@@ -187,7 +187,7 @@ static int ocre_context_remove_container_locked(struct ocre_context *context, st
 				return -1;
 			}
 
-#if CONFIG_OCRE_FILESYSTEM
+#ifdef CONFIG_OCRE_FILESYSTEM
 			if (node->working_directory) {
 				*moved_files = ocre_container_directory_move(node->working_directory);
 				if (!*moved_files) {
@@ -564,7 +564,7 @@ static struct ocre_container *add_container(struct ocre_context *context, const 
 
 	/* Build the path to the working dir and create it */
 
-#if CONFIG_OCRE_FILESYSTEM
+#ifdef CONFIG_OCRE_FILESYSTEM
 	const bool has_filesystem = ocre_util_string_array_lookup((const char **)config->capabilities, "filesystem");
 
 	if (has_filesystem || load || kept) {

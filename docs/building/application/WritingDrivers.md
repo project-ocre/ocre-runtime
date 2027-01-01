@@ -395,7 +395,7 @@ add_executable(app main.c temperature.c)
 target_link_libraries(app PRIVATE OcreCore OcreVfs)
 ```
 
-On NuttX, add the file to the `Makefile` of [your application](CustomNuttxApplication.md). The virtual files are already enabled, and there is no library to link:
+On NuttX, add the file to the `Makefile` of [your application](CustomNuttxApplication.md), and set `CONFIG_OCRE_VFS=y`. There is no library to link:
 
 ```makefile
 MAINSRC = main.c

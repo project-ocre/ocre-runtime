@@ -57,16 +57,16 @@ These are the options that Ocre needs. If one is missing, "Ocre container runtim
 
 ## Features
 
-By default, almost everything is enabled that the options of NuttX allow. **If a container asks for a capability that is not enabled here, it is ignored without an error.** The exception is `ocre:shared_heap`: without `CONFIG_OCRE_SHARED_HEAP`, the container is not created.
+By default, containers can only [compute, read the clocks, get random numbers, and use their standard input, output and error](../../containers/WritingContainers.md#capabilities). What else they can use is the decision of the application. **If a container asks for a capability that is not enabled here, it is ignored without an error.** The exception is `ocre:shared_heap`: without `CONFIG_OCRE_SHARED_HEAP`, the container is not created.
 
 | Option | What it enables | Capability of the container | Default |
 |--------|-----------------|-----------------------------|---------|
-| `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` | Yes |
-| `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](ContainerLifetime.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None | Yes, with `ocred` |
-| `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of NuttX](#networking) | `networking` | Yes, with IPv4 and TCP |
-| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` | Yes, with IPv4 and TCP |
+| `CONFIG_OCRE_FILESYSTEM` | A root directory for the container | `filesystem` | No |
+| `CONFIG_OCRE_KEEP_CONTAINERS` | The containers are [still there after a restart](ContainerLifetime.md#containers-after-a-restart). It needs `CONFIG_OCRE_FILESYSTEM` | None | Yes, with `ocred` and `CONFIG_OCRE_FILESYSTEM` |
+| `CONFIG_OCRE_NETWORKING` | Sockets, with TCP and UDP. It [needs the network of NuttX](#networking) | `networking` | No |
+| `CONFIG_OCRE_VFS_NET` | The network as [virtual files](../../using/vfs/drivers/net.md), with TCP. For UDP, it also needs [`CONFIG_OCRE_VFS_NET_UDP`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `networking` | Yes, with `CONFIG_OCRE_VFS`, IPv4 and TCP |
 | `CONFIG_OCRE_SHARED_HEAP` | Memory that is shared by containers | `ocre:shared_heap` | No |
-| `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#nuttx), with an option for each driver. It enables `CONFIG_EVENT_FD`. Without it, a container that needs them is not created | None. Use the option `-D` | Yes |
+| `CONFIG_OCRE_VFS` | [Virtual files](../../using/vfs/README.md#nuttx), with an option for each driver. It enables `CONFIG_EVENT_FD`. Without it, a container that needs them is not created | None. Use the option `-D` | No |
 | `CONFIG_OCRE_WAMR_AOT` | Programs compiled to native code. This was not tested | None | No |
 | `CONFIG_SYSTEM_OCRE_DAEMON` | [`ocred`](../../using/modes/monolithic.md#on-nuttx), and the [client library](ClientLibrary.md#nuttx) | None | Yes, with the options that it needs |
 | `CONFIG_SYSTEM_OCRE_CLI` | The [`ocre` command](#the-ocre-command). Without it, only applications can control `ocred` | None | Yes, with `ocred` |
@@ -201,6 +201,7 @@ CONFIG_NET=y
 CONFIG_NET_IPv4=y
 CONFIG_NET_TCP=y
 CONFIG_NET_UDP=y
+CONFIG_OCRE_NETWORKING=y
 ```
 
 It enables what the containers need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. The virtual files for the network use `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`, which they enable. For names, NuttX needs `CONFIG_NETDB_DNSCLIENT`. For UDP in the virtual files, set `CONFIG_NET_UDP_NPOLLWAITERS=2`, because a container and Ocre wait for the same socket. The default is 1, and then `CONFIG_OCRE_VFS_NET_UDP` is not possible. For the same reason, set `CONFIG_NET_USRSOCK_NPOLLWAITERS=2` if your device uses `CONFIG_NET_USRSOCK`, as the simulator does. With 1, a server in a container works, but it never waits, and uses all the time of the processor. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.

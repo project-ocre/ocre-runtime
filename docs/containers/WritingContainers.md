@@ -155,7 +155,7 @@ A container cannot leave these directories, not even with `..` or a symbolic lin
 
 Mounts use the paths of the file system of the device, such as `/data/shared:/data` on NuttX, and `/lfs/shared:/data` on Zephyr.
 
-The `filesystem` capability needs `CONFIG_OCRE_FILESYSTEM`. Mounts of directories that the container can write always work. Single files, and everything with `:ro`, need [virtual files](../using/vfs/README.md), with the option `CONFIG_OCRE_VFS_BIND`. By default, all of these are enabled on NuttX, but not on Zephyr. The [firmware](../building/samples/firmware.md) samples have them on both.
+The `filesystem` capability needs `CONFIG_OCRE_FILESYSTEM`. Mounts of directories that the container can write always work. Single files, and everything with `:ro`, need [virtual files](../using/vfs/README.md), with the option `CONFIG_OCRE_VFS_BIND`. By default, none of these is enabled. The [firmware](../building/samples/firmware.md) samples have them on both systems.
 
 Some functions for files do not exist: check the [differences between the systems](#differences-between-the-systems).
 

@@ -50,7 +50,7 @@ By default, the containers are only in memory. After a restart of the device, or
 | System | Option | Default |
 |--------|--------|---------|
 | Linux | `-DOCRE_KEEP_CONTAINERS=ON`, for [`cmake`](CustomLinuxApplication.md#containers-after-a-restart-of-your-application) | Off |
-| NuttX | `CONFIG_OCRE_KEEP_CONTAINERS=y` | On if `ocred` is in the build, otherwise off |
+| NuttX | `CONFIG_OCRE_KEEP_CONTAINERS=y` | On with `ocred` and `CONFIG_OCRE_FILESYSTEM`, otherwise off |
 | Zephyr | `CONFIG_OCRE_KEEP_CONTAINERS=y` | Off. The `firmware` sample enables it |
 
 Then they are saved in the working directory, except for the ones with `auto_remove`:

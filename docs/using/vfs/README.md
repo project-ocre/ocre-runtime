@@ -262,7 +262,7 @@ Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. 
 
 | Option | Default |
 |--------|---------|
-| `CONFIG_OCRE_VFS` | Yes on NuttX, and no on Zephyr |
+| `CONFIG_OCRE_VFS` | No |
 | `CONFIG_OCRE_VFS_NULL` | Yes |
 | `CONFIG_OCRE_VFS_RANDOM` | Yes. Check where the [random numbers](drivers/random.md#differences-between-the-systems) come from |
 | `CONFIG_OCRE_VFS_TIMER`, `CONFIG_OCRE_VFS_TIMERFD` | Yes |

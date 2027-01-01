@@ -346,7 +346,7 @@ comment "Features of the containers"
 
 config OCRE_FILESYSTEM
 	bool "Files for the containers"
-	default y
+	default n
 	---help---
 		Give a root directory to the containers with the filesystem
 		capability.
@@ -374,7 +374,7 @@ config OCRE_KEEP_CONTAINERS
 
 config OCRE_NETWORKING
 	bool "Network for the containers"
-	default y if NET_IPv4 && NET_TCP
+	default n
 	depends on NET_IPv4
 	select NET_TCP_WRITE_BUFFERS if NET_TCP && !NET_TCP_NO_STACK
 	select NET_SOLINGER if NET_TCP && !NET_TCP_NO_STACK
@@ -403,7 +403,7 @@ config OCRE_SHARED_HEAP_BUF_SIZE
 
 config OCRE_VFS
 	bool "Virtual files for the containers"
-	default y
+	default n
 	select EVENT_FD
 	---help---
 		Files that are served by drivers of Ocre. The containers use them

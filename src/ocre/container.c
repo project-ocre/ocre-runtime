@@ -50,7 +50,7 @@
 #include "util/string_array.h"
 #include "volume.h"
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 #include "../vfs/vfs_container.h"
 #endif
 
@@ -1390,11 +1390,13 @@ error:
 	return NULL;
 }
 
+#ifdef CONFIG_OCRE_VFS
 /* Tell if the image says that its program writes in this directory */
 static bool is_image_volume(const struct ocre_container_image *image, const char *path)
 {
 	return ocre_util_string_array_lookup((const char **)image->info.volumes, path);
 }
+#endif
 
 /* Tell if the image has a directory at this path. Returns 1 if it is empty, 2 if not, and negative if there is not
  * enough memory. */
@@ -1488,7 +1490,7 @@ static int check_needs(const struct ocre_container_image *image, const struct oc
 		.environment = (const char *const *)environment,
 		.no_needs = (const char *const *)config->no_needs,
 		.volumes = (const char *const *)image->info.volumes,
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 		.files = ocre_container_files_get_table(image->files),
 #endif
 		.program_size = image->info.program_size,
@@ -1643,7 +1645,7 @@ static int add_own_volumes(const char *rootfs, const struct ocre_container_image
 	return 0;
 }
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 
 /* The driver reads them from the layers. Each entry at the top of the image is one device. */
 static int add_image_files(const char *rootfs, const struct ocre_container_image *image, char *const *given,
@@ -1692,7 +1694,7 @@ static int add_image_files(const char *rootfs, const struct ocre_container_image
 
 #endif
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 
 /* A volume that is still empty shows the files that the image has at its place. They are only copied for a container
  * that can change them. For the others, the directory of the image takes the place of the volume, until the container
@@ -1766,7 +1768,7 @@ static int add_files(const char *rootfs, const struct ocre_container_image *imag
 
 	int rc = rootfs ? add_own_volumes(rootfs, image, given, is_new, devices, error) : 0;
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	rc = rc || add_image_files(rootfs, image, given, devices, error);
 #else
 	if (image->files && ocre_util_string_array_append(warnings, "The container cannot read the files of the image, "
@@ -1781,7 +1783,7 @@ static int add_files(const char *rootfs, const struct ocre_container_image *imag
 	return rc ? -1 : 0;
 }
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 /* For check_files() */
 struct file_check {
 	struct ocre_oci_requirements *requirements;
@@ -2021,7 +2023,7 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 		goto error_sem;
 	}
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	/* Another mount of the same volume can have filled it now */
 
 	if (use_image_files(context_workdir, config->mounts, &image, devices, error)) {
@@ -2035,7 +2037,7 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 		goto error_sem;
 	}
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	struct file_check file_check = {.requirements = &requirements, .error = error};
 #endif
 
@@ -2051,7 +2053,7 @@ struct ocre_container *ocre_container_create(const char *rootfs, const char *con
 		.argv = (const char **)container->argv + 1,
 		.envp = (const char **)container->envp,
 		.devices = (const char **)devices,
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 		.image_files = ocre_container_files_get_image(image.files),
 		.check_files = has_files(&requirements) ? check_files : NULL,
 		.check_files_arg = &file_check,

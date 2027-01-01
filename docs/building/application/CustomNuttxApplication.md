@@ -49,7 +49,9 @@ In `nuttx`, configure your board as usual. Then open the menu, and enable "Ocre 
 make menuconfig
 ```
 
-It only appears if the [options that it needs](NuttxConfiguration.md#start-from-this) are right. [Configuration for NuttX](NuttxConfiguration.md) has the options to start from, and what each feature needs.
+Then enable what your containers can use, such as files and the network, because [all of this is off by default](NuttxConfiguration.md#features).
+
+"Ocre container runtime" only appears if the [options that it needs](NuttxConfiguration.md#start-from-this) are right. [Configuration for NuttX](NuttxConfiguration.md) has the options to start from, and what each feature needs.
 
 **Do not enable "Webassembly Micro Runtime" (`CONFIG_INTERPRETERS_WAMR`) in "Interpreters".** This is the same runtime engine, but Ocre brings its own version of it. In one firmware, both would have the same functions. So if it is enabled, "Ocre container runtime" is not in the menu, and NuttX does not tell why.
 

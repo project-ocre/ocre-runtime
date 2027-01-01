@@ -65,7 +65,7 @@ The sum is 5050
 The container ended with 0
 ```
 
-[Ocre Library](OcreLibrary.md) explains how to build it. On Linux and NuttX, virtual files are already enabled. On Zephyr, also set `CONFIG_OCRE_VFS=y`.
+[Ocre Library](OcreLibrary.md) explains how to build it. On Linux, virtual files are already enabled. On NuttX and Zephyr, also set `CONFIG_OCRE_VFS=y`.
 
 ## Rules
 
