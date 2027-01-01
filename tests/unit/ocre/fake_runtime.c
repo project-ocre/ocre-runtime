@@ -6,7 +6,13 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* The firmware of the boards has the real one too. There, the linker replaces it: check boards.inc. */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define ocre_wamr_vtable __wrap_ocre_wamr_vtable
+#endif
 
 #include <ocre/error.h>
 #include <ocre/runtime/wamr/wasip1.h>
@@ -14,12 +20,20 @@
 #include "../../../src/vfs/vfs_container.h"
 #include "fake_runtime.h"
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+/* Nobody needs this one. But without it, GNU ld 2.42 crashes when it links the simulator of NuttX with "-r": each
+ * function or variable that it replaces needs somebody who uses the real one.
+ */
+extern const struct ocre_runtime_vtable __real_ocre_wamr_vtable;
+const struct ocre_runtime_vtable *const fake_replaced_vtable = &__real_ocre_wamr_vtable;
+#endif
+
 struct fake_runtime fake = {
 	.mutex = PTHREAD_MUTEX_INITIALIZER,
 	.cond = PTHREAD_COND_INITIALIZER,
 };
 
-/* Memory allocations can fail on purpose in the code under test, so do not allocate any memory here */
+/* Memory allocations can fail on purpose in the code under test, so only fake_runtime_reset() allocates memory */
 
 static void misuse(const char *what)
 {
@@ -47,6 +61,23 @@ static void unlock(void)
 	pthread_mutex_unlock(&fake.mutex);
 }
 
+/* A container that is still running uses its memory. This is only possible after a test that failed. */
+static void forget_containers(void)
+{
+	bool used = false;
+
+	for (int i = 0; i < fake.count; i++) {
+		used |= fake.containers[i].executing;
+	}
+
+	if (!used) {
+		free(fake.containers);
+	}
+
+	fake.containers = NULL;
+	fake.count = 0;
+}
+
 void fake_runtime_reset(void)
 {
 	pthread_mutex_lock(&fake.mutex);
@@ -65,11 +96,29 @@ void fake_runtime_reset(void)
 	fake.unpause_result = 0;
 	fake.init_count = 0;
 	fake.deinit_count = 0;
-	fake.count = 0;
 	fake.misuse = NULL;
 
-	memset(fake.containers, 0, sizeof(fake.containers));
+	forget_containers();
+	fake.containers = calloc(FAKE_CONTAINERS, sizeof(*fake.containers));
 
+	unlock();
+}
+
+void fake_runtime_let_end(void)
+{
+	pthread_mutex_lock(&fake.mutex);
+	fake.never_ready = false;
+	fake.ignores_kill = false;
+	fake.stop_result = 0;
+	fake.kill_result = 0;
+	fake.unpause_result = 0;
+	unlock();
+}
+
+void fake_runtime_free(void)
+{
+	pthread_mutex_lock(&fake.mutex);
+	forget_containers();
 	unlock();
 }
 
@@ -172,13 +221,13 @@ static void *create(const struct ocre_runtime_vtable *runtime, const struct ocre
 
 	pthread_mutex_lock(&fake.mutex);
 
-	if (fake.count == FAKE_CONTAINERS) {
+	if (!fake.containers || fake.count == FAKE_CONTAINERS) {
 		/* Otherwise this would look like the failure that some tests ask for */
 
 		misuse("The test needs more containers than the fake has");
 	}
 
-	if (fake.create_fails || fake.count == FAKE_CONTAINERS) {
+	if (fake.create_fails || !fake.containers || fake.count == FAKE_CONTAINERS) {
 		if (fake.create_error) {
 			ocre_error_set(args->error, OCRE_ERROR_NOT_FOUND, "%s", fake.create_error);
 		}

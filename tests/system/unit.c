@@ -18,12 +18,15 @@
 
 #include <unity.h>
 
+#include "board_wrap.h"
 #include "files.h"
 
 /* The list has all of this, and each part of this file needs something else of it */
 
 #define UNIT_TEST_ONLY_LINUX(name)
-#define UNIT_TEST_WRAP(function)
+#define UNIT_TEST_WRAP(name, function)
+#define UNIT_TEST_WRAP_ALL(function)
+#define UNIT_TEST_WRAP_CALL(name, function)
 
 #ifdef __ZEPHYR__
 #define UNIT_TEST_ZEPHYR(name, file) UNIT_TEST(name, file)
@@ -148,7 +151,9 @@ int main(void)
 		const UNITY_COUNTER_TYPE before = Unity.NumberOfTests;
 
 		test = &tests[i];
+		board_wrap_start(test->name);
 		test->main();
+		board_wrap_start(NULL);
 
 		if (Unity.NumberOfTests == before) {
 			without_cases = test->name;

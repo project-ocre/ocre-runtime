@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <ftw.h>
 #endif
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +30,8 @@
 #include "../../../src/ocre/util/rm_rf.h"
 #endif
 
-#define PATHS 8
+#define PATHS	8
+#define MAX_FDS 64 /* More than a board has */
 
 char tmp_dir[64];
 
@@ -61,6 +63,20 @@ bool tmp_exists(const char *name)
 	struct stat st;
 
 	return ocre_platform_lstat(tmp_path(name), &st) == 0;
+}
+
+int count_open_fds(void)
+{
+	int count = 0;
+	struct stat st;
+
+	/* Whatever fstat() says about a socket or a pipe, it is open */
+
+	for (int fd = 0; fd < MAX_FDS; fd++) {
+		count += !fstat(fd, &st) || errno != EBADF;
+	}
+
+	return count;
 }
 
 #else
@@ -158,6 +174,25 @@ void tmp_write(const char *name, const void *data, size_t size)
 	TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, fd, name);
 	TEST_ASSERT_TRUE_MESSAGE(write(fd, data, size) == (ssize_t)size, name);
 	TEST_ASSERT_EQUAL_INT(0, close(fd));
+}
+
+size_t tmp_read(const char *name, void *data, size_t size)
+{
+	size_t done = 0;
+	ssize_t len = 1;
+	const int fd = open(tmp_path(name), O_RDONLY);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, fd, name);
+
+	while (done < size && len > 0) {
+		len = read(fd, (char *)data + done, size - done);
+		TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, len, name);
+		done += (size_t)len;
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
+
+	return done;
 }
 
 void tmp_mkdir(const char *name)

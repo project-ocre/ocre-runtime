@@ -74,7 +74,8 @@ CSRCS += $(foreach test,$(UNIT_TESTS),$(call unit_file,$(test)))
 $(foreach test,$(UNIT_TESTS),$(eval $(call unit_file,$(test))_CFLAGS = -include board_test.h -DBOARD_TEST=$(call unit_name,$(test))))
 
 CSRCS += $(UNIT)/common/fail_alloc.c $(UNIT)/common/files.c $(UNIT)/ocre/oci/oci_fixture.c $(UNIT)/vfs/mounted.c
-CSRCS += $(UNIT)/common/worker.c $(UNIT)/common/worker_nuttx.c
+CSRCS += $(UNIT)/ocre/fake_runtime.c $(UNIT)/ocre/ocre_fixture.c
+CSRCS += $(UNIT)/common/worker.c $(UNIT)/common/worker_nuttx.c $(UNIT)/common/board_wrap.c
 
 # The keys that the test oci_firmware_keys has, as with OCRE_TRUST_FILES
 
@@ -89,7 +90,7 @@ generated/trusted_keys.inc: $(OCRE)/src/ocre/oci/trusted_keys.py $(KEY_FILES)
 
 CSRCS += $(OCRE)/src/ipc/channel.c $(OCRE)/src/ipc/key.c $(OCRE)/src/platform/common/tls_none.c
 
-CFLAGS += $(foreach dir,src/ocre src/ipc/include src/vfs/include tests/unit/ocre/oci tests/unit/vfs,${INCDIR_PREFIX}$(OCRE)/$(dir))
+CFLAGS += $(foreach dir,src/ocre src/ipc/include src/vfs/include src/runtime/wamr-wasip1/include tests/unit/ocre tests/unit/ocre/oci tests/unit/vfs,${INCDIR_PREFIX}$(OCRE)/$(dir))
 CFLAGS += -DOCRE_IPC_REQUEST_MAX=4096 -DOCRE_TEST_BOARD_DIRECTORY='"/tmp/unit"'
 CFLAGS += -DOCRE_TEST_ROOT='"$(OCRE_TEST_ROOT)"'
 endif

@@ -60,7 +60,7 @@ They use the same Ocre Library as the rest of the firmware, with the configurati
 
 - The compiler includes `tests/unit/common/board_test.h` before each test. It gives other names to `main()`, `setUp()` and `tearDown()`, so the tests do not change.
 - The firmware has the files that the tests read, such as the ones in `data`.
-- The linker replaces `malloc()` and the functions of `UNIT_TEST_WRAP()` in the whole firmware.
+- The linker replaces `malloc()`, the runtime engine, and the functions of `UNIT_TEST_WRAP()` in the whole firmware.
 
 ## Details
 
@@ -83,7 +83,8 @@ Test what the headers and the documentation define, and not how it is implemente
 
 Then add a line to `tests/unit/boards.inc`. Without it, CMake fails.
 
-- Does the test only need C, files and memory? Then use `UNIT_TEST()`, with its name and its file. There is nothing else to do: the next build for NuttX and Zephyr has it.
+- Does the test only need C, files, memory, threads or the fake runtime engine? Then use `UNIT_TEST()`, with its name and its file. The next build for NuttX and Zephyr has it.
+- If it needs another source file, for example a helper, this file is not in the list. Add it to `target_sources()` in `tests/system/zephyr/unit/CMakeLists.txt`, and to `CSRCS` in `tests/system/nuttx/apps/testing/ocre/Makefile`.
 - If only one of the two systems can run it, use `UNIT_TEST_NUTTX()` or `UNIT_TEST_ZEPHYR()`, with the reason.
 - If it reads a file of the repository, use `read_repository_file()`, and also add a line with `UNIT_TEST_DATA()`.
 - Only if it cannot run on a board, use `UNIT_TEST_ONLY_LINUX()`, below the reason that it has. That it fails there is no reason: find out why.
@@ -95,7 +96,7 @@ Then add a line to `tests/unit/boards.inc`. Without it, CMake fails.
 These helpers are for all the tests:
 
 - To test the lack of memory, use `fail_alloc_start()`.
-- To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test. On the boards, this is only possible for a function that nothing else there needs, with `UNIT_TEST_WRAP()`.
+- To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test. On the boards, `UNIT_TEST_WRAP()` in `boards.inc` does this, or `UNIT_TEST_WRAP_CALL()` for a system call. Several tests can replace the same function: `common/board_wrap.c` calls the one of the test that runs, or the real one. A function that no other test replaces also needs a line there and in `common/board_test.h`.
 - To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this. It also works on the boards: each system has its own file that looks at the state of the threads, such as `worker_zephyr.c`.
 
 ### Random data

@@ -24,10 +24,13 @@ set(UNIT ${OCRE_ROOT}/tests/unit)
 target_sources(app
     PRIVATE
     ../../unit.c
+    ${UNIT}/common/board_wrap.c
     ${UNIT}/common/fail_alloc.c
     ${UNIT}/common/files.c
     ${UNIT}/common/worker.c
     ${UNIT}/common/worker_zephyr.c
+    ${UNIT}/ocre/fake_runtime.c
+    ${UNIT}/ocre/ocre_fixture.c
     ${UNIT}/ocre/oci/oci_fixture.c
     ${UNIT}/vfs/mounted.c
     # The firmware has no remote control, so it also does not have these
@@ -52,8 +55,8 @@ foreach(line ${lines})
             COMPILE_OPTIONS "-include;${UNIT}/common/board_test.h;-Werror=implicit-function-declaration"
             COMPILE_DEFINITIONS "BOARD_TEST=${CMAKE_MATCH_2};_GNU_SOURCE="
         )
-    elseif(line MATCHES "^UNIT_TEST_WRAP\\((.+)\\)$")
-        zephyr_ld_options(-Wl,--wrap=${CMAKE_MATCH_1})
+    elseif(line MATCHES "^UNIT_TEST_WRAP(_ALL|_CALL)?\\((.+, )?([a-z0-9_]+)\\)$")
+        zephyr_ld_options(-Wl,--wrap=${CMAKE_MATCH_3})
     elseif(line MATCHES "^UNIT_TEST_DATA\\(\"(.+)\"\\)$")
         set_property(SOURCE ../../unit.c APPEND PROPERTY OBJECT_DEPENDS ${OCRE_ROOT}/${CMAKE_MATCH_1})
     endif()
@@ -85,10 +88,12 @@ target_compile_definitions(app
 target_include_directories(app
     PRIVATE
     ${UNIT}/common
+    ${UNIT}/ocre
     ${UNIT}/ocre/oci
     ${UNIT}/vfs
     ${OCRE_ROOT}/src/ipc/include
     ${OCRE_ROOT}/src/ocre
+    ${OCRE_ROOT}/src/runtime/wamr-wasip1/include
 )
 
 target_link_libraries(app

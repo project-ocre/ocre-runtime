@@ -119,10 +119,7 @@ static void assert_written(const char *path, const char *image)
 	char expected[64], data[64];
 	const size_t len = snprintf(expected, sizeof(expected), "image=%s%carg=one%carg=two", image, '\0', '\0');
 
-	FILE *f = fopen(tmp_path(path), "r");
-	TEST_ASSERT_NOT_NULL(f);
-	const size_t size = fread(data, 1, sizeof(data), f);
-	fclose(f);
+	const size_t size = tmp_read(path, data, sizeof(data));
 
 	/* There is one more zero byte at the end */
 
@@ -138,12 +135,16 @@ static void test_write(void)
 	tmp_mkdir("c");
 	TEST_ASSERT_EQUAL_INT(0, write_config("c", "a.wasm"));
 	TEST_ASSERT_FALSE(tmp_exists("c/.config"));
+#ifdef O_DIRECTORY /* On Zephyr, a directory cannot be opened */
 	TEST_ASSERT_EQUAL_INT(1, synced_directories);
+#endif
 
 	/* It can have secrets */
 
 	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("c/config"), &st));
+#ifndef __ZEPHYR__ /* It has no users, and no permissions */
 	TEST_ASSERT_EQUAL_HEX(0600, st.st_mode & 0777);
+#endif
 
 	assert_written("c/config", "a.wasm");
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
@@ -234,6 +235,14 @@ static void test_invalid_config(void)
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 }
 
+/* Zephyr does not know when a file was changed. So there, all of them have the same time. */
+static void set_time(const char *path, const struct timespec times[2])
+{
+#ifndef __ZEPHYR__
+	TEST_ASSERT_EQUAL_INT(0, utimensat(AT_FDCWD, tmp_path(path), times, 0));
+#endif
+}
+
 /* The first one is the oldest, but if step is 0, all of them have the same time */
 static void create_containers(const char *const names[4], int step)
 {
@@ -244,13 +253,18 @@ static void create_containers(const char *const names[4], int step)
 		tmp_mkdir(names[i]);
 		TEST_ASSERT_EQUAL_INT(0, write_config(names[i], "a.wasm"));
 		snprintf(path, sizeof(path), "%s/config", names[i]);
-		TEST_ASSERT_EQUAL_INT(0, utimensat(AT_FDCWD, tmp_path(path), times, 0));
+		set_time(path, times);
 	}
 }
 
 static void test_list(void)
 {
 	static const char *const names[] = {"m", "z", "a", "k"};
+#ifdef __ZEPHYR__
+	static const char *const sorted[] = {"a", "k", "m", "z"};
+#else
+	static const char *const *const sorted = names;
+#endif
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_store_list(tmp_dir, &ids));
 	TEST_ASSERT_NOT_NULL(ids);
@@ -267,7 +281,7 @@ static void test_list(void)
 	tmp_write("file", "", 0);
 
 	TEST_ASSERT_EQUAL_INT(4, ocre_container_store_list(tmp_dir, &ids));
-	TEST_ASSERT_EQUAL_STRING_ARRAY(names, ids, 4);
+	TEST_ASSERT_EQUAL_STRING_ARRAY(sorted, ids, 4);
 	TEST_ASSERT_NULL(ids[4]);
 }
 
@@ -279,10 +293,11 @@ static void test_list_with_unreadable(void)
 	tmp_mkdir("a");
 	TEST_ASSERT_EQUAL_INT(0, write_config("a", "a.wasm"));
 	tmp_mkdir("unreadable");
-	TEST_ASSERT_EQUAL_INT(0, symlink("config", tmp_path("unreadable/config")));
 
-	TEST_ASSERT_EQUAL_INT(2, ocre_container_store_list(tmp_dir, &ids));
-	TEST_ASSERT_EQUAL_STRING_ARRAY(names, ids, 2);
+	if (tmp_symlink("config", "unreadable/config")) {
+		TEST_ASSERT_EQUAL_INT(2, ocre_container_store_list(tmp_dir, &ids));
+		TEST_ASSERT_EQUAL_STRING_ARRAY(names, ids, 2);
+	}
 }
 
 static void test_list_without_times(void)
@@ -303,17 +318,30 @@ static void test_list_with_a_read_error(void)
 
 	create_containers(names, 0);
 
-	for (int i = 0; i < 6; i++) {
-		entries_before_error = i;
+	int calls = 0;
+
+	/* After each number of calls, until there is no error anymore. Only some systems also have "." and "..". */
+
+	for (bool failed = true; failed; calls++) {
+		entries_before_error = calls;
 
 		const int count = ocre_container_store_list(tmp_dir, &ids);
 		const int error = errno;
 
+		failed = count < 0;
 		entries_before_error = -1;
-		TEST_ASSERT_EQUAL_INT(-1, count);
-		TEST_ASSERT_EQUAL_INT(EIO, error);
-		TEST_ASSERT_NULL(ids);
+
+		if (failed) {
+			TEST_ASSERT_EQUAL_INT(EIO, error);
+			TEST_ASSERT_NULL(ids);
+		} else {
+			TEST_ASSERT_EQUAL_INT(4, count);
+		}
 	}
+
+	/* It failed before each of the containers and before the end of the directory, and then it worked */
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(6, calls);
 }
 
 static void test_list_of_nothing(void)
