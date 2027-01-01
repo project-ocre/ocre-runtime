@@ -104,8 +104,14 @@ char *ocre_util_read_file(const char *path, size_t *len)
 		return NULL;
 	}
 
-	if (!fstat(fd, &st) && !(data = malloc(st.st_size + 1))) {
-		errno = ENOMEM;
+	/* Some systems can read a directory too, for example NuttX */
+
+	if (!fstat(fd, &st)) {
+		if (S_ISDIR(st.st_mode)) {
+			errno = EISDIR;
+		} else if (!(data = malloc(st.st_size + 1))) {
+			errno = ENOMEM;
+		}
 	}
 
 	if (data) {

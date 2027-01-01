@@ -58,7 +58,16 @@ static int read_headers(int fd, struct ocre_oci_tar *tar, struct ocre_error *err
 	ssize_t count;
 	struct stat st;
 
-	if (fstat(fd, &st)) {
+	int rc = fstat(fd, &st);
+
+	/* Some systems can read a directory too, for example NuttX */
+
+	if (!rc && S_ISDIR(st.st_mode)) {
+		errno = EISDIR;
+		rc = -1;
+	}
+
+	if (rc) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Failed to read the files of the image: %s", strerror(errno));
 		return -1;
 	}
