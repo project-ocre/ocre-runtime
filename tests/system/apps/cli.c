@@ -18,6 +18,8 @@
  * read FILE           Write the content of a file to the output
  * delete FILE         Delete a file
  * talk FILE TEXT      Write a line and an empty one to a file, and then its answer to the output
+ * fill FILE COUNT     Write to a file until this fails, and then write "error N" to the output. After each COUNT
+ *                     blocks of 2 KB, save the file.
  * ls DIR              Write the names in a directory, one in each line
  * mkdir FD NAME       Create a directory in the one with this number, and write "ok" or "error N" to the output
  * open FILE           Open a file for reading, and keep it open for next
@@ -92,6 +94,7 @@ IMPORT(environ_sizes_get) int32_t environ_sizes_get(uint32_t *count, uint32_t *s
 IMPORT(environ_get) int32_t environ_get(char **env, char *data);
 IMPORT(fd_read) int32_t fd_read(int32_t fd, const struct buffer *iovs, uint32_t count, uint32_t *n);
 IMPORT(fd_write) int32_t fd_write(int32_t fd, const struct buffer *iovs, uint32_t count, uint32_t *n);
+IMPORT(fd_sync) int32_t fd_sync(int32_t fd);
 IMPORT(fd_close) int32_t fd_close(int32_t fd);
 IMPORT(fd_prestat_get) int32_t fd_prestat_get(int32_t fd, struct dir_prestat *prestat);
 IMPORT(fd_prestat_dir_name) int32_t fd_prestat_dir_name(int32_t fd, char *path, uint32_t len);
@@ -115,6 +118,7 @@ IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 #define O_DIRECTORY	2
 #define O_TRUNC		8
 #define RIGHT_READ	0x2ULL
+#define RIGHT_SYNC	0x10ULL
 #define RIGHT_WRITE	0x40ULL
 #define RIGHT_READDIR	0x4000ULL
 #define SHUT_WR		2
@@ -316,6 +320,34 @@ static int32_t open_file(const char *path, uint32_t flags, uint64_t rights)
 	return fd;
 }
 
+/* The numbers of the errors are the ones of WASI */
+static void write_error(int32_t error)
+{
+	char text[] = "error 00";
+
+	text[6] = (char)('0' + error / 10 % 10);
+	text[7] = (char)('0' + error % 10);
+	write_line(1, text);
+}
+
+/* When there is no space left, littlefs forgets what was not saved */
+static void fill(int32_t fd, uint32_t count)
+{
+	const struct buffer buffer = {data, sizeof(data)};
+	int32_t error = 0;
+	uint32_t n;
+
+	while (!error) {
+		for (uint32_t i = 0; i < count && !error; i++) {
+			error = fd_write(fd, &buffer, 1, &n);
+		}
+
+		error = error ? error : fd_sync(fd);
+	}
+
+	write_error(error);
+}
+
 static void delete_file(const char *path)
 {
 	const int32_t dir = find_directory(&path);
@@ -325,15 +357,15 @@ static void delete_file(const char *path)
 	}
 }
 
-/* The numbers of the errors are the ones of WASI */
 static void create_directory(int32_t fd, const char *name)
 {
 	const int32_t error = path_create_directory(fd, name, length(name));
-	char text[] = "error 00";
 
-	text[6] = (char)('0' + error / 10 % 10);
-	text[7] = (char)('0' + error % 10);
-	write_line(1, error ? text : "ok");
+	if (error) {
+		write_error(error);
+	} else {
+		write_line(1, "ok");
+	}
 }
 
 static void list(int32_t fd)
@@ -669,6 +701,20 @@ void _start(void)
 			const int32_t fd = open_file(next, O_CREAT | O_TRUNC, RIGHT_WRITE);
 
 			write_line(fd, strings[i + 2]);
+			fd_close(fd);
+			i += 2;
+		} else if (equal(strings[i], "fill") && i + 2 < count) {
+			const uint32_t blocks = number(strings[i + 2]);
+
+			/* Without any, the file never becomes too large */
+
+			if (!blocks) {
+				proc_exit(111);
+			}
+
+			const int32_t fd = open_file(next, O_CREAT | O_TRUNC, RIGHT_WRITE | RIGHT_SYNC);
+
+			fill(fd, blocks);
 			fd_close(fd);
 			i += 2;
 		} else if (equal(strings[i], "read")) {

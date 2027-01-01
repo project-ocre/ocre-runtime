@@ -6,5 +6,6 @@
 # A module of Zephyr with the commands that only the firmware for test_cli.py has. build.sh adds it.
 
 zephyr_library()
-zephyr_library_sources(only_signed.c)
+zephyr_library_sources(memory.c only_signed.c)
+zephyr_library_sources_ifdef(CONFIG_DNS_RESOLVER name_server.c)
 zephyr_library_include_directories(../../../../src/ocre)

@@ -29,13 +29,13 @@ The packages for Linux and the OCI image have their own end-to-end tests. They i
 
 ## How it works
 
-It makes the images with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image), and pulls them from a registry in the test. This is the one of `ocre-image serve`, with faults that a test can switch on, such as a wrong digest, a missing permission, or a connection that ends too early. So the tests need no internet. For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
+It makes the images with [`ocre-image`](../../containers/BuildingImages.md#with-ocre-image), and pulls them from a registry in the test. This is the one of `ocre-image serve`, with faults that a test can switch on, such as a wrong digest, a missing permission, or a connection that ends too early. So the tests need no internet, except some of the ones [on a real board](#on-a-real-board). For https, the test creates its own certificates with the `openssl` program. They are new each time, and never in the repository. The containers are all the same small program, `tests/system/apps/cli.c`, which does what its arguments say.
 
 Only a few tests use other programs from this directory: `network.c` and `sockets.c` for the network, `shared_heap.c` for the shared memory, and the one in `threads_wasm.h` for busy containers with threads on NuttX.
 
 The differences between the targets are in `targets.py`. For example, on NuttX and Zephyr only 4096 bytes of the output of a container are kept, and on Zephyr the commands cannot use pipes or files as their input and output. If something else is different, a test fails.
 
-The test ends after 30 minutes, or after an hour on a real board, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this. With 0, there is no limit. `make run-systests` and CI use less, so that the test always ends before their own limits.
+The test ends after 30 minutes, or after two hours on a real board, and tells where it was. Set the `OCRE_CLI_TIMEOUT` environment variable, in seconds, to change this. With 0, there is no limit. `make run-systests` and CI use less, so that the test always ends before their own limits.
 
 If the programs were built with a [sanitizer](README.md#sanitizers), the test fails if it finds an error in any process on Linux, also in the ones of the containers and of the daemon.
 
@@ -225,9 +225,11 @@ ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w
 ocre-runtime/tests/system/cli/test_cli.py board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build.certificates --connect network.txt
 ```
 
-Without `--connect`, the tests that restart the board are skipped. It is not necessary for a board without a network. Without `--certificates`, the tests of https are skipped. The firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS` for them, with [NuttX](../../building/application/NuttxConfiguration.md#downloads-with-https) and with [Zephyr](../../building/application/ZephyrConfiguration.md#downloads-with-https).
+Without `--connect`, the tests that restart the board are skipped. It is not necessary for a board without a network. Without `--certificates`, the tests of https are skipped. With it, some of them need the internet: the board downloads from `dns.google`, `gitlab.com`, GitHub and `ghcr.io`. The firmware needs `CONFIG_OCRE_DOWNLOAD_HTTPS` for them, with [NuttX](../../building/application/NuttxConfiguration.md#downloads-with-https) and with [Zephyr](../../building/application/ZephyrConfiguration.md#downloads-with-https).
 
-The test takes 20 to 30 minutes with NuttX, because writing to the flash is slow.
+With the first versions of the RP2350, such as on many Pico Plus 2 W, add `--rp2350-e9`. A pin with `pull=down` can stay high there. This is the error E9 in the datasheet of the chip, and the test does not use this option then.
+
+With the remote control, the test takes 45 to 50 minutes on the ESP32-S3, and 75 minutes on the Pico Plus 2 W. Writing to the flash and the encryption of each connection need a large part of it.
 
 ## The firmware for the users
 
