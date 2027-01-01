@@ -100,7 +100,7 @@ int ocre_populate_context_workdir(const char *working_directory, struct ocre_err
 	return 0;
 }
 
-#if CONFIG_OCRE_FILESYSTEM
+#ifdef CONFIG_OCRE_FILESYSTEM
 /* The daemonless program on Linux saves the settings of its containers, and so does the library if it keeps them. They
  * stay until the user removes them, also the ones with a name that is not allowed anymore. Anything else is left from a
  * process that did not exit cleanly. In doubt, it stays.
@@ -318,7 +318,7 @@ struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error 
 		goto error;
 	}
 
-#if CONFIG_OCRE_FILESYSTEM
+#ifdef CONFIG_OCRE_FILESYSTEM
 	ocre_delete_container_workdirs(workdir);
 	ocre_volume_clean(workdir);
 #endif

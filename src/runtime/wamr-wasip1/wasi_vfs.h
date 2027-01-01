@@ -30,7 +30,7 @@
 /** The virtual files of one instance. For all the functions, NULL means that the container does not have any. */
 struct wasi_vfs;
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 
 /**
  * @brief Replace the WASI functions

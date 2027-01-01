@@ -33,7 +33,7 @@
 
 #include "wasi_vfs.h"
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 #include "../../vfs/vfs_container.h"
 #endif
 
@@ -595,7 +595,7 @@ static int check_directories(const char **devices, const struct ocre_runtime_cre
 {
 	int rc = 0;
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	if (args->check_files) {
 		struct ocre_vfs *vfs =
 			ocre_vfs_create((const char *const *)devices, args->context_workdir, NULL, args->error);
@@ -655,7 +655,7 @@ static int add_devices(struct wamr_context *context, const char **devices, const
 		return check_directories(devices, args);
 	}
 
-#if CONFIG_OCRE_VFS
+#ifdef CONFIG_OCRE_VFS
 	while (context->dir_map_list_len) {
 		free(context->dir_map_list[--context->dir_map_list_len]);
 		context->dir_map_list[context->dir_map_list_len] = NULL;
@@ -845,7 +845,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 				"option '-D'");
 			goto error;
 		}
-#if CONFIG_OCRE_NETWORKING || defined(CONFIG_OCRE_VFS_NET)
+#if defined(CONFIG_OCRE_NETWORKING) || defined(CONFIG_OCRE_VFS_NET)
 		else if (!strcmp(*cap, "networking")) {
 #ifdef CONFIG_OCRE_VFS_NET
 			if (!with_network) {
@@ -857,7 +857,7 @@ static void *instance_create(const struct ocre_runtime_create_args *args)
 				devices = with_network;
 			}
 #endif
-#if CONFIG_OCRE_NETWORKING
+#ifdef CONFIG_OCRE_NETWORKING
 			/* For the images that use the functions for sockets of the runtime engine */
 
 			static const char *addr_pool[] = {
