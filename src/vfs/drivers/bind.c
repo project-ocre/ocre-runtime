@@ -251,6 +251,11 @@ static int bind_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 
 	if (writing) {
 		flags |= file->flags & OCRE_VFS_READ ? O_RDWR : O_WRONLY;
+	} else if (file->flags & OCRE_VFS_TRUNC && mount->type == OCRE_VFS_REGULAR_FILE) {
+		/* POSIX does not define what O_TRUNC does without writing: some systems ignore it, or fail. The
+		 * container still cannot write to this file. */
+
+		flags |= O_RDWR;
 	} else {
 		flags |= O_RDONLY;
 	}
