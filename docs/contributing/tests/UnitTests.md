@@ -9,7 +9,7 @@ This page is for everybody who changes Ocre. It shows how to build and run the u
 
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-Currently, these only run on Linux. Some of them test code for NuttX and Zephyr: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. They are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
+Currently, these only run on Linux, also [with 32 bits](#32-bits). Some of them test code for NuttX and Zephyr: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. They are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
 
 To test Ocre as a whole, check the [System tests](SystemTests.md).
 
@@ -30,6 +30,17 @@ make -j run-unittests
 ```
 
 If a test fails, its output is printed and the command fails. The logs have the same names as [in the system tests](SystemTests.md#build-and-run). They are in the build directory, in the subdirectory of each component, such as `shell/test_shell.log`.
+
+## 32 bits
+
+Most boards have a processor with 32 bits. There, a `size_t`, a `long` and a pointer have 32 bits, and on Linux also an `off_t`. To find errors that only happen then, build all the tests for it, on a computer with x86-64:
+
+```sh
+cmake -DCMAKE_C_FLAGS="-m32 -O1" ..
+make -j run-unittests
+```
+
+Use another build directory than for the normal tests. Without `-O1`, it also works, but the signatures of the images take several minutes. This needs the Linux [Devcontainer](../../building/Devcontainers.md), or the packages and the two links of its Dockerfile. On a computer with Arm, including a Mac, the Devcontainer does not have them, and an emulator does not work well: the sanitizer hangs, and the tests that look at the threads in the kernel see the ones of the emulator. CI runs them for each pull request.
 
 ## Details
 

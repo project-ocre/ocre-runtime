@@ -315,7 +315,10 @@ static void test_longest(void)
 	/* "Never" is often written in this way */
 
 	set(file, FOREVER, FOREVER);
-	pass(INT64_C(100) * 365 * 24 * 3600 * 1000);
+
+	/* 100 years. A time_t with 32 bits ends in 2038. */
+
+	pass(sizeof(time_t) > 4 ? INT64_C(100) * 365 * 24 * 3600 * 1000 : INT64_C(365) * 24 * 3600 * 1000);
 	expect_nothing(file);
 
 	set(file, 1, FOREVER);

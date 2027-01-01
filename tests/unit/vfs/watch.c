@@ -130,7 +130,7 @@ static void start_worker(struct worker *worker, int (*function)(void *arg), void
 
 struct pipe_file {
 	int fds[2];
-	int64_t timeout; /* What the last poll() returned */
+	int64_t timeout __attribute__((aligned(8))); /* What the last poll() returned. Atomic also with 32 bits. */
 };
 
 static struct pipe_file pipes[FILES];

@@ -36,6 +36,11 @@ target_compile_definitions(Unity PUBLIC
     UNITY_USE_FLUSH_STDOUT
 )
 
+# Unity only does this by itself if a long has 64 bits
+target_compile_definitions(Unity PUBLIC
+    UNITY_SUPPORT_64
+)
+
 add_library(OcreTestCommon STATIC
     common/capture.c
     common/files.c

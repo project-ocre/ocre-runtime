@@ -47,6 +47,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean -y\
     && update-alternatives --install /usr/bin/python python /usr/bin/python3 50
 
+# For the unit tests with 32 bits, which only an x86-64 computer runs without an emulator. The package libcurl4-openssl-dev
+# cannot be there for both at the same time, but its headers are the same. So this only adds the library.
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+        dpkg --add-architecture i386 && \
+        apt-get update && apt-get install -y --no-install-recommends gcc-multilib libssl-dev:i386 libcurl4t64:i386 && \
+        apt-get clean -y && \
+        ln -s ../x86_64-linux-gnu/curl /usr/include/i386-linux-gnu/curl && \
+        ln -s libcurl.so.4 /usr/lib/i386-linux-gnu/libcurl.so; \
+    fi
+
 # The repository is mounted from the computer, and can belong to another user than the one in the container. Then git
 # refuses to use it, and the build of Ocre fails. The only repositories here are the ones that the user brings.
 RUN git config --system --add safe.directory '*'
