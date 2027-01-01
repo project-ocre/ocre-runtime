@@ -4832,6 +4832,15 @@ class TcpServer(TestCase):
         self.assertEqual("one\n", self.receive(one))
         self.assertEqual("0\n", self.ok("ocre wait server"))
 
+    def test_waits_for_clients(self):
+        # Without a client, a server waits, and does not ask again and again
+        self.ok(f"ocre run -d -n server {self.device} "
+                "cli open /s watch /s 500 watch /s 60000 accept /s x")
+        self.wait_for_log("server", "nothing\n")
+        self.assertEqual("", self.receive(self.connect()))
+        self.assertEqual("0\n", self.ok("ocre wait server"))
+        self.assertEqual("nothing\nreadable\n", self.ok("ocre logs server"))
+
     def test_net(self):
         self.device = f"-D /net=net,listen={self.port}"
         path = f"/net/tcp-listen/{self.port}"

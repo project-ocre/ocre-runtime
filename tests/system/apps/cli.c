@@ -28,6 +28,8 @@
  * send FILE COUNT     Open a file, and write "line N" to it this many times
  * connect FILE        Open a file for reading and writing, and keep it open for next and the ones below
  * accept FILE NAME    Accept a client of a file that is open, and keep it open with this name
+ * watch NAME MS       Wait until it is possible to read from a file that is open, but not longer than this. Write
+ *                     "readable" or "nothing" to the output.
  * put NAME TEXT       Write a line to a file that is open
  * pump NAME COUNT     Write "line N" to a file that is open this many times
  * finish NAME         Write what is left in a file that is open to the output, and "end" at its end, or "error N"
@@ -64,7 +66,7 @@ struct dir_prestat {
 	uint32_t name_len;
 };
 
-/* The tag 0 is for a clock. With TAG_WRITE, the descriptor of a file is where the clock would be. */
+/* The tag 0 is for a clock. With TAG_READ and TAG_WRITE, the descriptor of a file is where the clock would be. */
 struct subscription {
 	uint64_t userdata;
 	uint64_t tag;
@@ -122,6 +124,7 @@ IMPORT(proc_exit) _Noreturn void proc_exit(int32_t code);
 #define RIGHT_WRITE	0x40ULL
 #define RIGHT_READDIR	0x4000ULL
 #define SHUT_WR		2
+#define TAG_READ	1
 #define TAG_WRITE	2
 #define MS_NS		1000000ULL
 #define MAX_STRINGS	32
@@ -202,6 +205,22 @@ static void wait_until_writable(int32_t fd)
 	}
 
 	write_line(fd, "writable");
+}
+
+static void wait_until_readable(int32_t fd, uint64_t ms)
+{
+	const struct subscription subscriptions[] = {
+		{.tag = TAG_READ, .clock = (uint32_t)fd},
+		{.clock = CLOCK_MONOTONIC, .timeout = ms * MS_NS},
+	};
+	struct event events[2] = {{.error = 1}};
+	uint32_t count = 0;
+
+	if (poll_oneoff(subscriptions, events, 2, &count) || !count || events[0].error) {
+		proc_exit(112);
+	}
+
+	write_line(1, events[0].type == TAG_READ ? "readable" : "nothing");
 }
 
 static enum {
@@ -661,6 +680,9 @@ void _start(void)
 			i++;
 		} else if (equal(strings[i], "accept") && i + 2 < count) {
 			accept_client(next, strings[i + 2]);
+			i += 2;
+		} else if (equal(strings[i], "watch") && i + 2 < count) {
+			wait_until_readable(kept[find_kept(next)].fd, number(strings[i + 2]));
 			i += 2;
 		} else if (equal(strings[i], "put") && i + 2 < count) {
 			write_line(kept[find_kept(next)].fd, strings[i + 2]);
