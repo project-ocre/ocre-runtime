@@ -151,6 +151,7 @@ CONFIG_CRYPTO_CRYPTODEV_SOFTWARE_CRYPTO=y
 CONFIG_CRYPTO_RANDOM_POOL=y
 CONFIG_CRYPTO_SW_AES=y
 CONFIG_PSEUDOTERM=y
+CONFIG_PSEUDOTERM_RXBUFSIZE=1024
 CONFIG_SCHED_HAVE_PARENT=y
 CONFIG_SCHED_CHILD_STATUS=y
 CONFIG_SCHED_WAITPID=y
@@ -162,6 +163,8 @@ CONFIG_CODECS_BASE64=y
 # For scp
 CONFIG_PIPES=y
 ```
+
+With `CONFIG_PSEUDOTERM_RXBUFSIZE`, so many characters can wait if the user types and nobody reads them. If it is full, also Ctrl-C has to wait. The default is 256, and Linux has 4095.
 
 The two files must be in a file system that is still there after a restart. The directories must exist. By default, both files are in `/etc`, which cannot be written on most boards.
 

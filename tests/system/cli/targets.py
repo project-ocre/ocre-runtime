@@ -25,6 +25,11 @@ from terminal import (ConsoleTerminal, Ended, LinuxTerminal, NuttxConsoleTermina
                       SerialTerminal, ZephyrSshTerminal)
 
 
+# Our firmware for Zephyr keeps 256 characters of a serial port, and the one for NuttX more. What arrives after them is
+# lost, because nothing tells the other side to wait.
+SERIAL_PORT_SIZE = 240
+
+
 class Target:
     #: The examples of the virtual files that can run on it. Check tests/system/docs/examples.py.
     examples = ()
@@ -99,11 +104,11 @@ class Target:
     #: The input and output of a command can be files or other programs
     has_redirection = True
 
-    #: A container that is not detached reads the input of the command
-    has_foreground_input = True
-
     #: Ctrl-D in a terminal is also the end of the input for "ocre run"
     has_terminal_end = True
+
+    #: How much can be typed at once in the console before the answer. None if the system tells when it has to wait.
+    console_size = None
 
     #: It can download images. Otherwise, cli is already there.
     has_network = True
@@ -1277,6 +1282,7 @@ class Firmware(Zephyr):
         self.known_hosts = os.path.join(self.directory_of_part, "known_hosts")
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
+        self.console_size = SERIAL_PORT_SIZE if qemu else None
         # The ports are in the configuration of the firmware, so each part has another address of this computer
         if self.part and qemu:
             self.address = address_of_part(self.part)
@@ -1354,6 +1360,7 @@ class Firmware(Zephyr):
 
 
 class Board(Zephyr):
+    console_size = SERIAL_PORT_SIZE
     system = "zephyr-board"
     examples = ("firmware",)
     led = "led0"
@@ -1476,6 +1483,7 @@ class Nuttx(Target):
     can_signal_processes = False
     reads_files_again = False
     has_engine_messages_in_log = False
+    # Its terminals do not know Ctrl-D
     has_terminal_end = False
     has_users = False
     has_date = False
@@ -1509,6 +1517,7 @@ class Nuttx(Target):
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
         self.config = config
         self.is_qemu = board != "sim"
+        self.console_size = SERIAL_PORT_SIZE if self.is_qemu else None
         self.has_random_device = self.is_qemu
         self.has_secure_random = self.is_qemu
         self.system = "nuttx-qemu" if self.is_qemu else "nuttx-sim"
@@ -1893,9 +1902,6 @@ class NuttxRemote(RemoteDevice, Nuttx):
 
 
 class ZephyrRemote(RemoteDevice, Firmware):
-    # It never reads what the user types
-    has_terminal_end = False
-
     def __init__(self, build_dir, published, ocre):
         super().__init__(build_dir, published)
         self.has_key_file = False
@@ -1927,6 +1933,7 @@ class ZephyrRemote(RemoteDevice, Firmware):
 
 class NuttxBoard(Nuttx):
     """The same on a real board, where the images are in the flash"""
+    console_size = SERIAL_PORT_SIZE
     system = "nuttx-board"
     has_connected_button = False
     ssh_port = 2222
@@ -2145,8 +2152,6 @@ class NuttxBoardRemote(RemoteBoard, NuttxBoard):
 
 class ZephyrBoardRemote(RemoteBoard, Board):
     disconnect_command = "wifi disconnect"
-    # It never reads what the user types
-    has_terminal_end = False
 
     # pylint: disable-next=too-many-arguments,too-many-positional-arguments
     def __init__(self, serial, address, server, certs, connect, published, ocre, clients):

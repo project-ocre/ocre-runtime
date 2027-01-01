@@ -114,7 +114,14 @@ Pipes need `CONFIG_NSH_PIPELINE=y`. The version of NuttX that we test has these 
 
 ### Ctrl-C and Ctrl-D
 
-They do the same [as on Linux](daemon.md#ctrl-c), in the serial console and with SSH, also if the command is a part of a pipeline. There is one difference: `ocred` finishes a download, although you get the shell back at once. Ctrl-C needs some [options](../../building/application/NuttxConfiguration.md#the-ocre-command) of NuttX, which our firmware has.
+Ctrl-C does the same [as on Linux](daemon.md#ctrl-c), in the serial console and with SSH, also if the command is a part of a pipeline. There are two differences:
+
+- `ocred` finishes a download, although you get the shell back at once.
+- With SSH, Ctrl-C does not arrive if there are more than about 1000 characters before it that the container has not read. On Linux, this only happens with more than 4095. Use `ocre kill` in another terminal.
+
+Ctrl-D ends the input of a container in `ocre attach`, and with the [remote control](../RemoteControl.md). With `ocre run` and `ocre start`, the container gets it like all the other keys, because the terminals of NuttX do not support it. With SSH, this is also true for Backspace. To end the container, use Ctrl-C, or [a file or a pipe](#files-and-pipes) as the input.
+
+Ctrl-C needs some [options](../../building/application/NuttxConfiguration.md#the-ocre-command) of NuttX, which our firmware has.
 
 ### Your own programs
 
