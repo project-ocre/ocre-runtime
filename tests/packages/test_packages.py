@@ -169,8 +169,8 @@ class Machine:
         # Nobody is there to say yes, or to download the packages
         self.run_command("echo 'APT::Get::Assume-Yes \"true\";' > /etc/apt/apt.conf.d/90yes" if args.kind == "deb"
                          else "echo assumeyes=True >> /etc/dnf/dnf.conf")
-        self.run_command("ln -s /packages/*_$(dpkg --print-architecture).deb ." if args.kind == "deb"
-                         else "ln -s /packages/*.$(uname -m).rpm .", user="alice")
+        self.run_command("ln -s /packages/*_$(dpkg --print-architecture).deb /packages/*_all.deb ." if args.kind == "deb"
+                         else "ln -s /packages/*.$(uname -m).rpm /packages/*.noarch.rpm .", user="alice")
         return self.machine
 
     def run_command(self, command, check=True, user="root"):
@@ -239,17 +239,22 @@ class Machine:
         docker("start", self.machine)
         self.wait_for_system()
 
+    def architecture(self, package):
+        if args.kind == "deb":
+            return "all" if package == "ocre-keys" else "$(dpkg --print-architecture)"
+        return "noarch" if package == "ocre-keys" else "$(uname -m)"
+
     def install(self, *packages, reinstall=False, check=True):
         if args.kind == "deb":
             option = "--reinstall" if reinstall else ""
-            files = " ".join(
-                f"/packages/{package}_*_$(dpkg --print-architecture).deb" for package in packages)
+            files = " ".join(f"/packages/{package}_*_{self.architecture(package)}.deb"
+                             for package in packages)
             # The packages that it needs come from the distribution
             return self.run_command(f"DEBIAN_FRONTEND=noninteractive apt-get install -y {option} {files}", check)
         # The client and daemonless cannot be installed together
         action = "reinstall" if reinstall else "install --allowerasing"
         files = " ".join(
-            f"/packages/{package}-[0-9]*.$(uname -m).rpm" for package in packages)
+            f"/packages/{package}-[0-9]*.{self.architecture(package)}.rpm" for package in packages)
         return self.run_command(f"dnf {action} -y {files}", check)
 
     def remove(self, *packages):
@@ -934,6 +939,136 @@ class Remote(Machine, unittest.TestCase):
         self.purge()
         self.assertEqual("", self.run_command(
             "find /usr/lib/systemd /usr/lib/sysusers.d /usr/bin /usr/share/doc /usr/share/man -name 'ocre*'"))
+
+
+class Keys(Machine, unittest.TestCase):
+    """The public keys of the project, which are only files. The private ones are not here, so the images of the test are
+    signed with another key."""
+
+    service = "ocred.service"
+    directory = "/etc/ocre/trust"
+
+    def setUp(self):
+        self.start_machine("keys")
+        self.keys = sorted(path.name for path in (
+            ROOT / "packages/keys").glob("*.pem"))
+
+    def create_image(self, name, key=None):
+        """An image with this name, in the home directory of Alice. Returns the public key, if it is signed."""
+        source = pathlib.Path(images.name) / "cli.tar"
+        with tempfile.TemporaryDirectory() as directory:
+            tar = pathlib.Path(directory) / f"{name}.tar"
+            shutil.copy(source, tar)
+            if key:
+                private = pathlib.Path(directory) / "private.key"
+                subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-384",
+                                "-pkeyopt", "ec_param_enc:named_curve", "-out", private], check=True)
+                subprocess.run(["openssl", "pkey", "-in", private, "-pubout",
+                                "-out", pathlib.Path(directory) / key], check=True)
+                subprocess.run([sys.executable, ROOT / "ocre-sdk/tools/ocre-image", "sign",
+                                "--sign-key", private, tar], check=True)
+                docker("cp", f"{directory}/{key}",
+                       f"{self.machine}:/srv/{key}")
+            docker("cp", str(tar), f"{self.machine}:/srv/{name}.tar")
+        self.run_command(f"chmod 644 /srv/{name}.tar")
+
+    def trusted(self):
+        return self.run_command(f"ls {self.directory}").split()
+
+    def test_keys(self):
+        self.create_image("plain")
+        self.create_image("signed", "own.pem")
+
+        self.install("ocre-daemonless")
+        self.assertEqual({"ocre-daemonless"}, self.installed())
+        self.check_not_wanted("ocre-daemonless")
+        load = "ocre --only-signed-images load /srv/{}.tar"
+        self.fails(load.format("signed"),
+                   f"there is no key in '{self.directory}'", "alice")
+
+        deb, rpm = documentation(
+            "SignedImages.md", "The keys of the Ocre project")
+        self.log_in(deb if args.kind == "deb" else rpm)
+        self.check_package()
+        self.check_images(load)
+
+        self.check_update()
+
+        # The daemon, which is another user, uses the same ones
+        self.install("ocre-server", "ocre-client")
+        self.check_not_wanted("ocre-server", "ocre-client")
+        self.run_command("usermod -aG ocre alice && mkdir -p /run/systemd/system/ocred.service.d && printf "
+                         "'[Service]\\nExecStart=\\nExecStart=/usr/bin/ocred -G ocre --only-signed-images\\n' > "
+                         "/run/systemd/system/ocred.service.d/test.conf && systemctl daemon-reload && "
+                         "systemctl enable ocred.service && systemctl restart ocred.service")
+        self.assertNotIn("refused", self.run_command(
+            "journalctl --no-pager -o cat -u ocred.service"))
+        self.check_images("ocre load /srv/{}.tar")
+
+        # Without the package, the key of the user is the only one
+        self.run_command(f"cp /srv/own.pem {self.directory}")
+        self.remove("ocre-keys")
+        self.assertEqual(["own.pem"], self.trusted())
+        self.as_alice("ocre load /srv/signed.tar")
+
+    def check_not_wanted(self, *packages):
+        """The user decides about the keys. The packages of the test are not in a repository, so a recommendation would
+        have no effect here."""
+        if args.kind == "deb":
+            command = "dpkg-query -W -f '${Depends} ${Pre-Depends} ${Recommends} ${Suggests}\\n'"
+        else:
+            command = "rpm -q --requires --recommends --suggests --supplements --enhances"
+        wanted = self.run_command(f"{command} {' '.join(packages)}")
+        # To see that this shows them
+        self.assertIn("libc", wanted)
+        self.assertNotIn("ocre-keys", wanted)
+
+    def check_package(self):
+        self.assertEqual({"ocre-daemonless", "ocre-keys"}, self.installed())
+        self.assertEqual(["ocre-images-p384.pem",
+                         "ocre-images-p521.pem"], self.keys)
+        self.assertEqual(sorted([*(f"{self.directory}/{key}" for key in self.keys), "/usr/share/doc/ocre-keys/copyright"]),
+                         self.list_files("ocre-keys"))
+        self.assertEqual("755 root:root", self.stat(self.directory))
+        for key in self.keys:
+            path = f"{self.directory}/{key}"
+            self.assertEqual("644 root:root", self.stat(path))
+            self.assertEqual((ROOT / "packages/keys" / key).read_text(),
+                             self.run_command(f"cat {path}"))
+
+    def check_images(self, load):
+        """The keys are valid, so the reason is the image, and not the keys"""
+        self.fails(load.format("plain"), "The image is not signed", "alice")
+        self.fails(load.format(
+            "signed"), "is signed with a key that this Ocre does not trust", "alice")
+        self.run_command(f"cp /srv/own.pem {self.directory}")
+        self.as_alice(load.format("signed"))
+        self.assertIn(f"signature: {self.directory}/own.pem\n",
+                      self.as_alice("ocre image inspect cli"))
+        self.as_alice("ocre image rm cli")
+        self.run_command(f"rm {self.directory}/own.pem")
+
+    def check_update(self):
+        """A key that the project has withdrawn must not stay. So pretend that the installed version had one more."""
+        self.run_command(
+            f"cp /srv/own.pem {self.directory}/own.pem && cp /srv/own.pem {self.directory}/old.pem")
+        if args.kind == "deb":
+            self.run_command(
+                f"echo {self.directory}/old.pem >> /var/lib/dpkg/info/ocre-keys.list")
+            self.install("ocre-keys", reinstall=True)
+            self.assertEqual(
+                sorted([*self.keys, "own.pem"]), self.trusted())
+        else:
+            # rpm has its list in a database. Here, it is enough that it does not know the files as configuration.
+            self.assertEqual("", self.run_command("rpm -qc ocre-keys"))
+            self.run_command(f"rm {self.directory}/old.pem")
+        # A file that somebody has changed is also replaced
+        self.run_command(f"echo changed > {self.directory}/{self.keys[0]}")
+        self.install("ocre-keys", reinstall=True)
+        self.assertEqual(sorted([*self.keys, "own.pem"]), self.trusted())
+        self.assertEqual((ROOT / "packages/keys" / self.keys[0]).read_text(),
+                         self.run_command(f"cat {self.directory}/{self.keys[0]}"))
+        self.run_command(f"rm {self.directory}/own.pem")
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

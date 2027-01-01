@@ -152,9 +152,12 @@ jobs:
       - name: Create the archives of the firmware
         run: scripts/firmware_archives.py ci files
 
-      # With their SBOMs
+      # With their SBOMs. ocre-keys is for all the processors, so each job has made it. They are the same, use the last one.
       - name: Add the packages for Linux
-        run: cp ci/ocre-packages-*/* files
+        run: |
+          for DIRECTORY in ci/ocre-packages-*; do
+            cp "$DIRECTORY"/* files
+          done
 
       # An error above could only leave a file out
       - name: Check that nothing is missing

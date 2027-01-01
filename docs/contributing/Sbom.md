@@ -9,7 +9,7 @@ An SBOM (software bill of materials) is the list of everything that is in a prog
 
 This page is for those who distribute Ocre with a product, and for those who add code or a library to Ocre.
 
-There is one for each package for Linux, and for the [firmware](../building/samples/firmware.md) sample on each real board, with NuttX and with Zephyr. They are JSON files in the format [SPDX](https://spdx.dev) 2.3, which many tools can read. CI creates them for each change, next to the [packages and the firmware](GithubWorkflows.md#results), and fails if there is a license that is not accepted.
+There is one for each package for Linux, except for `ocre-keys`, which has no program, and for the [firmware](../building/samples/firmware.md) sample on each real board, with NuttX and with Zephyr. They are JSON files in the format [SPDX](https://spdx.dev) 2.3, which many tools can read. CI creates them for each change, next to the [packages and the firmware](GithubWorkflows.md#results), and fails if there is a license that is not accepted.
 
 Run the commands of this page from the root of the repository.
 

@@ -11,7 +11,7 @@ A signature shows that an image comes from the owner of a key, and that nobody h
 2. The user [gives the public key to Ocre](#trust-a-key).
 3. The user [turns on the option](#only-run-signed-images) that refuses everything else.
 
-This is most important for [AOT images](../containers/WritingContainers.md#aot-images), whose programs have no limits. By default, Ocre runs all images, with and without a signature. The samples of the Ocre project are not signed yet.
+This is most important for [AOT images](../containers/WritingContainers.md#aot-images), whose programs have no limits. By default, Ocre runs all images, with and without a signature. The samples of the Ocre project are signed with [its own keys](#the-keys-of-the-ocre-project).
 
 ## Create a key pair
 
@@ -156,6 +156,29 @@ sudo cp my-company.pem supplier.pem /etc/ocre/trust/
 - Ocre reads them each time, so it does not have to start again.
 
 The keys alone do not refuse anything. They only tell who has signed an image.
+
+### The keys of the Ocre project
+
+The Ocre project signs the images in `ghcr.io/project-ocre`, such as the [samples](../containers/samples/README.md), with two keys: one of the type ECDSA P-384, and one P-521. So a firmware with only one of the types can check them too. The images with the tag `unsigned`, or with one that ends with `-unsigned`, are the exception: they come directly from the tests, before somebody of the project has signed them.
+
+On Linux, the keys are in the package `ocre-keys`, for the daemon and for daemonless. Nothing installs it automatically, because you decide whom you trust. In Debian, Ubuntu and Raspberry Pi OS:
+
+```sh
+sudo apt install ./ocre-keys_*.deb
+```
+
+In Fedora:
+
+```sh
+sudo dnf install ./ocre-keys-*.rpm
+```
+
+It is next to the [other packages](Packages.md#install), and is the same file for all the processors. It only adds `ocre-images-p384.pem` and `ocre-images-p521.pem` to `/etc/ocre/trust`.
+
+- To stop trusting the Ocre project, remove the package. If you only remove its files, the next update puts them back. Your own keys in this directory stay.
+- If the project replaces a key, a new version of the package has the new one, and removes the old one.
+
+For a firmware, the same files are in the directory [`packages/keys`](../../packages/keys) of the repository. Add them [to the build](#trust-a-key), or copy them to the flash.
 
 A firmware can be built with only one of the two types, or without signatures, to save flash. The options are `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521`, for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images). They need Mbed TLS, so both are on by default if the firmware already has it for https or the remote control, or if it only accepts signed images. Without both of them:
 

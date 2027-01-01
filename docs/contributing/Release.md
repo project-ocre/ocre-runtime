@@ -198,7 +198,8 @@ ocre run --rm --pull always ghcr.io/project-ocre/samples/hello-world:0.9
 | `ocre-firmware-VERSION-SYSTEM-BOARD.zip` | The [firmware](../building/samples/firmware.md#the-firmware-of-a-release) sample without images, one for each system and board |
 | `ocre-client_VERSION-1_ARCH.deb`, `ocre-server_VERSION-1_ARCH.deb`, `ocre-daemonless_VERSION-1_ARCH.deb` | The [packages](../using/Packages.md) for Debian, Ubuntu and Raspberry Pi OS, for `amd64` and `arm64` |
 | `ocre-client-VERSION-1.DIST.ARCH.rpm`, `ocre-server-VERSION-1.DIST.ARCH.rpm`, `ocre-daemonless-VERSION-1.DIST.ARCH.rpm` | The packages for Fedora, for `x86_64` and `aarch64` |
-| `PACKAGE.spdx.json` | The [SBOM](Sbom.md) of each package. `PACKAGE` is the complete name of its file, such as `ocre-server_VERSION-1_ARCH.deb` |
+| `ocre-keys_VERSION-1_all.deb`, `ocre-keys-VERSION-1.DIST.noarch.rpm` | The [public keys](../using/SignedImages.md#the-keys-of-the-ocre-project) of the project, for all the processors |
+| `PACKAGE.spdx.json` | The [SBOM](Sbom.md) of each package with a program. `PACKAGE` is the complete name of its file, such as `ocre-server_VERSION-1_ARCH.deb` |
 | `SHA256SUMS` | The checksums of the other files |
 
 Each archive with a firmware has:
