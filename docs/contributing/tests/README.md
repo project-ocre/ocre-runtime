@@ -38,6 +38,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 | Coverage | `tests/coverage` | Which lines of the code the tests execute | [Coverage reports](CoverageReports.md) |
 | Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image, installed and used as a user does. These are also end-to-end tests | [Package tests](PackageTests.md) |
 | Release | `tests/release` | The scripts for a release and for the images of the Devcontainers, without GitHub | [Release procedure](../Release.md#test-the-scripts) |
+| Options | `tests/kconfig` | That the options of Ocre for NuttX and for Zephyr are the same, with the same text, except for what has a reason | [Options of NuttX and Zephyr](../../how-it-works/Platform.md#options-of-nuttx-and-zephyr) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
 | Documentation | `tests/docs` | The scripts that take the [text for one of the readers](../RenderDocs.md#text-for-some-readers), and the [pages of the Ocre SDK](../RenderDocs.md#pages-of-the-ocre-sdk) | [Render the documentation](../RenderDocs.md) |
 | Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
