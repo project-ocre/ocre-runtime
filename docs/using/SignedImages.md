@@ -62,11 +62,23 @@ ocre-image push hello.tar
 - With `--sign-with cosign`, it uses the program `cosign` instead. Then `--sign-key` can also be the address of a key in a cloud or on a USB device, as `cosign` accepts it.
 - In [CMake](../containers/BuildingImages.md#with-cmake), these are `OPTIONS` of `ocre_image()`.
 - The signature is for the digest. After each change of the image, sign it again.
-- An image can have several signatures, also with keys of both types. To sign with two keys, for example to [replace one](#replace-a-key), add the second signature with `cosign`, as in the next section.
+- An image can have several signatures, also with keys of both types. To sign with two keys, for example to [replace one](#replace-a-key), use `--sign-key` twice.
+
+### When it is in a file
+
+`ocre-image sign` adds signatures to the images in a file, for example to the ones of Docker or Podman, or on another computer than the one that has built them:
+
+```sh
+docker save -o hello.tar ghcr.io/user/hello:1.0
+ocre-image sign --sign-key release.key hello.tar
+ocre-image push hello.tar
+```
+
+The images do not change, and the signatures that they already have stay.
 
 ### When it is already in a registry
 
-An image that you built with Docker or Podman, for example, can be signed with [cosign](https://github.com/sigstore/cosign) 3. Use the digest, and not the tag:
+There, an image can be signed with [cosign](https://github.com/sigstore/cosign) 3. Use the digest, and not the tag:
 
 ```sh
 openssl pkey -in release.key -out plain.key

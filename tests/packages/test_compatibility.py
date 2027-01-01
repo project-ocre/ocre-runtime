@@ -159,6 +159,22 @@ class Signatures(CompatibilityTest):
                 # The next one has the same digest, and this signature is stored too
                 box.run("ocre image prune -a")
 
+    def test_ocre_image(self):
+        """Each type of key, and two keys if only the second one is trusted. The registry keeps all the signatures of an
+        image, so each one has another name."""
+        for number, (keys, trusted, other) in enumerate((
+                (("",), "", "-521"), (("-521",), "-521", ""), (("", "-521"), "-521", None))):
+            with self.subTest(keys=keys):
+                name = f"{REGISTRY}/test/ocre-image-{number}:1"
+                more = " ".join(f"--sign-key key{key}.pem" for key in keys)
+                build(name, self.file, more)
+                if other is not None:
+                    box.run(f"cp key{other}.pub /etc/ocre/trust/key.pem")
+                    box.fails(f"{self.ocre} pull {name}")
+                box.run(f"cp key{trusted}.pub /etc/ocre/trust/key.pem")
+                self.check_ocre(name)
+                box.run("ocre image prune -a")
+
     def test_oras(self):
         """A copy with everything that belongs to the image, in a registry and in a file"""
         box.run(
