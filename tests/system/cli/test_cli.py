@@ -2602,9 +2602,12 @@ class Containers(TestCase):
         self.ok("ocre create -n c -v data:/data cli")
         config = f"{target.data}/containers/c/config"
         moved = f"{target.data}/config"
+        damaged = f"{target.data}/damaged"
+        # If this fails, nothing has changed yet
+        target.write_file(damaged, "damaged")
         target.move(config, moved)
         try:
-            target.write_file(config, "damaged")
+            target.move(damaged, config)
             self.read_files_again()
             # Without a daemon, there is also a line with the reason of the system
             self.assertIn("c\tERROR\t", self.ok("ocre ps"))
