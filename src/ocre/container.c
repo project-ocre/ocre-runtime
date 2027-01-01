@@ -68,6 +68,31 @@ LOG_MODULE_REGISTER(container, CONFIG_OCRE_LOG_LEVEL);
 #define CANCEL_INTERVAL_MS	50
 #define LAST_CANCEL_INTERVAL_MS 500
 
+/* The same while the user pastes something: more can arrive before the next look than what is kept for us. This is
+ * shorter than a time slice. But if another container is busy, and this one cannot run and read, its input is soon
+ * full. Then we do not read anything more, and the interval is the long one again.
+ */
+#define PASTE_INTERVAL_MS	5
+
+/* How many keys to read before the output of the container is shown again. Their echo is written together, because over
+ * a network, each write can be a packet. A few keys have a longer echo.
+ */
+#define KEYS_PER_ROUND		128
+#define ECHO_SIZE		(KEYS_PER_ROUND + 32)
+
+/* How much of its input can wait for the container. Ctrl-C and the keys to leave wait behind what does not fit. */
+#define INPUT_SIZE		1024
+
+/* If the container takes nothing of its input, this is how long the next keys wait for it. After this, they are lost,
+ * because Ctrl-C and the keys to leave can be behind them.
+ */
+#define HOLD_KEYS_MS		1000
+
+/* For how long the keys stay in the shell if the program of the container did not ask for its input yet. If it ends
+ * before this, they are for the next command, as on the other systems. Then somebody has to look for Ctrl-C.
+ */
+#define UNWANTED_KEYS_MS	1000
+
 #define CTRL_C			0x03
 #define CTRL_D			0x04
 
@@ -86,6 +111,8 @@ struct logged_stream {
 	int number; /* 1 or 2 */
 	int fd;	    /* What the container writes to. -1 if it uses another file descriptor. */
 };
+
+struct attached;
 
 /* In the stack of the thread that waits, until the container exits. The container can be started again before that
  * thread runs, so each one has its own copy of the exit code.
@@ -129,6 +156,13 @@ struct ocre_container {
 	int own_input;	 /* What it reads if it is not detached. Check ocre_container_set_input(). -1 if it has none. */
 	int typed_input; /* The same where it cannot read this itself, so who waits for it does this. -1 if not. */
 	const struct ocre_container_files *input_owner; /* The client that has given the input, only to compare it */
+
+	/* For what we write to input: whose line the container has only got in part, so that the others wait. NULL if
+	 * nobody's. And when it has last taken something, in milliseconds.
+	 */
+	const struct attached *input_user;
+	int64_t input_time;
+
 	int files[3]; /* Only for one run, -1 for none. Check ocre_container_start_with_files(). */
 	bool detached;
 	bool auto_remove;  /* It removes itself after it exits */
@@ -176,7 +210,7 @@ static void open_input_locked(struct ocre_container *container)
 {
 	int ends[2];
 
-	if (ocre_platform_local_pipe(ends)) {
+	if (ocre_platform_local_pipe(ends, INPUT_SIZE)) {
 		LOG_ERR("Failed to create the input of container '%s': errno=%d", container->id, errno);
 		return;
 	}
@@ -192,6 +226,8 @@ static void open_input_locked(struct ocre_container *container)
 /* What the container did not read is lost, as in a terminal of Linux. The next run gets a new input. */
 static void close_input_locked(struct ocre_container *container)
 {
+	container->input_user = NULL;
+
 	if (container->input >= 0) {
 		close(container->input);
 		container->input = -1;
@@ -2228,7 +2264,12 @@ struct attached {
 	struct ocre_line line;
 	size_t sent; /* How much of a complete line the container has already got */
 	bool complete;
-	bool end; /* There is nothing after this line */
+	bool end;	      /* There is nothing after this line */
+	bool active;	      /* There was something to read the last time, so there is probably more */
+	int64_t start_time;   /* When the program of the container has started, if it reads what we type */
+	int64_t held_since;   /* Since when a complete line waits. 0 if none does. */
+	char echo[ECHO_SIZE]; /* What the user did not see yet */
+	size_t echo_len;
 };
 
 /* Only for something that does not block. Otherwise, it only means that there was nothing to read. */
@@ -2253,6 +2294,7 @@ static bool is_cancelled(int cancel_fd)
 
 #ifdef CAN_TYPE_INPUT
 static bool send_typed(struct attached *attached);
+static void show_echo(struct attached *attached);
 #endif
 
 /* Wait for the end of the container, or for the next time to look if this is cancelled. Returns 1 if it is cancelled.
@@ -2285,6 +2327,7 @@ static int wait_or_cancel_locked(struct ocre_container *container, const struct 
 
 		const bool more = !cancelled && send_typed(*attached);
 
+		show_echo(*attached);
 		(*attached)->waiter = NULL;
 		*attached = more ? *attached : NULL;
 	}
@@ -2295,8 +2338,8 @@ static int wait_or_cancel_locked(struct ocre_container *container, const struct 
 		return waiter->exited ? 0 : 1;
 	}
 
-	const int rc =
-		wait_until_locked(container, ocre_now_ms() + (*attached ? ATTACH_INTERVAL_US / 1000 : *interval_ms));
+	const int64_t typing_ms = *attached && (*attached)->active ? PASTE_INTERVAL_MS : ATTACH_INTERVAL_US / 1000;
+	const int rc = wait_until_locked(container, ocre_now_ms() + (*attached ? typing_ms : *interval_ms));
 
 	if (rc == ETIMEDOUT && *attached) {
 		return 0;
@@ -2323,6 +2366,16 @@ static void set_status_error(struct ocre_error *error, const struct ocre_contain
 	}
 
 	ocre_error_set(error, code, "Container '%s' %s", container->id, problem);
+}
+
+/* If the container has only a part of our line, the rest is lost, and nobody has to wait for it anymore */
+static void leave_input_locked(const struct attached *attached)
+{
+	struct ocre_container *container = attached->container;
+
+	if (container->input_user == attached) {
+		container->input_user = NULL;
+	}
 }
 
 /* The container can be removed while this waits, so the caller has to hold it. Returns 1 if it was cancelled. */
@@ -2529,10 +2582,13 @@ static int start_container(struct ocre_container *container, const struct ocre_c
 				.container = container,
 				.stdin_fd = container->typed_input,
 				.stdout_fd = container->foreground[0],
+				.start_time = ocre_now_ms(),
 			};
 
 			ret = wait_locked(container, exit_status, cancel_fd, container->input >= 0 ? &attached : NULL,
 					  error);
+			leave_input_locked(&attached);
+
 			if (ret > 0) {
 				/* It goes on, but the files belong to the caller. So now it is as for a detached one.
 				 */
@@ -3183,35 +3239,71 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 /* Send the line to the container. If it does not read, we try again later. */
 static void send_line(struct attached *attached)
 {
+	bool done = true;
 	struct ocre_line *line = &attached->line;
 	struct ocre_container *container = attached->container;
 
 	lock(container);
 
-	if (container->input < 0 || (attached->waiter && attached->waiter->exited)) {
+	if (container->input < 0 || (attached->waiter && attached->waiter->exited) ||
+	    (attached->sent && container->input_user != attached)) {
 		/* The container has no input, or somebody has ended it. Or it already belongs to the next run. */
+	} else if (container->input_user && container->input_user != attached) {
+		/* The line of somebody else comes first, or the container would get a mixture of both */
 
-		attached->sent = line->len;
+		done = false;
 	} else if (!line->len) {
 		/* The container still reads what is left, and then it finds the end */
 
 		close(container->input);
 		container->input = -1;
 	} else {
-		/* This never fails because the container has closed its input: we also have the other end */
+		ssize_t len;
 
-		ssize_t len = write(container->input, line->text + attached->sent, line->len - attached->sent);
-		attached->sent += len > 0 ? len : 0;
+		/* This never fails because the container has closed its input: we also have the other end. It can take
+		 * only a part, also if there is space for more.
+		 */
+
+		do {
+			len = write(container->input, line->text + attached->sent, line->len - attached->sent);
+			attached->sent += len > 0 ? len : 0;
+			container->input_time = len > 0 ? ocre_now_ms() : container->input_time;
+		} while (len > 0 && attached->sent < line->len);
+
+		done = attached->sent == line->len;
+		container->input_user = attached->sent && !done ? attached : NULL;
 	}
 
 	unlock(container);
 
-	if (attached->sent == line->len) {
+	if (done) {
 		attached->complete = attached->end;
 		attached->end = false;
 		attached->sent = 0;
+		attached->held_since = 0;
 		line->len = 0;
 	}
+}
+
+/* A program that reads its input can need a moment for the last line. Until then, do not read the next keys, or they
+ * would be lost. If several users type, it can first take the lines of the others. Returns false if it does not seem to
+ * read.
+ */
+static bool must_hold_keys(struct attached *attached)
+{
+	if (!attached->complete) {
+		return false;
+	}
+
+	const int64_t now = ocre_now_ms();
+
+	attached->held_since = attached->held_since ? attached->held_since : now;
+
+	lock(attached->container);
+	const int64_t last_time = attached->container->input_time;
+	unlock(attached->container);
+
+	return now - (last_time > attached->held_since ? last_time : attached->held_since) < HOLD_KEYS_MS;
 }
 
 /* Returns true if the user is gone */
@@ -3241,10 +3333,15 @@ static bool read_raw(struct attached *attached)
 	return false;
 }
 
-/* What is typed while a line waits for the container is lost, but not the end of its input */
+static void show_echo(struct attached *attached)
+{
+	write_all(attached->stdout_fd, attached->echo, attached->echo_len, NULL);
+	attached->echo_len = 0;
+}
+
+/* What is typed while a line waits for a container that does not read is lost, but not the end of its input */
 static void type_key(struct attached *attached, char key)
 {
-	char echo[OCRE_LINE_ECHO_MAX];
 	size_t echo_len;
 
 	if (attached->complete) {
@@ -3252,36 +3349,65 @@ static void type_key(struct attached *attached, char key)
 		return;
 	}
 
-	attached->complete = ocre_util_line_type(&attached->line, key, echo, &echo_len);
-	write_all(attached->stdout_fd, echo, echo_len, NULL);
+	if (sizeof(attached->echo) - attached->echo_len < OCRE_LINE_ECHO_MAX) {
+		show_echo(attached);
+	}
+
+	attached->complete = ocre_util_line_type(&attached->line, key, attached->echo + attached->echo_len, &echo_len);
+	attached->echo_len += echo_len;
+
+	if (attached->complete && attached->waiter) {
+		/* Here, the container writes its answer to the terminal itself, and can do it at once */
+
+		show_echo(attached);
+	}
 
 	if (attached->complete) {
 		send_line(attached);
 	}
 }
 
-/* Returns true if the user wants to leave, or is gone */
+/* Returns true if the user wants to leave, or is gone. The caller has to show the echo. */
 static bool read_keys(struct attached *attached)
 {
-	size_t len;
-	char keys[8];
-	char input[sizeof(keys) + OCRE_DETACH_KEYS_MAX];
+	bool left = false;
 
-	ssize_t typed = read(attached->stdin_fd, keys, sizeof(keys));
-	if (typed <= 0) {
-		return is_gone(typed);
-	}
+	attached->active = false;
 
-	bool left = ocre_util_detach_keys_match(&attached->keys, keys, typed, input, &len);
+	/* If somebody pastes a long text, the output is not shown in the meantime. So this has an end. */
 
-	for (size_t i = 0; i < len; i++) {
-		if (input[i] == CTRL_C) {
-			ocre_container_kill(attached->container, NULL);
-			break;
+	for (int n = 0; n < KEYS_PER_ROUND && !left; n++) {
+		char key;
+		size_t len;
+		char input[sizeof(key) + OCRE_DETACH_KEYS_MAX];
+
+		if (attached->complete) {
+			send_line(attached);
 		}
 
-		if (attached->container->interactive) {
-			type_key(attached, input[i]);
+		if (must_hold_keys(attached)) {
+			return false;
+		}
+
+		/* One after the other, because each one can complete a line, and then the next one has to wait */
+
+		const ssize_t typed = read(attached->stdin_fd, &key, sizeof(key));
+		if (typed <= 0) {
+			return is_gone(typed);
+		}
+
+		attached->active = true;
+		left = ocre_util_detach_keys_match(&attached->keys, &key, sizeof(key), input, &len);
+
+		for (size_t i = 0; i < len; i++) {
+			if (input[i] == CTRL_C) {
+				ocre_container_kill(attached->container, NULL);
+				return left;
+			}
+
+			if (attached->container->interactive) {
+				type_key(attached, input[i]);
+			}
 		}
 	}
 
@@ -3289,24 +3415,50 @@ static bool read_keys(struct attached *attached)
 }
 
 #ifdef CAN_TYPE_INPUT
-/* For a container that is not detached. Returns false if there is no more. */
+/* Returns true if the keys can be for the next command: the container has just started, and does not need an input */
+static bool is_input_unwanted(const struct attached *attached)
+{
+	struct ocre_container *container = attached->container;
+
+	lock(container);
+
+	const bool unwanted = container->input >= 0 && !ocre_platform_local_is_wanted(container->input) &&
+			      ocre_now_ms() - attached->start_time < UNWANTED_KEYS_MS;
+
+	unlock(container);
+
+	return unwanted;
+}
+
+/* For a container that is not detached. Returns false if there is no more. The caller has to show the echo. */
 static bool send_typed(struct attached *attached)
 {
 	bool more = true;
 	const bool terminal = ocre_platform_is_terminal(attached->stdin_fd);
 
+	attached->active = false;
+
+	if (terminal && is_input_unwanted(attached)) {
+		/* This only tells the shell that its keys are for a container, so that nobody else takes them */
+
+		char nothing = 0;
+		const ssize_t len = ocre_platform_read_available(attached->stdin_fd, &nothing, 0);
+
+		return !is_gone(len);
+	}
+
 	/* If somebody always has more, the wait for the container still has to look for other things */
 
-	for (int i = 0; i < 16; i++) {
-		char data[16];
+	for (int i = 0; i < (terminal ? 2 * KEYS_PER_ROUND : 16); i++) {
+		char key;
 		struct ocre_line *line = &attached->line;
 
 		if (attached->complete) {
 			send_line(attached);
 		}
 
-		if (attached->complete && !terminal) {
-			/* Nothing can be lost, so do not read more than what the container takes */
+		if (attached->complete && (!terminal || must_hold_keys(attached))) {
+			/* Do not read more than what the container takes */
 
 			return true;
 		}
@@ -3315,12 +3467,24 @@ static bool send_typed(struct attached *attached)
 			return false;
 		}
 
-		const ssize_t len = ocre_platform_read_available(attached->stdin_fd, terminal ? data : line->text,
-								 terminal ? sizeof(data) : sizeof(line->text));
+		/* One key after the other, because each one can complete a line, and then the next one has to wait */
+
+		const ssize_t len = ocre_platform_read_available(attached->stdin_fd, terminal ? &key : line->text,
+								 terminal ? sizeof(key) : sizeof(line->text));
 
 		if (len < 0 && !is_gone(len)) {
 			return true;
 		}
+
+		if (len < 0 && terminal) {
+			/* The user is gone, and the caller is going to kill the container. With the end of its input,
+			 * it could end by itself before this, as if nothing had happened.
+			 */
+
+			return false;
+		}
+
+		attached->active = len > 0;
 
 		if (len <= 0 || !terminal) {
 			/* Without a text, this is the end */
@@ -3334,10 +3498,8 @@ static bool send_typed(struct attached *attached)
 
 		/* After Ctrl-D, the container does not get them, but the caller still looks for Ctrl-C there */
 
-		for (ssize_t j = 0; j < len; j++) {
-			if (data[j] != CTRL_C) {
-				type_key(attached, data[j]);
-			}
+		if (key != CTRL_C) {
+			type_key(attached, key);
 		}
 	}
 
@@ -3394,20 +3556,30 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
 
 		int more = print_log(log, &position, NULL, running, stdout_fd, stderr_fd, error);
 
+		const bool left = running && more >= 0 && (attached.raw ? read_raw(&attached) : read_keys(&attached));
+
+		/* Before the output that the container writes as the answer */
+
+		show_echo(&attached);
+
 		if (more < 0) {
 			ret = more == READER_IS_GONE ? 1 : -1;
-		} else if (running && (attached.raw ? read_raw(&attached) : read_keys(&attached))) {
+		} else if (left) {
 			ret = 1;
 		} else if (running) {
 			if (attached.complete) {
 				send_line(&attached);
 			}
 
-			if (!more) {
+			if (!more && !attached.active) {
 				usleep(ATTACH_INTERVAL_US);
 			}
 		}
 	} while (running && !ret);
+
+	lock(container);
+	leave_input_locked(&attached);
+	unlock(container);
 
 	ocre_container_release(container);
 

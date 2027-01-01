@@ -91,10 +91,22 @@ ssize_t ocre_platform_local_receive(int s, void *buffer, size_t size, int *fds, 
  * descriptors where one end can be closed while the other one is in use.
  *
  * @param[out] ends The first one is for reading, and the second one for writing
+ * @param size How many bytes can wait in it on Zephyr. The other systems use their own size.
  *
  * @return 0 on success, negative on failure. In this case errno is set.
  */
-int ocre_platform_local_pipe(int ends[2]);
+int ocre_platform_local_pipe(int ends[2], size_t size);
+
+/**
+ * @brief Find out if somebody has already tried to read from a pipe, or has waited for something to read
+ *
+ * This is only available on Zephyr.
+ *
+ * @param end The end for writing
+ *
+ * @return false if what is written is maybe never read
+ */
+bool ocre_platform_local_is_wanted(int end);
 
 /**
  * @brief Throw away what is written to a received file descriptor from now on, because the client is gone
@@ -116,7 +128,7 @@ void ocre_platform_local_discard(int fd);
 int ocre_platform_wait(struct pollfd *pfds, size_t count, const sigset_t *mask);
 
 /**
- * @brief Open a file descriptor that has nothing to read, and that ignores what is written
+ * @brief Open a file descriptor that is always at its end, and that ignores what is written
  *
  * @return The file descriptor, or negative on failure. In this case errno is set.
  */

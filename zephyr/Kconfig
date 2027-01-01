@@ -876,7 +876,8 @@ config OCRE_CONTAINER_LOG_SIZE
 
         A detached container then only writes to its log. The others also write to the console.
 
-        With 0, there are no logs, and all the containers write directly to the console.
+        With 0, there are no logs, and all the containers write directly to the console. They also cannot read
+        what the user types.
 
 config OCRE_CONTAINER_LOG_IN_RAM
     def_bool OCRE_CONTAINER_LOG_SIZE > 0

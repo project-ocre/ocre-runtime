@@ -9,6 +9,8 @@
  * an operating system. The platform for Linux does not have this, so this program builds container.c again.
  */
 
+#define _GNU_SOURCE
+
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -18,11 +20,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+#include <ocre/platform/local.h>
 
 #include "../../../src/ocre/container.h"
 #include "error_check.h"
@@ -89,10 +94,83 @@ static sem_t write_begins;
 static const struct fake_container *busy;
 static int printed;
 
+/* How often something was written to the screen */
+static atomic_int screen_writes;
+
+/* The end where Ocre writes the input of the last container, and how much it takes from Ocre. Negative for no limit. */
+static atomic_int input_end;
+static atomic_int input_space;
+static atomic_size_t input_size; /* What the pipe should have on Zephyr */
+
+/* If this is true, the time is now_ms, and only changes when the test says it */
+static atomic_bool is_frozen;
+static atomic_llong now_ms;
+
+/* How often somebody who is attached has waited, and how often although there were keys of the first user */
+static atomic_int waits, long_waits;
+
+int __real_ocre_platform_local_pipe(int ends[2], size_t size);
+
+int __wrap_ocre_platform_local_pipe(int ends[2], size_t size)
+{
+	const int rc = __real_ocre_platform_local_pipe(ends, size);
+
+	input_end = rc ? -1 : ends[1];
+	input_size = size;
+
+	return rc;
+}
+
+int __real_clock_gettime(clockid_t clock, struct timespec *ts);
+
+int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
+{
+	if (is_frozen && clock == CLOCK_MONOTONIC) {
+		*ts = (struct timespec){.tv_sec = now_ms / 1000, .tv_nsec = now_ms % 1000 * 1000000};
+		return 0;
+	}
+
+	return __real_clock_gettime(clock, ts);
+}
+
+int __real_usleep(useconds_t us);
+
+int __wrap_usleep(useconds_t us)
+{
+	int unread = 0;
+
+	/* This is the one of who is attached */
+
+	if (us == 50000) {
+		ioctl(keyboard[0], FIONREAD, &unread);
+		waits++;
+		long_waits += unread > 0;
+	}
+
+	return __real_usleep(us == 50000 && is_frozen ? 1000 : us);
+}
+
 ssize_t __real_write(int fd, const void *data, size_t size);
 
 ssize_t __wrap_write(int fd, const void *data, size_t size)
 {
+	screen_writes += fd == screen[1];
+
+	if (fd == input_end && input_space >= 0) {
+		const size_t space = input_space;
+
+		if (!space) {
+			errno = EAGAIN;
+			return -1;
+		}
+
+		const ssize_t len = __real_write(fd, data, size < space ? size : space);
+
+		input_space -= len > 0 ? len : 0;
+
+		return len;
+	}
+
 	if (busy && fd == screen[1]) {
 		if (++printed > PRINT_LIMIT) {
 			errno = EPIPE;
@@ -159,6 +237,9 @@ void setUp(void)
 	printed = 0;
 	fake_stream_reset();
 	pthread_create_fails = false;
+	is_frozen = false;
+	input_end = input_space = -1;
+	screen_writes = waits = long_waits = 0;
 	sem_init(&wake_up, 0, 0);
 	open_pipe(keyboard);
 	open_pipe(screen);
@@ -1316,8 +1397,12 @@ static void test_attach_input(void)
 	expect(screen[0], "\n");
 	expect(f->fds[0], "hello\n");
 
+	/* The user sees the line before the answer */
+
 	type("again\r");
 	expect(f->fds[0], "again\n");
+	fake_stream_write(f, 1, "answer\n");
+	expect(screen[0], "again\nanswer\n");
 
 	finish_container(container, f);
 	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
@@ -1398,9 +1483,215 @@ static void test_attach_input_of_the_next_run(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 }
 
+/* Somebody pastes a long text. The container is slow, but it gets all of it. */
+static void test_attach_paste(void)
+{
+	static char lines[20000], received[sizeof(lines)];
+	char echo[1000];
+	size_t len = 0;
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	start_attach(&worker, container);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fcntl(f->fds[0], F_SETPIPE_SZ, 4096));
+
+	for (size_t i = 0; i < sizeof(lines); i++) {
+		lines[i] = i % 50 == 49 ? '\r' : (char)('a' + i / 50 % 26);
+	}
+
+	TEST_ASSERT_EQUAL_INT(sizeof(lines), write(keyboard[1], lines, sizeof(lines)));
+
+	for (size_t i = 49; i < sizeof(lines); i += 50) {
+		lines[i] = '\n';
+	}
+
+	for (int i = 0; i < 30000 && len < sizeof(lines); i++) {
+		const size_t left = sizeof(received) - len;
+		const ssize_t n = read(f->fds[0], received + len, left < 700 ? left : 700);
+
+		len += n > 0 ? n : 0;
+		usleep(1000);
+
+		while (read(screen[0], echo, sizeof(echo)) > 0) {
+		}
+	}
+
+	TEST_ASSERT_EQUAL_size_t(sizeof(lines), len);
+	TEST_ASSERT_EQUAL_MEMORY(lines, received, sizeof(lines));
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+/* As long as there are keys, the next ones are read at once, and the user gets their echo in large parts */
+static void test_attach_paste_at_once(void)
+{
+	static char lines[3000], received[sizeof(lines)], echo[sizeof(lines)];
+	size_t len = 0, echo_len = 0;
+	struct worker worker;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	for (size_t i = 0; i < sizeof(lines); i++) {
+		lines[i] = i % 60 == 59 ? '\r' : (char)('a' + i / 60 % 26);
+	}
+
+	start_attach(&worker, container);
+	screen_writes = long_waits = 0;
+	TEST_ASSERT_EQUAL_INT(sizeof(lines), __real_write(keyboard[1], lines, sizeof(lines)));
+
+	for (int i = 0; i < 5000 && (len < sizeof(lines) || echo_len < sizeof(lines)); i++) {
+		ssize_t n = read(f->fds[0], received + len, sizeof(received) - len);
+
+		len += n > 0 ? n : 0;
+		n = read(screen[0], echo + echo_len, sizeof(echo) - echo_len);
+		echo_len += n > 0 ? n : 0;
+		usleep(1000);
+	}
+
+	printf("%d writes for the echo of %zu characters\n", screen_writes, sizeof(lines));
+
+	for (size_t i = 59; i < sizeof(lines); i += 60) {
+		lines[i] = '\n';
+	}
+
+	TEST_ASSERT_EQUAL_size_t(sizeof(lines), len);
+	TEST_ASSERT_EQUAL_MEMORY(lines, received, sizeof(lines));
+	TEST_ASSERT_EQUAL_size_t(sizeof(lines), echo_len);
+	TEST_ASSERT_EQUAL_MEMORY(lines, echo, sizeof(lines));
+
+	/* One for each round. The first wait can begin in the moment when they arrive. */
+
+	TEST_ASSERT_LESS_OR_EQUAL_INT(24, screen_writes);
+	TEST_ASSERT_LESS_OR_EQUAL_INT(1, long_waits);
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&worker));
+}
+
+static void wait_for_rounds(void)
+{
+	const int before = waits;
+
+	for (int i = 0; i < 5000 && waits < before + 20; i++) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(before + 20, waits);
+}
+
+static void wait_until_unread(int fd, int count)
+{
+	int unread = -1;
+
+	for (int i = 0; i < 5000 && unread != count; i++) {
+		usleep(1000);
+		TEST_ASSERT_EQUAL_INT(0, ioctl(fd, FIONREAD, &unread));
+	}
+
+	TEST_ASSERT_EQUAL_INT(count, unread);
+}
+
+/* The container takes the next characters from Ocre, and not more */
+static void take(int count)
+{
+	input_space = count;
+
+	for (int i = 0; i < 5000 && input_space; i++) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, input_space);
+}
+
+static int second_keyboard[2], second_screen[2];
+
+static int second_attach_worker(void *container)
+{
+	return ocre_container_attach(container, second_keyboard[0], second_screen[1], second_screen[1], NULL, NULL);
+}
+
+/* The keys of both wait as long as the container takes something from one of them, and their lines do not get mixed */
+static void test_attach_two_users(void)
+{
+	struct worker first, second;
+	struct ocre_container *container = start_interactive();
+	struct fake_container *f = fake_last();
+
+	now_ms = 1000000;
+	is_frozen = true;
+	open_pipe(second_keyboard);
+	open_pipe(second_screen);
+	TEST_ASSERT_EQUAL_size_t(1024, input_size);
+	start_attach(&first, container);
+	input_space = 0;
+	type("first\rmore\r");
+	wait_until_unread(keyboard[0], 5);
+	take(2);
+
+	worker_start(&second, second_attach_worker, container);
+	TEST_ASSERT_EQUAL_INT(10, __real_write(second_keyboard[1], "second\rtoo", 10));
+	wait_until_unread(second_keyboard[0], 3);
+
+	for (int i = 0; i < 3; i++) {
+		now_ms += 900;
+		take(1);
+		now_ms += 99;
+		wait_for_rounds();
+		wait_until_unread(keyboard[0], 5);
+		wait_until_unread(second_keyboard[0], 3);
+	}
+
+	/* There is the rest of the line now, and then both can send more */
+
+	input_space = -1;
+	wait_until_unread(keyboard[0], 0);
+	wait_until_unread(second_keyboard[0], 0);
+	TEST_ASSERT_EQUAL_INT(1, __real_write(second_keyboard[1], "\r", 1));
+
+	char data[64] = "";
+	size_t len = 0;
+
+	for (int i = 0; i < 5000 && len < strlen("first\nsecond\nmore\ntoo\n"); i++) {
+		const ssize_t n = read(f->fds[0], data + len, sizeof(data) - 1 - len);
+
+		len += n > 0 ? n : 0;
+		usleep(1000);
+	}
+
+	TEST_ASSERT_EQUAL_size_t(strlen("first\nsecond\nmore\ntoo\n"), len);
+	TEST_ASSERT_EQUAL_INT(0, strncmp(data, "first\n", 6));
+	TEST_ASSERT_NOT_NULL(strstr(data, "\nsecond\n"));
+	TEST_ASSERT_NOT_NULL(strstr(data, "\nmore\n"));
+	TEST_ASSERT_NOT_NULL(strstr(data, "\ntoo\n"));
+
+	/* If the container takes nothing for one second, the next keys are read. Who leaves does not stop the others.
+	 */
+
+	input_space = 0;
+	type("line\r");
+	wait_until_unread(keyboard[0], 0);
+	take(2);
+	TEST_ASSERT_EQUAL_INT(5, __real_write(second_keyboard[1], "next\r", 5));
+	wait_until_unread(second_keyboard[0], 0);
+	type(CTRL_X "d");
+	now_ms += 999;
+	wait_for_rounds();
+	wait_until_unread(keyboard[0], 2);
+	now_ms++;
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&first));
+	input_space = -1;
+	expect(f->fds[0], "linext\n");
+
+	finish_container(container, f);
+	TEST_ASSERT_EQUAL_INT(0, worker_join(&second));
+	close_pipe(second_keyboard);
+	close_pipe(second_screen);
+}
+
 static void test_attach_container_does_not_read(void)
 {
 	char data[4096];
+	int left = 0;
 	size_t total = 0;
 	struct worker worker;
 	bool is_inherited[256];
@@ -1441,11 +1732,17 @@ static void test_attach_container_does_not_read(void)
 	type("line\r");
 	expect(screen[0], "line\n");
 
-	/* What is typed in the meantime is lost, but the line arrives when the container reads again, and so does the
-	 * end */
+	/* What is typed in the meantime is lost after a moment, but the line arrives when the container reads again,
+	 * and so does the end
+	 */
 
 	type("lost" CTRL_D "lost");
-	usleep(100000);
+
+	do {
+		usleep(1000);
+		TEST_ASSERT_EQUAL_INT(0, ioctl(keyboard[0], FIONREAD, &left));
+	} while (left);
+
 	expect_nothing(screen[0]);
 
 	while (total) {
@@ -1683,6 +1980,9 @@ int main(void)
 	RUN_TEST(test_attach_input);
 	RUN_TEST(test_attach_ctrl_d);
 	RUN_TEST(test_attach_input_of_the_next_run);
+	RUN_TEST(test_attach_paste);
+	RUN_TEST(test_attach_paste_at_once);
+	RUN_TEST(test_attach_two_users);
 	RUN_TEST(test_attach_container_does_not_read);
 	RUN_TEST(test_attach_not_interactive);
 	RUN_TEST(test_attach_leave);

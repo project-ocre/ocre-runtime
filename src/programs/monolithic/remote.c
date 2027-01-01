@@ -56,6 +56,9 @@ static int wake;
 static pthread_t thread;
 static volatile bool stopping;
 
+/* How much of a stream of a client can wait for the other side, on Zephyr */
+#define STREAM_SIZE 256
+
 static int64_t get_time_ms(void)
 {
 	struct timespec ts;
@@ -77,7 +80,7 @@ static int open_pipe(void *arg, int ends[2], bool terminal)
 	(void)arg;
 	(void)terminal; /* The output of a container comes at once anyway */
 
-	return ocre_platform_local_pipe(ends);
+	return ocre_platform_local_pipe(ends, STREAM_SIZE);
 }
 
 static void print_client(void *arg, enum ocre_platform_tls_status status)

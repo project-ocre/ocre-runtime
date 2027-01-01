@@ -8,6 +8,7 @@
 /* The "ocre" command of the firmware. It has to answer in the shell where it was typed, and not in the console. */
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +23,7 @@
 #include <ocre/ocre.h>
 #include <ocre/platform/local.h>
 #include <ocre/platform/peer.h>
+#include <ocre/runtime/wamr/wasip1.h>
 #include <ocre/shell/zephyr.h>
 
 #include "../../apps/cli_wasm.h"
@@ -275,6 +277,15 @@ static void test_container(void)
 static void test_foreground_without_user(void)
 {
 	assert_contains("argv[1]=one\r\n", run("ocre run --rm print_args one", 0));
+
+	/* It reads its input, which is at its end. Otherwise, this would never return. */
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_STRING("\r\n", run(i ? "ocre start id" : "ocre run -n id cat", 0));
+		assert_contains("id\tEXITED\tcat", run("ocre ps", 0));
+	}
+
+	run("ocre rm id", 0);
 	TEST_ASSERT_NULL(strstr(run("ocre ps", 0), "print_args"));
 }
 
@@ -421,6 +432,181 @@ static void test_foreground(void)
 	expect(&bob, "bob:~$ ");
 }
 
+/* A container that is not detached reads what is typed in the shell that has started it */
+static void test_input(void)
+{
+	static const char *const commands[] = {"ocre run -n id cli cat\r", "ocre start id\r"};
+
+	start_users();
+	write_image(ocre, "cli", cli_wasm, sizeof(cli_wasm));
+
+	for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
+		/* As if somebody pastes all of this */
+
+		type(&alice, commands[i]);
+		type(&alice, "helo\177lo\r");
+		expect(&alice, "helo\b \blo\r\nhello\r\n");
+
+		/* It is only the input of this one. After its end, this is also true for the shell. */
+
+		type(&bob, "ocre version\r");
+		expect(&bob, "Mode: monolithic\r\n");
+		expect(&bob, "bob:~$ ");
+		type(&alice, "\004");
+		expect(&alice, "alice:~$ ");
+		type(&alice, "retval\r");
+		expect(&alice, "\n0\r\n");
+		expect(&alice, "alice:~$ ");
+		assert_contains("hello\r\n", run("ocre logs id", 0));
+	}
+
+	type(&alice, "ocre rm id\r");
+	expect(&alice, "\nid\r\n");
+	expect(&alice, "alice:~$ ");
+}
+
+/* What a container does not read */
+static void test_unread_input(void)
+{
+	char line[61];
+
+	start_users();
+	write_image(ocre, "cli", cli_wasm, sizeof(cli_wasm));
+
+	/* It ends soon, so this is the next command */
+
+	type(&alice, "ocre run --rm cli out one exit 3\r");
+	type(&alice, "retval\r");
+	expect(&alice, "\none\r\n");
+	expect(&alice, "alice:~$ retval\r\n3\r\n");
+	expect(&alice, "alice:~$ ");
+
+	/* Later, somebody has to look for Ctrl-C. Then it is for the container, which has space for it, and not for the
+	 * shell.
+	 */
+
+	type(&alice, "ocre run -n id cli out ready wait\r");
+	expect(&alice, "ready\r\n");
+	k_msleep(1500);
+	type(&alice, "ocre rm id\r");
+	expect(&alice, "ocre rm id\r\n");
+	assert_contains("id", run("ocre kill id", 0));
+	expect(&alice, "alice:~$ ");
+	k_msleep(500);
+	TEST_ASSERT_EQUAL_STRING("", alice.screen);
+	assert_contains("id\tSTOPPED\tcli", run("ocre ps", 0));
+
+	/* There is no space for more, and Ctrl-C still works */
+
+	memset(line, 'x', sizeof(line) - 2);
+	strcpy(line + sizeof(line) - 2, "\r");
+	type(&alice, "ocre start id\r");
+	expect(&alice, "ready\r\n");
+
+	for (int i = 0; i < 20; i++) {
+		for (int j = 0; j < TIMEOUT_MS / 10 && alice.keys_len; j++) {
+			k_msleep(10);
+		}
+
+		type(&alice, line);
+	}
+
+	assert_contains("id\tRUNNING\tcli", run("ocre ps", 0));
+	k_msleep(2000);
+	TEST_ASSERT_EQUAL_size_t(0, alice.keys_len);
+	type(&alice, "\003");
+	expect(&alice, "alice:~$ ");
+	assert_contains("137", run("ocre wait id", 0));
+	assert_contains("id", run("ocre rm id", 0));
+}
+
+/* The real runtime engine, but the program only runs when the test says it, as if the container was very large */
+
+static atomic_t is_held, is_starting;
+
+static void *slow_create(const struct ocre_runtime_create_args *args)
+{
+	return ocre_wamr_vtable.create(args);
+}
+
+static int slow_destroy(void *context)
+{
+	return ocre_wamr_vtable.destroy(context);
+}
+
+static int slow_execute(void *context, int stdin_fd, sem_t *sem)
+{
+	atomic_set(&is_starting, true);
+
+	while (atomic_get(&is_held)) {
+		k_msleep(10);
+	}
+
+	return ocre_wamr_vtable.thread_execute(context, stdin_fd, sem);
+}
+
+static int slow_kill(void *context)
+{
+	return ocre_wamr_vtable.kill(context);
+}
+
+static const struct ocre_runtime_vtable slow_vtable = {
+	.runtime_name = "slow/wasip1",
+	.create = slow_create,
+	.destroy = slow_destroy,
+	.thread_execute = slow_execute,
+	.kill = slow_kill,
+};
+
+/* Start a container, type something, and let its program run when the shell would look for Ctrl-C if it was not for a
+ * container
+ */
+static void run_slow(const char *command, const char *keys)
+{
+	atomic_set(&is_starting, false);
+	atomic_set(&is_held, true);
+	type(&alice, command);
+	type(&alice, keys);
+
+	for (int i = 0; i < TIMEOUT_MS / 10 && !atomic_get(&is_starting); i++) {
+		k_msleep(10);
+	}
+
+	k_msleep(1500);
+
+	const size_t keys_len = alice.keys_len;
+
+	atomic_set(&is_held, false);
+	TEST_ASSERT_TRUE(atomic_get(&is_starting));
+	TEST_ASSERT_EQUAL_size_t(strlen(keys), keys_len);
+}
+
+/* What the user types while a container starts is not lost, also if this needs more than one second */
+static void test_slow_start(void)
+{
+	start_users();
+	write_image(ocre, "cli", cli_wasm, sizeof(cli_wasm));
+
+	run_slow("ocre run --rm -r slow/wasip1 cli cat\r", "hello\r\004");
+	expect(&alice, "\nhello\r\nhello\r\n");
+	expect(&alice, "alice:~$ ");
+
+	/* The program does not read, so this is the next command */
+
+	run_slow("ocre run --rm -r slow/wasip1 cli out one exit 3\r", "retval\r");
+	expect(&alice, "\none\r\n");
+	expect(&alice, "alice:~$ retval\r\n3\r\n");
+	expect(&alice, "alice:~$ ");
+
+	/* Ctrl-C is not lost either */
+
+	run_slow("ocre run --rm -r slow/wasip1 cli out one wait\r", "\003");
+	expect(&alice, "alice:~$ ");
+	type(&alice, "retval\r");
+	expect(&alice, "130\r\n");
+	expect(&alice, "alice:~$ ");
+}
+
 /* The user does not want to wait anymore. This only ends a container that is not detached. */
 static void test_ctrl_c(void)
 {
@@ -555,6 +741,26 @@ static void test_lost_terminal(void)
 	assert_contains("137", run("ocre wait id", 0));
 	assert_contains("id", run("ocre rm id", 0));
 
+	/* The same if it reads. This is not the end of its input. */
+
+	type(&bob, "ocre run -n id cli out ready cat\r");
+	expect(&bob, "ready\r\n");
+	type(&bob, "one\r");
+	expect(&bob, "one\r\none\r\n");
+
+	k_mutex_lock(&bob.mutex, K_FOREVER);
+	bob.is_gone = true;
+	k_mutex_unlock(&bob.mutex);
+
+	expect(&bob, "bob:~$ ");
+
+	k_mutex_lock(&bob.mutex, K_FOREVER);
+	bob.is_gone = false;
+	k_mutex_unlock(&bob.mutex);
+
+	assert_contains("137", run("ocre wait id", 0));
+	assert_contains("id", run("ocre rm id", 0));
+
 	/* A detached container continues */
 
 	type(&bob, "ocre run -d -n id cli tick\r");
@@ -596,6 +802,106 @@ static void *serve(void *arg)
 	return NULL;
 }
 
+/* A write or a read can be for only a part, if the rest is at the beginning of the buffer */
+static void send_through_pipe(const int ends[2], const char *sent, size_t size)
+{
+	static char received[1000];
+	size_t written = 0, len = 0;
+
+	while (written < size) {
+		const ssize_t n = write(ends[1], sent + written, size - written);
+
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		written += n;
+	}
+
+	while (len < size) {
+		const ssize_t n = read(ends[0], received + len, sizeof(received) - len);
+
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		len += n;
+	}
+
+	TEST_ASSERT_EQUAL_size_t(size, len);
+	TEST_ASSERT_EQUAL_MEMORY(sent, received, size);
+}
+
+/* A pipe has the size that the caller wants, and goes only in one direction */
+static void test_pipe(void)
+{
+	static char sent[1000];
+	static const size_t sizes[] = {1, 256, sizeof(sent)};
+
+	for (size_t i = 0; i < sizeof(sent); i++) {
+		sent[i] = i % 251;
+	}
+
+	for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+		int ends[2];
+		char data;
+		const size_t size = sizes[i];
+
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_pipe(ends, size));
+
+		struct pollfd pfd = {.fd = ends[1], .events = POLLOUT};
+
+		TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 0));
+		TEST_ASSERT_EQUAL_INT(-1, write(ends[0], "x", 1));
+		TEST_ASSERT_EQUAL_INT(EBADF, errno);
+
+		for (int j = 0; j < 3; j++) {
+			send_through_pipe(ends, sent, size / 2 + 1);
+		}
+
+		send_through_pipe(ends, sent, size);
+
+		/* It is full */
+
+		for (size_t len = 0; len < size;) {
+			const ssize_t n = write(ends[1], sent, sizeof(sent));
+
+			TEST_ASSERT_GREATER_THAN_INT(0, n);
+			len += n;
+			TEST_ASSERT_LESS_OR_EQUAL_size_t(size, len);
+		}
+
+		TEST_ASSERT_EQUAL_INT(0, poll(&pfd, 1, 0));
+		TEST_ASSERT_EQUAL_INT(-1, write(ends[1], "x", 1));
+		TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+		TEST_ASSERT_EQUAL_INT(1, read(ends[0], &data, 1));
+		TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+		TEST_ASSERT_EQUAL_INT(0, close(ends[0]));
+		TEST_ASSERT_EQUAL_INT(0, close(ends[1]));
+	}
+}
+
+/* If somebody waits for what is written to a pipe */
+static void test_wanted(void)
+{
+	int ends[2];
+	char data;
+
+	for (int i = 0; i < 2; i++) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_pipe(ends, 16));
+		TEST_ASSERT_FALSE(ocre_platform_local_is_wanted(ends[1]));
+		TEST_ASSERT_EQUAL_INT(1, write(ends[1], "x", 1));
+		TEST_ASSERT_FALSE(ocre_platform_local_is_wanted(ends[1]));
+
+		if (i) {
+			struct pollfd pfd = {.fd = ends[0], .events = POLLIN};
+
+			TEST_ASSERT_EQUAL_INT(1, poll(&pfd, 1, 0));
+		} else {
+			TEST_ASSERT_EQUAL_INT(1, read(ends[0], &data, 1));
+		}
+
+		TEST_ASSERT_TRUE(ocre_platform_local_is_wanted(ends[1]));
+		TEST_ASSERT_EQUAL_INT(0, close(ends[0]));
+		TEST_ASSERT_EQUAL_INT(0, close(ends[1]));
+		TEST_ASSERT_FALSE(ocre_platform_local_is_wanted(ends[1]));
+	}
+}
+
 /* The server of the firmware never ends. If one does, the clients that wait for it have to know. */
 static void test_end_of_server(void)
 {
@@ -622,7 +928,7 @@ static void test_end_of_server(void)
 	TEST_ASSERT_NULL(ocre_platform_explain_access(NULL));
 }
 
-/* The client sends this instead of a file that is closed */
+/* The client sends this instead of a file that is closed. As /dev/null, it is at its end. */
 static void test_null_file(void)
 {
 	char data;
@@ -630,8 +936,7 @@ static void test_null_file(void)
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 	TEST_ASSERT_EQUAL_INT(4, write(fd, "text", 4));
-	TEST_ASSERT_EQUAL_INT(-1, read(fd, &data, 1));
-	TEST_ASSERT_EQUAL_INT(EAGAIN, errno);
+	TEST_ASSERT_EQUAL_INT(0, read(fd, &data, 1));
 	TEST_ASSERT_EQUAL_INT(0, close(fd));
 }
 
@@ -642,7 +947,7 @@ static void test_start_server(void)
 
 	assert_contains("Failed to connect", run("ocre ps", 1));
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_initialize(NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_initialize((const struct ocre_runtime_vtable *const[]){&slow_vtable, NULL}));
 	ocre = ocre_create_context(NULL, NULL);
 	TEST_ASSERT_NOT_NULL(ocre);
 	TEST_ASSERT_EQUAL_INT(0, ocre_shell_zephyr_listen());
@@ -654,6 +959,8 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_end_of_server);
 	RUN_TEST(test_null_file);
+	RUN_TEST(test_pipe);
+	RUN_TEST(test_wanted);
 	RUN_TEST(test_start_server);
 	RUN_TEST(test_result);
 	RUN_TEST(test_errors);
@@ -665,6 +972,9 @@ int main(void)
 	RUN_TEST(test_attach_long_line);
 	RUN_TEST(test_follow_logs);
 	RUN_TEST(test_foreground);
+	RUN_TEST(test_input);
+	RUN_TEST(test_unread_input);
+	RUN_TEST(test_slow_start);
 	RUN_TEST(test_ctrl_c);
 	RUN_TEST(test_stuck_terminal);
 	RUN_TEST(test_lost_terminal);

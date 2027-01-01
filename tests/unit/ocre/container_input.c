@@ -14,10 +14,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
+#include <ocre/platform/local.h>
 #include <ocre/platform/terminal.h>
 
 #include "../../../src/ocre/container.h"
@@ -37,7 +41,84 @@ static atomic_bool is_terminal;
 /* To stop who reads the keyboard before it reads */
 static atomic_bool hold_reader, reader_is_held;
 
-/* Linux does not need these two */
+/* If the container has asked for its input, and if somebody has looked at it */
+static atomic_bool is_wanted;
+static atomic_int checks;
+
+/* The connection of the terminal was lost */
+static atomic_bool is_gone;
+
+/* If this is true, the time is now_ms, and only changes when the test says it */
+static atomic_bool is_frozen;
+static atomic_llong now_ms;
+
+/* How often something was written to the screen */
+static atomic_int echo_writes;
+
+/* How often nobody looked at the keyboard for some time, although there were keys */
+static atomic_int long_waits;
+
+/* Returns how many bytes nobody has read yet */
+static int count_unread(int fd)
+{
+	int count = -1;
+
+	TEST_ASSERT_EQUAL_INT(0, ioctl(fd, FIONREAD, &count));
+
+	return count;
+}
+
+ssize_t __real_write(int fd, const void *data, size_t size);
+
+ssize_t __wrap_write(int fd, const void *data, size_t size)
+{
+	echo_writes += fd == screen[1];
+
+	return __real_write(fd, data, size);
+}
+
+int __real_clock_gettime(clockid_t clock, struct timespec *ts);
+
+int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
+{
+	if (is_frozen && clock == CLOCK_MONOTONIC) {
+		*ts = (struct timespec){.tv_sec = now_ms / 1000, .tv_nsec = now_ms % 1000 * 1000000};
+		return 0;
+	}
+
+	return __real_clock_gettime(clock, ts);
+}
+
+int __real_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *deadline);
+
+int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *deadline)
+{
+	struct timespec now;
+
+	__wrap_clock_gettime(CLOCK_MONOTONIC, &now);
+
+	const long long left_ms =
+		(deadline->tv_sec - now.tv_sec) * 1000LL + (deadline->tv_nsec - now.tv_nsec) / 1000000;
+
+	long_waits += left_ms > 20 && count_unread(keyboard[0]) > 0;
+
+	if (!is_frozen) {
+		return __real_pthread_cond_timedwait(cond, mutex, deadline);
+	}
+
+	/* The time of the deadline never comes. Look again soon. */
+
+	struct timespec soon;
+
+	__real_clock_gettime(CLOCK_MONOTONIC, &soon);
+	soon.tv_nsec += 1000000;
+	soon.tv_sec += soon.tv_nsec / 1000000000;
+	soon.tv_nsec %= 1000000000;
+
+	return __real_pthread_cond_timedwait(cond, mutex, &soon);
+}
+
+/* Linux does not need these three */
 
 bool ocre_platform_is_terminal(int fd)
 {
@@ -51,8 +132,21 @@ bool ocre_platform_is_terminal(int fd)
 	return is_terminal;
 }
 
+bool ocre_platform_local_is_wanted(int end)
+{
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, end);
+	checks++;
+
+	return is_wanted;
+}
+
 ssize_t ocre_platform_read_available(int fd, void *data, size_t size)
 {
+	if (is_gone) {
+		errno = ECONNRESET;
+		return -1;
+	}
+
 	return read(fd, data, size);
 }
 
@@ -132,6 +226,9 @@ void setUp(void)
 	fake_stream_reset();
 	is_terminal = true;
 	hold_reader = reader_is_held = false;
+	is_wanted = true;
+	is_gone = is_frozen = false;
+	checks = echo_writes = long_waits = 0;
 	TEST_ASSERT_EQUAL_INT(0, pipe2(keyboard, O_NONBLOCK));
 	TEST_ASSERT_EQUAL_INT(0, pipe2(screen, O_NONBLOCK));
 	TEST_ASSERT_EQUAL_INT(0, pipe2(cancel, O_NONBLOCK));
@@ -340,6 +437,282 @@ static void test_cancelled(void)
 	ASSERT_EXIT_CODE(0, container);
 }
 
+/* Wait until somebody has looked several times if the container wants its input, so that this time is over */
+static void wait_for_checks(void)
+{
+	const int before = checks;
+
+	for (int i = 0; i < 5000 && checks < before + 3; i++) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(before + 3, checks);
+}
+
+/* The time for this begins when the program runs, and not before. Until the container asks, the keys stay in the shell.
+ */
+static void test_slow_start(void)
+{
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	now_ms = 1000000;
+	is_frozen = true;
+	is_wanted = false;
+	fake.never_ready = true;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	start(&worker, container, 1);
+	type("one\r");
+	now_ms += 60000;
+	usleep(20000);
+	TEST_ASSERT_EQUAL_INT(4, count_unread(keyboard[0]));
+	TEST_ASSERT_EQUAL_INT(0, checks);
+
+	fake_set_ready();
+	wait_for_checks();
+	now_ms += 999;
+	wait_for_checks();
+	TEST_ASSERT_EQUAL_INT(4, count_unread(keyboard[0]));
+	expect_nothing(screen[0]);
+
+	/* After one second, they are for the container in any case, because somebody has to look for Ctrl-C */
+
+	now_ms++;
+	expect(fake_last()->fds[0], "one\n");
+	expect(screen[0], "one\n");
+	finish(&worker);
+}
+
+/* If the container asks for its input, nobody has to wait until the second is over */
+static void test_wanted_keys(void)
+{
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	now_ms = 1000000;
+	is_frozen = true;
+	is_wanted = false;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	type("one\r");
+	start(&worker, container, 1);
+	wait_for_checks();
+	expect_nothing(fake_last()->fds[0]);
+	is_wanted = true;
+	expect(fake_last()->fds[0], "one\n");
+	finish(&worker);
+}
+
+/* What the user types while a container runs that does not read is for the next command, if it ends soon */
+static void test_unwanted_keys(void)
+{
+	char keys[8];
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	is_wanted = false;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	type("next\r");
+	start(&worker, container, 1);
+
+	wait_for_checks();
+	finish(&worker);
+	expect_nothing(screen[0]);
+	TEST_ASSERT_EQUAL_INT(5, read(keyboard[0], keys, sizeof(keys)));
+	TEST_ASSERT_EQUAL_MEMORY("next\r", keys, 5);
+
+	/* The container gets them as soon as it reads */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	type("one\r");
+	start(&worker, container, 2);
+	is_wanted = true;
+	expect(fake_last()->fds[0], "one\n");
+
+	/* After some time, they are for the container in any case, because somebody has to look for Ctrl-C */
+
+	finish(&worker);
+	is_wanted = false;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	type("two\r");
+	start(&worker, container, 3);
+	expect(fake_last()->fds[0], "two\n");
+	finish(&worker);
+}
+
+/* The user pastes more than what fits before the container. Returns how long it is. */
+static size_t paste_lines(char *lines, size_t size)
+{
+	const size_t len = size / 50 * 50;
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fcntl(fake_last()->fds[0], F_SETPIPE_SZ, 4096));
+
+	for (size_t i = 0; i < len; i++) {
+		lines[i] = (char)('a' + i / 50 % 26);
+	}
+
+	for (size_t i = 49; i < len; i += 50) {
+		lines[i] = '\r';
+	}
+
+	TEST_ASSERT_EQUAL_INT(len, write(keyboard[1], lines, len));
+
+	for (size_t i = 49; i < len; i += 50) {
+		lines[i] = '\n';
+	}
+
+	return len;
+}
+
+/* As long as there are keys, the next ones are read at once, and the user gets their echo in large parts. But each line
+ * has its echo before the container can answer to it.
+ */
+static void test_paste_at_once(void)
+{
+	static char lines[3000], received[sizeof(lines)], echo[sizeof(lines)];
+	size_t len = 0, echo_len = 0;
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	for (size_t i = 0; i < sizeof(lines); i++) {
+		lines[i] = i % 60 == 59 ? '\r' : (char)('a' + i / 60 % 26);
+	}
+
+	/* It looks at the keyboard for the first time when they are all there */
+
+	is_wanted = false;
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	start(&worker, container, 1);
+	TEST_ASSERT_EQUAL_INT(sizeof(lines), __real_write(keyboard[1], lines, sizeof(lines)));
+	wait_for_checks();
+	long_waits = 0;
+	is_wanted = true;
+
+	for (int i = 0; i < 5000 && (len < sizeof(lines) || echo_len < sizeof(lines)); i++) {
+		ssize_t n = read(fake_last()->fds[0], received + len, sizeof(received) - len);
+
+		len += n > 0 ? n : 0;
+		n = read(screen[0], echo + echo_len, sizeof(echo) - echo_len);
+		echo_len += n > 0 ? n : 0;
+		TEST_ASSERT_GREATER_OR_EQUAL_size_t(len, echo_len);
+		usleep(1000);
+	}
+
+	printf("%d writes for the echo of %zu characters\n", echo_writes, sizeof(lines));
+	finish(&worker);
+
+	for (size_t i = 59; i < sizeof(lines); i += 60) {
+		lines[i] = '\n';
+	}
+
+	TEST_ASSERT_EQUAL_size_t(sizeof(lines), len);
+	TEST_ASSERT_EQUAL_MEMORY(lines, received, sizeof(lines));
+	TEST_ASSERT_EQUAL_size_t(sizeof(lines), echo_len);
+	TEST_ASSERT_EQUAL_MEMORY(lines, echo, sizeof(lines));
+
+	/* One for each line, and one at the end of each round. The first wait can begin before is_wanted changes. */
+
+	TEST_ASSERT_LESS_OR_EQUAL_INT(50 + 12, echo_writes);
+	TEST_ASSERT_LESS_OR_EQUAL_INT(1, long_waits);
+}
+
+/* Nothing is lost if the container is only slow */
+static void test_paste(void)
+{
+	static char lines[20000], received[sizeof(lines)];
+	char echo[1000];
+	size_t len = 0;
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	start(&worker, container, 1);
+
+	const size_t size = paste_lines(lines, sizeof(lines));
+
+	/* There is no space for one more line, and the container still does something else */
+
+	for (int i = 0; i < 10000 && count_unread(fake_last()->fds[0]) <= 4096 - 50; i++) {
+		usleep(1000);
+	}
+
+	usleep(200000);
+
+	for (int i = 0; i < 30000 && len < size; i++) {
+		const ssize_t n = read(fake_last()->fds[0], received + len,
+				       len + 700 < sizeof(received) ? 700 : sizeof(received) - len);
+
+		len += n > 0 ? n : 0;
+		usleep(1000);
+
+		while (read(screen[0], echo, sizeof(echo)) > 0) {
+		}
+	}
+
+	TEST_ASSERT_EQUAL_size_t(size, len);
+	TEST_ASSERT_EQUAL_MEMORY(lines, received, size);
+	finish(&worker);
+}
+
+/* If it does not read at all, the rest is lost, because Ctrl-C can come after it */
+static void test_paste_without_reader(void)
+{
+	static char lines[20000], received[sizeof(lines)];
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	start(&worker, container, 1);
+
+	const size_t size = paste_lines(lines, sizeof(lines));
+
+	type(CTRL_D);
+
+	for (int i = 0; i < 10000 && count_unread(keyboard[0]); i++) {
+		usleep(1000);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, count_unread(keyboard[0]));
+	ASSERT_STATUS(RUNNING, container);
+
+	/* It gets complete lines, and then the end, which is not lost */
+
+	size_t len = 0;
+	ssize_t n;
+
+	TEST_ASSERT_EQUAL_INT(0, fcntl(fake_last()->fds[0], F_SETFL, 0));
+
+	while ((n = read(fake_last()->fds[0], received + len, sizeof(received) - len)) > 0) {
+		len += n;
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, n);
+	TEST_ASSERT_GREATER_OR_EQUAL_size_t(4000, len);
+	TEST_ASSERT_LESS_THAN_size_t(size, len);
+	TEST_ASSERT_EQUAL_size_t(0, len % 50);
+	TEST_ASSERT_EQUAL_MEMORY(lines, received, len);
+	finish(&worker);
+}
+
+/* The caller kills the container if the terminal is gone. It must not find the end of its input before that. */
+static void test_lost_terminal(void)
+{
+	struct worker worker;
+	struct ocre_container *container = create();
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_container_set_input(container, keyboard[0]));
+	start(&worker, container, 1);
+	type("one\r");
+	expect(fake_last()->fds[0], "one\n");
+	is_gone = true;
+	usleep(200000);
+	expect_nothing(fake_last()->fds[0]);
+	TEST_ASSERT_EQUAL_INT(1, write(cancel[1], "x", 1));
+	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
+	expect_end(fake_last());
+	fake_exit(fake_last(), 0);
+	ASSERT_EXIT_CODE(0, container);
+}
+
 static void test_not_possible(void)
 {
 	struct ocre_container *container = create_container("detached");
@@ -361,6 +734,13 @@ int main(void)
 	RUN_TEST(test_line_after_the_end);
 	RUN_TEST(test_connection);
 	RUN_TEST(test_cancelled);
+	RUN_TEST(test_unwanted_keys);
+	RUN_TEST(test_slow_start);
+	RUN_TEST(test_wanted_keys);
+	RUN_TEST(test_paste_at_once);
+	RUN_TEST(test_paste);
+	RUN_TEST(test_paste_without_reader);
+	RUN_TEST(test_lost_terminal);
 	RUN_TEST(test_not_possible);
 	return UNITY_END();
 }

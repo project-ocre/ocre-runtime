@@ -377,7 +377,8 @@ There are some differences on NuttX and Zephyr:
 - Whoever types a line sees it immediately, and the others only see what the container answers.
 - A line can have at most 127 characters.
 - If the input is not a terminal, the output only has what the container writes, and not what was sent.
-- If the container does not read, much less is kept for it than on Linux: a few hundred characters on Zephyr. What you type after them is lost.
+- If the container does not read, much less is kept for it than on Linux: about 1000 characters on Zephyr. What you type after them has to wait, also the keys to leave and Ctrl-C. If the container reads nothing for one second, the other keys are lost, and these work.
+- If two users type at the same time, their lines do not get mixed.
 - After Ctrl-D, the container cannot read anything more until it starts again, also if somebody else is attached. On Linux, it can read again after it.
 - On Zephyr, the output and the errors are both written to the shell.
 - It is not possible with MCUmgr on Zephyr, because there is no keyboard.
