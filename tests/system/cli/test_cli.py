@@ -30,6 +30,7 @@ import select as select_module
 import signal
 import socket
 import socketserver
+import ssl
 import struct
 import subprocess
 import sys
@@ -2135,10 +2136,11 @@ class OnlySignedImages(SignatureCase):
 class Https(TestCase):
     """Images from a server that has a certificate"""
 
-    def serve(self, authority, key="ec", names=None, **dates):
+    def serve(self, authority, key="ec", names=None, newest=ssl.TLSVersion.MAXIMUM_SUPPORTED, **dates):
         """Start a web server with a new certificate, until the end of the test"""
         names = names or f"DNS:localhost,IP:{target.server}"
         context = certificates.create_server(authority, key, names, **dates)
+        context.maximum_version = newest
         https = ImageServer(images, context)
         self.addCleanup(https.stop)
         # If a test fails, the next one can still use this name
@@ -2361,6 +2363,16 @@ class Https(TestCase):
                 self.fails(
                     f"ocre load -t https {https.url('old')}", message)
                 self.assertEqual([], other.requests)
+
+    @needs("has_https")
+    def test_old_server(self):
+        https = self.serve(self.trusted("ec"),
+                           newest=ssl.TLSVersion.TLSv1_2)
+        if target.has_old_tls:
+            self.assertPulled(https.url("cli.tar"))
+        else:
+            self.assertRefused(
+                https, f"The TLS handshake with '{target.server}' failed. The server may need another version of TLS")
 
 
 class Containers(TestCase):
