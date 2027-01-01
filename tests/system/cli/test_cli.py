@@ -1368,6 +1368,9 @@ class BusyNetwork(TestCase):
     def test_wait_for_connection(self):
         start = time.monotonic()
         self.take(3000)
+        # Otherwise, they could be free again before the download begins
+        self.assertLess(time.monotonic() - start, 2,
+                        "The firmware is too slow for this test")
         self.ok(self.load)
         self.assertGreater(time.monotonic() - start, 2.9)
 
