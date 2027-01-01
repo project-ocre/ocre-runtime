@@ -612,15 +612,10 @@ static void test_wrong_gzip(void)
 	ASSERT_FAILS("it is not a tar file, or it is damaged", read_again(&gzip));
 }
 
-static void add_bits(struct bytes *bytes, unsigned int *used, unsigned int value, int count)
+static void set_bits(uint8_t *data, size_t *bit, unsigned int value, int count)
 {
-	for (int i = 0; i < count; i++) {
-		if (!*used) {
-			bytes_add(bytes, NULL, 1);
-		}
-
-		bytes->data[bytes->size - 1] |= ((value >> i) & 1) << *used;
-		*used = (*used + 1) % 8;
+	for (int i = 0; i < count; i++, (*bit)++) {
+		data[*bit / 8] |= ((value >> i) & 1) << (*bit % 8);
 	}
 }
 
@@ -628,23 +623,24 @@ static void add_bits(struct bytes *bytes, unsigned int *used, unsigned int value
 
 static void test_gzip_bomb(void)
 {
-	unsigned int used = 0;
+	const int codes = 50000;
+	size_t bit = 80;
+
+	/* All of the memory at once, because the address sanitizer also keeps what was freed */
 
 	bytes_add(&gzip, "\x1f\x8b\x08\0\0\0\0\0\0\xff", 10);
+	bytes_add(&gzip, NULL, (3 + 8 + codes * 13 + 7 + 7) / 8 + 8);
 
 	/* The last block, with the codes that are always the same. The first byte is a letter, and then it is repeated.
 	 */
 
-	add_bits(&gzip, &used, 3, 3);
-	add_bits(&gzip, &used, 0x89, 8);
+	set_bits(gzip.data, &bit, 3, 3);
+	set_bits(gzip.data, &bit, 0x89, 8);
 
-	for (int i = 0; i < 50000; i++) {
-		add_bits(&gzip, &used, 0xa3, 8);
-		add_bits(&gzip, &used, 0, 5);
+	for (int i = 0; i < codes; i++) {
+		set_bits(gzip.data, &bit, 0xa3, 8);
+		set_bits(gzip.data, &bit, 0, 5);
 	}
-
-	add_bits(&gzip, &used, 0, 7);
-	bytes_add(&gzip, NULL, 8);
 
 	test.max_size = 1 << 20;
 
@@ -663,15 +659,14 @@ static void test_gzip_bomb(void)
 
 static void test_gzip_before_start(void)
 {
-	unsigned int used = 0;
+	size_t bit = 80;
 
 	bytes_add(&gzip, "\x1f\x8b\x08\0\0\0\0\0\0\xff", 10);
-	add_bits(&gzip, &used, 3, 3);
-	add_bits(&gzip, &used, 0xa3, 8);
-	add_bits(&gzip, &used, 0x17, 5);
-	add_bits(&gzip, &used, 0xfff, 13);
-	add_bits(&gzip, &used, 0, 7);
-	bytes_add(&gzip, NULL, 8);
+	bytes_add(&gzip, NULL, (3 + 8 + 5 + 13 + 7 + 7) / 8 + 8);
+	set_bits(gzip.data, &bit, 3, 3);
+	set_bits(gzip.data, &bit, 0xa3, 8);
+	set_bits(gzip.data, &bit, 0x17, 5);
+	set_bits(gzip.data, &bit, 0xfff, 13);
 	test.media = OCRE_OCI_MEDIA_TAR_GZIP;
 	TEST_ASSERT_EQUAL_INT(-1, read_again(&gzip));
 

@@ -271,6 +271,14 @@ jobs:
           cmake -S tests/leaks -B build-leaks
           make -C build-leaks
 
+      # With the address sanitizer, as the other unit tests. They are here because this job is short. Without -O1, the
+      # signatures alone need several minutes.
+      - name: Unit tests with 32 bits
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -DCMAKE_C_FLAGS="-m32 -O1" -S tests/unit -B build-unit-32
+          make -C build-unit-32 -j "$(nproc)" run-unittests
+
   # On another processor, the compiler creates other code, and the threads see the memory in another order. So the normal
   # builds are enough here. The other sanitizers and the coverage would mostly find the same again. The end-to-end tests of
   # the daemon also run on arm64, in oci-image.yml.

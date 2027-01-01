@@ -262,8 +262,10 @@ static void test_one_owner(void)
 
 static void test_end_of_memory(void)
 {
-	static const char *const devices[] = {"/a=mmio,addr=0xfffffffffffffff8,size=8",
-					      "/b=mmio,addr=0xfffffffffffffffc,size=4", "/c=mmio,addr=0x1000,size=4"};
+	char devices[2][64];
+
+	snprintf(devices[0], sizeof(devices[0]), "/a=mmio,addr=0x%jx,size=8", (uintmax_t)UINTPTR_MAX - 7);
+	snprintf(devices[1], sizeof(devices[1]), "/b=mmio,addr=0x%jx,size=4", (uintmax_t)UINTPTR_MAX - 3);
 
 	/* Without a range in the configuration, both are 0 */
 
@@ -273,8 +275,14 @@ static void test_end_of_memory(void)
 	mmio_start = 0x1000;
 	mmio_end = UINTPTR_MAX;
 
+	/* This one does not exist with 32 bits. Nobody has the registers at 0x1000 yet. */
+
+	TEST_ASSERT_TRUE(UINTPTR_MAX > UINT32_MAX ||
+			 !ocre_vfs_create((const char *[]){"/d=mmio,addr=0x100001000,size=4", NULL}, NULL, NULL, NULL));
+
 	struct ocre_vfs *last = ocre_vfs_create((const char *[]){devices[0], NULL}, NULL, NULL, NULL);
-	struct ocre_vfs *first = ocre_vfs_create((const char *[]){devices[2], NULL}, NULL, NULL, NULL);
+	struct ocre_vfs *first =
+		ocre_vfs_create((const char *[]){"/c=mmio,addr=0x1000,size=4", NULL}, NULL, NULL, NULL);
 
 	TEST_ASSERT_TRUE(last && first);
 	TEST_ASSERT_NULL(ocre_vfs_create((const char *[]){devices[1], NULL}, NULL, NULL, NULL));

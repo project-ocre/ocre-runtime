@@ -1030,12 +1030,15 @@ static void test_download_with_full_terminal(void)
 	terminal[1] = open(ptsname(terminal[0]), O_RDWR | O_NOCTTY | O_NONBLOCK);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, terminal[1]);
 
-	while (write(terminal[1], full, sizeof(full)) > 0) {
-	}
-
 	struct pollfd pfd = {.fd = terminal[1], .events = POLLOUT};
 
-	TEST_ASSERT_EQUAL_INT(0, poll(&pfd, 1, 0));
+	/* The kernel takes it to the other end in the background. Then there is space again, until that is full. */
+
+	do {
+		while (write(terminal[1], full, sizeof(full)) > 0) {
+		}
+	} while (poll(&pfd, 1, 0));
+
 	TEST_ASSERT_EQUAL_INT(0, fcntl(terminal[1], F_SETFL, O_RDWR));
 	TEST_ASSERT_TRUE(isatty(terminal[1]));
 
