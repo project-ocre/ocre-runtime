@@ -692,9 +692,9 @@ class TestCase(unittest.TestCase):
         self.assertEqual((expected, "cli"),
                          self.containers(terminal)[name])
 
-    def wait_for_log(self, name, text):
+    def wait_for_log(self, name, text, terminal=None):
         for _ in range(100):
-            output = self.ok(f"ocre logs {name}")
+            output = self.ok(f"ocre logs {name}", terminal)
             if output == text:
                 return
             first.wait(0.1)
@@ -6706,12 +6706,116 @@ class Crash(TestCase):
         self.ok("ocre image rm slow")
 
 
+class Input(TestCase):
+    """What the user types is for the container, if it is not detached"""
+
+    def test_lines(self):
+        for terminal in filter(None, (first, second)):
+            for command in ("ocre run -i -n c cli out ready cat out end", "ocre start c"):
+                with self.subTest(command, terminal="first" if terminal is first else "second"):
+                    terminal.start_command(command)
+                    terminal.expect("ready\n")
+                    terminal.type("helo\x7flo\r")
+                    # On NuttX, Backspace only deletes in the console. With SSH, it is a key like all the others.
+                    deletes = target.has_terminal_end or terminal is first
+                    line = "hello\n" if deletes else "helo\x7flo\n"
+                    terminal.expect(line)
+                    if not target.has_terminal_end:
+                        # Ctrl-D is a key like all the others. Only the answer shows it, and not the echo.
+                        terminal.type("wor\x04\r")
+                        terminal.expect("wor\x04\n")
+                        terminal.type(CTRL_C)
+                        self.assertFalse(terminal.finish_command()[1])
+                        self.assertEqual(f"ready\n{line}wor\x04\n",
+                                         self.ok("ocre logs c", terminal))
+                        continue
+                    # In a line, it only sends what is already there. At the start of a line, it is the end.
+                    terminal.type("wor\x04")
+                    terminal.expect("wor" * (1 + target.has_echo))
+                    terminal.type("\x04")
+                    terminal.expect("end\n")
+                    self.assertTrue(terminal.finish_command()[1])
+                    self.assertEqual("ready\nhello\nworend\n",
+                                     self.ok("ocre logs c", terminal))
+            self.ok("ocre rm c")
+
+    def paste(self, lines, terminal, other, before=""):
+        size = len(lines)
+        if terminal is first and target.console_size and not target.remote_address:
+            size = target.console_size
+        for i in range(0, len(lines), size):
+            terminal.type(lines[i:i + size].replace("\n", "\r"))
+            if size < len(lines):
+                self.wait_for_log("c", before + lines[:i + size], other)
+
+    @needs("has_two_terminals")
+    def test_paste(self):
+        # Much more than what waits in memory for a container. It reads, so it gets all of it.
+        lines = "".join(f"{i:059}\n" for i in range(50))
+        for terminal, other in ((first, second), (second, first)):
+            with self.subTest("run", terminal="first" if terminal is first else "second"):
+                terminal.start_command("ocre run -n c cli out ready cat")
+                # Before this, the other terminal does not find the container
+                terminal.expect("ready\n")
+                self.paste(lines, terminal, other, "ready\n")
+                if target.has_terminal_end:
+                    terminal.type("\x04")
+                else:
+                    # Only Ctrl-C ends it, so first wait until it has read everything
+                    self.wait_for_log("c", f"ready\n{lines}", other)
+                    terminal.type(CTRL_C)
+                self.assertEqual(target.has_terminal_end,
+                                 terminal.finish_command()[1])
+                self.assertEqual(f"ready\n{lines}",
+                                 self.ok("ocre logs c", terminal))
+            self.ok("ocre rm c")
+            with self.subTest("attach", terminal="first" if terminal is first else "second"):
+                self.ok("ocre run -d -i -n c cli cat", terminal)
+                terminal.start_command("ocre attach c")
+                terminal.expect("Ctrl-C kills it.\n")
+                terminal.wait(0.3)
+                self.paste(lines, terminal, other)
+                terminal.type("\x04")
+                self.assertTrue(terminal.finish_command()[1])
+                self.assertEqual(lines, self.ok("ocre logs c", terminal))
+            self.ok("ocre rm c")
+
+    def test_next_command(self):
+        # The container does not read, and ends. So what was typed in the meantime is for the shell. With the remote
+        # control, the command reads it too early. The documentation says how to prevent this.
+        nothing = " < /dev/null" if target.remote_address else ""
+        commands = [
+            f"ocre run --rm cli out {text} exit 0" for text in ("one", "two")]
+        with first.paused():
+            first.start_command(commands[0] + nothing)
+            first.type(f"{commands[1]}\r")
+        first.expect("one\n")
+        first.expect(first.prompt)
+        first.expect("two\n")
+        first.command = commands[1]
+        self.assertTrue(first.finish_command()[1])
+
+    @needs("has_two_terminals")
+    def test_container_does_not_read(self):
+        # Each system keeps so much for it. Nobody else has to wait, and neither has Ctrl-C.
+        for command in ("ocre run -n c cli out ready wait", "ocre start c"):
+            with self.subTest(command):
+                second.start_command(command)
+                second.expect("ready\n")
+                for _ in range(12):
+                    second.type("x" * 59 + "\r")
+                self.assertEqual("hello\n", self.ok(
+                    "ocre run --rm cli out hello"))
+                second.type(CTRL_C)
+                self.assertFalse(second.finish_command()[1])
+                self.assertEqual("137\n", self.ok("ocre wait c"))
+
+
 class Pipes(TestCase):
     """The input and output of the command, with other programs"""
 
     @needs("has_redirection")
     @needs("has_test_options")
-    @needs("has_foreground_input")
     def test_large_output(self):
         # Nothing is lost, even if it is slow to read, and more than what the log keeps
         self.ok(f"seq {target.log_size // 3} > large.txt")
@@ -6731,7 +6835,6 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_test_options")
-    @needs("has_foreground_input")
     def test_reader_gone(self):
         # The program is told that nobody reads its output, and exits
         self.assertEqual("y\n", self.ok(
@@ -6741,7 +6844,6 @@ class Pipes(TestCase):
     @needs("has_redirection")
     @needs("has_two_terminals")
     @needs("has_test_options")
-    @needs("has_foreground_input")
     def test_kill_with_endless_output(self):
         second.start_command("yes | ocre run -n c cli cat > /dev/null")
         for _ in range(100):
@@ -6766,7 +6868,6 @@ class Pipes(TestCase):
         self.ok("rm out.txt")
 
     @needs("has_redirection")
-    @needs("has_foreground_input")
     def test_redirection_and_pipe(self):
         # The files are only for the first command
         self.ok("ocre run --rm cli out one > in.txt")
@@ -6808,7 +6909,6 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_test_options")
-    @needs("has_foreground_input")
     def test_kill_with_blocked_output(self):
         if not target.has_two_terminals or 0 < target.remote_places < 3:
             # A board without a network, or one where only two clients can be connected. Nobody can see here when the
@@ -6834,7 +6934,6 @@ class Pipes(TestCase):
 
     @needs("has_redirection")
     @needs("has_two_terminals")
-    @needs("has_foreground_input")
     def test_follow_until_removed(self):
         second.start_command(
             "ocre run --rm -n c cli out one line > /dev/null")
@@ -6848,7 +6947,6 @@ class Pipes(TestCase):
         self.assertEqual({}, self.containers())
 
     @needs("has_redirection")
-    @needs("has_foreground_input")
     def test_input_of_each_start(self):
         # The container is the same, but the input is the one of the command that starts it
         self.ok("ocre create -n c cli cat")
@@ -6859,7 +6957,6 @@ class Pipes(TestCase):
         self.ok("rm input.txt")
         self.assertEqual("three\n", self.ok("echo three | ocre start c"))
 
-    @needs("has_foreground_input")
     def test_input_from_the_terminal(self):
         # The same container again gets a new input, and nothing of the last one
         first.start_command(
@@ -6877,7 +6974,6 @@ class Pipes(TestCase):
                 first.start_command("ocre start c")
         self.ok("ocre version")
 
-    @needs("has_foreground_input")
     def test_ctrl_c_while_it_reads(self):
         for command in ("ocre run -n c cli out ready cat", "ocre start c"):
             with self.subTest(command):
@@ -6894,7 +6990,6 @@ class Pipes(TestCase):
                 self.assertEqual("137\n", self.ok("ocre wait c"))
                 self.assertEqual("ready\none\n", self.ok("ocre logs c"))
 
-    @needs("has_foreground_input")
     @needs("can_signal_processes")
     def test_shell_after_ctrl_c(self):
         # Until it has ended, the container can read the terminal. So the shell must not be back before this, or the
@@ -7278,12 +7373,16 @@ class Attach(TestCase):
     @needs("has_two_terminals")
     def test_lost_connection_of_run(self):
         global second
-        second.start_command("ocre run -n c cli tick")
-        second.expect("tick ")
-        # The shell of the lost connection needs the end of its command. Otherwise, nobody could connect anymore.
-        second = target.reopen_terminal(second)
-        self.assertEqual("137\n", self.ok("ocre wait c"))
-        self.assertStatus("STOPPED", "c", second)
+        for program in ("tick", "cat"):
+            with self.subTest(program):
+                second.start_command(f"ocre run -n c cli out ready {program}")
+                second.expect("ready\n")
+                # The shell of the lost connection needs the end of its command. Otherwise, nobody could connect
+                # anymore. For a container that reads, this is not the end of its input.
+                second = target.reopen_terminal(second)
+                self.assertEqual("137\n", self.ok("ocre wait c"))
+                self.assertStatus("STOPPED", "c", second)
+                self.ok("ocre rm c")
 
     @needs("has_two_terminals")
     @needs("has_preemption")
