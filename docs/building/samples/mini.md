@@ -111,6 +111,20 @@ west flash
 
 If you monitor the UART or console from your Zephyr board, you should get the execution output.
 
+## What you see
+
+Between the messages of Ocre, the output of the container:
+
+```text
+     _      _________  ___   ______________  ______  ____  __
+    | | /| / / __/ _ )/ _ | / __/ __/ __/  |/  / _ )/ /\ \/ /
+    | |/ |/ / _// _  / __ |_\ \_\ \/ _// /|_/ / _  / /__\  /
+    |__/|__/___/____/_/ |_/___/___/___/_/  /_/____/____//_/
+                                           powered by Ocre
+```
+
+Then the program ends. On Linux, its exit code is 0.
+
 ## Customization
 
 The variable `OCRE_INPUT_FILE` chooses the image that the mini sample runs. It is a `.tar` file, which [`ocre-image`](../../containers/BuildingImages.md#convert-a-compiled-wasm-file) makes from a `.wasm` file.

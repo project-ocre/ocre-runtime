@@ -123,6 +123,21 @@ For the ESP32-S3, use `west flash --bin-file build/zephyr/merged.bin`. The Pico 
 
 After this, `west flash` is enough. The output of the demo is in the console of the board.
 
+## What you see
+
+The output of each container, between the messages of Ocre. After each one, the demo says how it ended:
+
+```text
+hello-world exited with code 0
+filesystem exited with code 0
+shared-filesystem-writer exited with code 0
+shared-filesystem-reader exited with code 0
+sleep5_return0 terminated by signal 9
+Demo completed successfully
+```
+
+The signal 9 is right: the demo kills this container. If an image is missing, or if a container cannot start, the last line is not there.
+
 ## Customization
 
 You can choose the images that the build puts in the [state information](../../how-it-works/StateInformation.md) directory. On Linux and Zephyr, use these variables. Both can be used together:
