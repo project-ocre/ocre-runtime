@@ -61,6 +61,8 @@ void setUp(void)
 	socklen_t len = sizeof(address);
 
 	max_size = SIZE_MAX;
+	fake_no_place = 0;
+	fake_second_address = false;
 	tmp_dir_create();
 
 	/* Nobody accepts the connections, so all the ones of a test have to fit in the queue */
@@ -76,6 +78,7 @@ void setUp(void)
 	fake_waits = 0;
 	fake_silent_after = 0;
 	fake_delay = 0;
+	fake_slept = 0;
 	clear_proxies();
 }
 
@@ -338,6 +341,28 @@ static void test_no_server(void)
 	assert_failed(result, "/dir/file.wasm': Failed to connect to '127.0.0.1': Connection refused\n");
 	TEST_ASSERT_EQUAL_INT(-1, result);
 	listener = -1;
+}
+
+/* A connection that has ended keeps its place for a moment. The error of Zephyr is then "No such file or directory",
+ * which nobody understands.
+ */
+static void test_no_place_for_a_connection(void)
+{
+	fake_answer.parts = (const char *const[]){"abc", NULL};
+	fake_no_place = 3;
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, download(), captured_stderr);
+	TEST_ASSERT_EQUAL_INT(0, fake_no_place);
+	TEST_ASSERT_EQUAL_INT(3 * 50, fake_slept);
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a")));
+
+	/* Nobody waits forever, also if the server has several addresses */
+
+	fake_slept = 0;
+	fake_second_address = true;
+	fake_no_place = 1000;
+	assert_failed(download(), "': All the connections of this firmware are in use. Try again later, or increase "
+				  "CONFIG_NET_MAX_CONTEXTS and CONFIG_NET_MAX_CONN\n");
+	TEST_ASSERT_EQUAL_INT(5000, fake_slept);
 }
 
 /* A slow download has all the time that it needs. Only a server that sends nothing ends it. */
@@ -1407,6 +1432,7 @@ int main(void)
 	RUN_TEST(test_connection_lost);
 	RUN_TEST(test_no_space);
 	RUN_TEST(test_no_server);
+	RUN_TEST(test_no_place_for_a_connection);
 	RUN_TEST(test_no_limit_for_the_whole_download);
 	RUN_TEST(test_request_is_not_read);
 	RUN_TEST(test_too_slow);

@@ -9,6 +9,7 @@
 #define FAKE_KERNEL_H
 
 #include <pthread.h>
+#include <stdint.h>
 
 /* The part of the interface of Zephyr that we use */
 
@@ -21,5 +22,9 @@
 typedef pthread_t k_tid_t;
 
 #define k_current_get() pthread_self()
+
+/* In fake_http.c. It only counts the milliseconds. */
+
+int32_t k_msleep(int32_t ms);
 
 #endif /* FAKE_KERNEL_H */

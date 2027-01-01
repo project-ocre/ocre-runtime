@@ -520,6 +520,7 @@ If the reason is the image and not the network, check [this list](../Images.md#i
 | `Failed to find the address of '...'` | Check the name of the server, and if the system has a DNS server |
 | `Failed to connect to '...'` | Check the network, and if the server runs. The reason of the system follows |
 | `The server is too slow, or does not answer` | Try it again |
+| `All the connections of this firmware are in use` | Try it again, or end a container that uses the network. For more connections, change [these options](../../building/application/ZephyrConfiguration.md) in the build <!-- only: zephyr --> |
 | `The answer of the server is not complete, or not valid` | The same. If a registry only has http, use `--plain-http` |
 | `The server answered with the status ...` | For example, 404 for `ocre load` means that there is no such file |
 | `The server does not tell the length, so the file could be incomplete` | Only `ocre load`. Use another server, or http if you trust the network |

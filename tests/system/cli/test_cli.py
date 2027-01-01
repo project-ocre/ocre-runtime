@@ -1351,6 +1351,34 @@ class Images(TestCase):
         self.assertEqual({}, self.containers())
 
 
+@needs("can_take_connections")
+class BusyNetwork(TestCase):
+    """The firmware has a fixed number of connections, and each one keeps its place for a moment after its end"""
+
+    def setUp(self):
+        super().setUp()
+        self.load = f"ocre load -t new {server.url('cli.tar')}"
+        self.addCleanup(first.run, "ocre image rm new")
+        self.addCleanup(first.run, "take_connections")
+
+    def take(self, milliseconds):
+        self.assertGreater(
+            int(self.ok(f"take_connections {milliseconds}")), 0)
+
+    def test_wait_for_connection(self):
+        start = time.monotonic()
+        self.take(3000)
+        self.ok(self.load)
+        self.assertGreater(time.monotonic() - start, 2.9)
+
+    def test_no_connection(self):
+        self.take(60000)
+        self.fails(
+            self.load, "Failed to load image: All the connections of this firmware are in use. Try again later, or ")
+        self.ok("take_connections")
+        self.ok(self.load)
+
+
 class Redirections(TestCase):
     """Images that are in another place"""
 
