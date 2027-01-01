@@ -56,7 +56,7 @@ This is what `open()` returns in a client, and `accept()` in the server. Both si
 | `read()`, `recv()` | Waits for data, and returns what there is. Returns 0 at the end, when the other side has closed the connection and everything was read |
 | `write()`, `send()` | Puts the data into the buffer. If it is full, waits for the other side. [It can write only a part](#write-everything) |
 | `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
-| `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffer |
+| `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffer, or if `write()` would fail with `EPIPE` |
 | `shutdown()` | Ends only one direction. With `SHUT_WR`, the other side reads the rest and then the end, and can still answer |
 | `close()` | Ends the connection. The other side can still read what is in the buffer |
 | `stat()`, `fstat()` | A socket |
@@ -92,6 +92,8 @@ The functions of `stdio.h`, such as `fprintf()` and `fflush()`, already write ev
 ### Packets
 
 With the option `packet`, one `write()` is one packet, of 1 to 1024 bytes, and each `read()` returns exactly one. A packet is written completely or not at all. If the buffer of `read()` is too small, it fails with `EMSGSIZE`, and the packet is still there. Several buffers of `writev()` are one packet.
+
+If the other side ends only its reading, with `SHUT_RD`, and the buffer is full, `poll()` on Linux does not tell this. But `write()` fails with `EPIPE`, as without packets.
 
 ### If the other side does not read everything
 
