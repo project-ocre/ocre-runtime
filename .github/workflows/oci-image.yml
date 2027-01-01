@@ -55,6 +55,15 @@ jobs:
           sudo mv daemon.json /etc/docker/daemon.json
           sudo systemctl restart docker
 
+      # Docker Hub sometimes answers with an error of its own. If it does not work at all, the build says it.
+      - name: Download the base image
+        run: |
+          image=$(sed -n 's/^FROM \(docker.io[^ ]*\).*/\1/p' packages/oci/Containerfile | sort -u)
+          for delay in 10 30 60 120; do
+            "$CONTAINER_ENGINE" pull "$image" && break
+            sleep "$delay"
+          done
+
       - name: Build
         env:
           # Otherwise, Docker adds a second manifest for a platform with the name "unknown"
