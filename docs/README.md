@@ -105,7 +105,7 @@ Programs that run in a container. They are a part of the [Ocre SDK](https://gith
 - First steps: [hello-world](containers/samples/hello-world.md), [blink](containers/samples/blink.md) and [button](containers/samples/button.md)
 - Messages: [temperature-sensor](containers/samples/temperature-sensor.md), [temperature-display](containers/samples/temperature-display.md) and [messaging](containers/samples/messaging.md)
 - Files: [filesystem](containers/samples/filesystem.md), [filesystem-full](containers/samples/filesystem-full.md) and [shared-filesystem](containers/samples/shared-filesystem.md)
-- Network: [echo-server](containers/samples/echo-server.md), [webserver](containers/samples/webserver.md), [webserver-complex](containers/samples/webserver-complex.md), [modbus-client](containers/samples/modbus-client.md) and [log_mirror_forwarder](containers/samples/log_mirror_forwarder.md)
+- Network: [echo-server](containers/samples/echo-server.md), [webserver](containers/samples/webserver.md), [webserver-complex](containers/samples/webserver-complex.md), [modbus-server](containers/samples/modbus-server.md) and [log_mirror_forwarder](containers/samples/log_mirror_forwarder.md)
 
 ### Firmware samples
 

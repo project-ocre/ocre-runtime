@@ -34,10 +34,10 @@ The name of an image is `ghcr.io/project-ocre/samples/NAME:edge`, with the `NAME
 | [echo-server](echo-server.md) | A TCP server with the usual functions for sockets | A network | Linux, NuttX, Zephyr | `echo-server` |
 | [webserver](webserver.md) | A small web server | A network | Linux, NuttX, Zephyr | `webserver` |
 | [webserver-complex](webserver-complex.md) | A web server with several pages, a WebSocket and an API | A network | Linux, NuttX, Zephyr | `webserver-complex` |
-| [modbus-client](modbus-client.md) | A device for the protocol Modbus TCP | A network | Linux, NuttX, Zephyr | `modbus-client` |
+| [modbus-server](modbus-server.md) | A device for the protocol Modbus TCP | A network | Linux, NuttX, Zephyr | `modbus-server` |
 | [log_mirror_forwarder](log_mirror_forwarder.md) | A log in a web page, files in the image, and MQTT | A network, and a directory with a log. More memory than the others | Linux, NuttX, Zephyr | `log_mirror_forwarder` |
 
-The last four contain the library Mongoose, and have the license GPL-2.0-only. Their pages explain what this means for you.
+`webserver`, `webserver-complex` and `log_mirror_forwarder` contain the library Mongoose, and have the license GPL-2.0-only. Their pages explain what this means for you.
 
 The Ocre SDK also has [programs for the tests](https://github.com/project-ocre/ocre-sdk/blob/main/testing/README.md) of Ocre. They are not examples.
 

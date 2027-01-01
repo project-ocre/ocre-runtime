@@ -58,6 +58,7 @@ MOVED_PAGES = {
     "contributing/BuildSystemLinux": "building/Linux",
     "contributing/BuildSystemNuttx": "building/Nuttx",
     "contributing/BuildSystemZephyr": "building/Zephyr",
+    "containers/samples/modbus-client": "containers/samples/modbus-server",
 }
 
 # For each old page, the sections that are not in the new one with the same name

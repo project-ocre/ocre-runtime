@@ -157,9 +157,17 @@ sudo cp my-company.pem supplier.pem /etc/ocre/trust/
 
 The keys alone do not refuse anything. They only tell who has signed an image.
 
+A firmware can be built with only one of the two types, or without signatures, to save flash. The options are `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521`, for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images). They need Mbed TLS, so both are on by default if the firmware already has it for https or the remote control, or if it only accepts signed images. Without both of them:
+
+- Every image is accepted, and the keys in `trust` are ignored.
+- `ocre image inspect` shows no signature.
+- The signatures are not stored, so they are missing in the file of `ocre save`.
+
 ### The keys of the Ocre project
 
-The Ocre project signs the images in `ghcr.io/project-ocre`, such as the [samples](../containers/samples/README.md), with two keys: one of the type ECDSA P-384, and one P-521. So a firmware with only one of the types can check them too. The images with the tag `unsigned`, or with one that ends with `-unsigned`, are the exception: they come directly from the tests, before somebody of the project has signed them.
+The Ocre project signs the [samples](../containers/samples/README.md), which are in `ghcr.io/project-ocre/samples`, and the programs for its tests, in `ghcr.io/project-ocre/testing`. They have signatures of two keys: one of the type ECDSA P-384, and one P-521. So a firmware with only one of the types can check them too. The [image with Ocre itself](OciImage.md) is for Docker and Podman, and these keys have not signed it.
+
+The tags `edge`, `latest` and the ones with a version, such as `0.9`, only get an image after somebody of the project has signed it. The tag `main`, and the ones that end with `-candidate`, come directly from CI, so these images can be without a signature.
 
 On Linux, the keys are in the package `ocre-keys`, for the daemon and for daemonless. Nothing installs it automatically, because you decide whom you trust. In Debian, Ubuntu and Raspberry Pi OS:
 
@@ -178,13 +186,7 @@ It is next to the [other packages](Packages.md#install), and is the same file fo
 - To stop trusting the Ocre project, remove the package. If you only remove its files, the next update puts them back. Your own keys in this directory stay.
 - If the project replaces a key, a new version of the package has the new one, and removes the old one.
 
-For a firmware, the same files are in the directory [`packages/keys`](../../packages/keys) of the repository. Add them [to the build](#trust-a-key), or copy them to the flash.
-
-A firmware can be built with only one of the two types, or without signatures, to save flash. The options are `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521`, for [NuttX](../building/application/NuttxConfiguration.md#images) and [Zephyr](../building/application/ZephyrConfiguration.md#images). They need Mbed TLS, so both are on by default if the firmware already has it for https or the remote control, or if it only accepts signed images. Without both of them:
-
-- Every image is accepted, and the keys in `trust` are ignored.
-- `ocre image inspect` shows no signature.
-- The signatures are not stored, so they are missing in the file of `ocre save`.
+For a firmware, the same files are [`ocre-images-p384.pem`](../../packages/keys/ocre-images-p384.pem) and [`ocre-images-p521.pem`](../../packages/keys/ocre-images-p521.pem), in the directory `packages/keys` of the repository. One of them is enough. Add it [to the build](#trust-a-key), or copy it to the flash. **If the firmware only has one of the [two types](#trust-a-key), only use the key of this type.** With the other one, the build stops, and in the flash, Ocre cannot use any of the keys there.
 
 ## Only run signed images
 

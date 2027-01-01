@@ -79,7 +79,7 @@ The packages and the firmware come from this run, so `scripts/ci_files.py` check
 | It has finished, and everything has passed | After "Re-run failed jobs", this counts for the last attempt |
 | It has all the packages and all the firmware, and GitHub has not deleted them yet | Otherwise, a file would be missing in the release |
 | The checksum of each download is the one that was stored when CI uploaded it | A download can be damaged |
-| The [SBOM](Sbom.md) of each file has this commit, without changes | It is made during the build, so it shows what was really built |
+| The [SBOM](Sbom.md) of each file has this commit, without changes | It is made during the build, so it shows what was really built. `ocre-keys` has none, but it comes from the same job as the other packages |
 | At the end, nobody has started the run again | A file could be from a job that has not passed |
 
 If a job was repeated, there can be two artifacts with the same name. The newest one is from the attempt that has passed, so it uses this one. If there are several runs, it uses the newest one that is complete.
@@ -174,15 +174,17 @@ Do the same for the [images of the samples](#the-images-of-the-samples) and of t
 
 ### The images of the samples
 
-`ghcr.io/project-ocre/samples/hello-world` and the others are the first images that a user runs. They come from the repository [ocre-sdk](https://github.com/project-ocre/ocre-sdk), and its workflow pushes them:
+`ghcr.io/project-ocre/samples/hello-world` and the others are the first images that a user runs. They come from the repository [ocre-sdk](https://github.com/project-ocre/ocre-sdk). Its workflow builds and pushes them. It has no keys, so afterwards the owner of the [keys](../using/SignedImages.md#the-keys-of-the-ocre-project) signs them with `tools/publish_images.py` of that repository, and only this moves the tags for the users:
 
 | Tag | When it moves |
 |-----|---------------|
 | `0.9.0` | Never, after the release |
 | `0.9`, `latest` | With each release. The documentation uses `0.9` |
-| `edge` | With each change of the main branch |
+| `edge` | When the images of the main branch are signed |
+| `main` | With each change of the main branch. Not signed at first |
+| `0.9.0-candidate` | When the release is built. Not signed at first |
 
-The programs for the tests are in `ghcr.io/project-ocre/testing`, with the same tags. None of these images is signed yet.
+The programs for the tests are in `ghcr.io/project-ocre/testing`, with the same tags.
 
 So release `ocre-sdk` before Ocre. Then this has to work with the new Ocre, on a computer that is not logged in. With `--pull always`, it does not use an image that is already there:
 
