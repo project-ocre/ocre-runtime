@@ -11,13 +11,13 @@ You need Ocre: [install it on Linux](Packages.md), or use the [firmware](../buil
 
 ## Build an image
 
-The [Ocre SDK](https://github.com/project-ocre/ocre-sdk) has examples of containers. It is a submodule of the `ocre-runtime` repository, in the directory `ocre-sdk`. Get all the submodules:
+The Ocre SDK has [examples of containers](../containers/samples/README.md#container-samples). It is a submodule of the `ocre-runtime` repository, in the directory `ocre-sdk`. Get all the submodules:
 
 ```sh
 git submodule update --init --recursive
 ```
 
-This page uses the example `filesystem`. From the root of the `ocre-runtime` repository:
+This page uses the example [filesystem](../containers/samples/filesystem.md). From the root of the `ocre-runtime` repository:
 
 ```sh
 cd ocre-sdk/samples/filesystem

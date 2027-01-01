@@ -9,12 +9,7 @@ This page is for those who want to build Ocre for [NuttX](https://nuttx.apache.o
 
 The same page for the other systems is the one for [Linux](Linux.md) and for [Zephyr](Zephyr.md).
 
-The samples we currently provide for NuttX are the following. Check their specific instruction for
-detailed explanation for each sample:
-
-- [`src/samples/mini/nuttx`](samples/mini.md)
-- [`src/samples/demo/nuttx`](samples/demo.md)
-- [`src/samples/firmware/nuttx`](samples/firmware.md)
+The [overview of the samples](../containers/samples/README.md#firmware-samples) has the ones for NuttX. Each one has a page, which explains how to build and run it. Its files for NuttX are in `src/samples/NAME/nuttx`.
 
 ## Tools
 

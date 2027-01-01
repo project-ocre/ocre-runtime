@@ -7,13 +7,14 @@
 # the manual pages.
 
 import json
-import os
 import re
 import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
 from docutils import nodes
+from pygments.lexers import get_lexer_by_name
+from pygments.token import Error
 from sphinx import addnodes
 from sphinx.transforms import SphinxTransform
 from sphinx.util import logging
@@ -23,10 +24,9 @@ DOCS = Path(__file__).resolve().parent
 sys.path.insert(0, str(DOCS))
 
 from guards import select  # noqa: E402
+from sdk import GITHUB, check_samples, find_pages, heading_anchors, read_sdk_page  # noqa: E402
 
 logger = logging.getLogger(__name__)
-
-GITHUB = "https://github.com/project-ocre/ocre-runtime/blob/main"
 
 project = "Ocre"
 author = "contributors to Project Ocre"
@@ -40,45 +40,16 @@ extensions = ["breathe", "myst_parser", "sphinxcontrib.mermaid"]
 exclude_patterns = ["README.md"]
 
 
-def heading_anchors(text):
-    """The names of the headings of a Markdown file in a link, as on GitHub"""
-    anchors = set()
-    # A line of a program can also begin with #
-    text = re.sub(r"(?ms)^ *```.*?^ *```", "", text)
-    for heading in re.findall(r"^#+ (.*?) *$", text, re.MULTILINE):
-        heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
-        name = anchor = re.sub(
-            r"[^\w -]", "", heading.lower()).replace(" ", "-")
-        # If there are several with the same text
-        number = 0
-        while anchor in anchors:
-            number += 1
-            anchor = f"{name}-{number}"
-        anchors.add(anchor)
-    return anchors
-
-
-# Pages of the Ocre SDK. It is in the submodule ocre-sdk, so each page describes the version that is there. The file in
-# this directory only tells the readers on GitHub where the page is.
-SDK_PAGES = {"using/cli/ocre-image": "docs/ocre-image.md"}
+# Pages of the Ocre SDK, each one with its file in the submodule ocre-sdk: the one of ocre-image, and the samples
+SDK = DOCS.parent / "ocre-sdk"
+SDK_PAGES = find_pages(DOCS)
 
 
 def read_page(page):
     """The text of a page, with links to the other pages here"""
-    if page not in SDK_PAGES:
-        return (DOCS / f"{page}.md").read_text(encoding="utf-8")
-
-    path = DOCS.parent / "ocre-sdk" / SDK_PAGES[page]
-    if not path.exists():
-        raise FileNotFoundError(
-            f"There is no {path}. Get it with: git submodule update --init ocre-sdk")
-
-    # There, a link to one of our pages is an address, because the SDK can be read without Ocre
-    def to_page(link):
-        there = os.path.relpath(DOCS / link[1], (DOCS / page).parent)
-        return "](" + Path(there).as_posix()
-
-    return re.sub(rf"\]\({re.escape(GITHUB)}/docs/([^)#]*\.md)", to_page, path.read_text(encoding="utf-8"))
+    if page in SDK_PAGES:
+        return read_sdk_page(DOCS, SDK, page)
+    return (DOCS / f"{page}.md").read_text(encoding="utf-8")
 
 
 # Pages that are now a part of another one. Links of other websites still use their addresses.
@@ -278,6 +249,30 @@ def add_sdk_page(app, docname, source):
     """Take the pages of the Ocre SDK from there"""
     if docname in SDK_PAGES:
         source[0] = read_page(docname)
+        # Sphinx does not read the file there, so it has to know when to make the page again
+        app.env.note_dependency(SDK / SDK_PAGES[docname])
+
+
+def allow_parts_of_files(app, doctree):
+    """The pages of the samples show parts of their files, such as some arguments of a function. This alone is not valid
+    code, which is a warning, so it is a text without colors."""
+    if app.env.docname not in SDK_PAGES:
+        return
+
+    for block in doctree.findall(nodes.literal_block):
+        language = block.get("language", "default")
+        # Sphinx already does the same if there is no language
+        if language == "default":
+            continue
+        if any(token is Error for token, _ in get_lexer_by_name(language).get_tokens(block.astext())):
+            block["language"] = "text"
+
+
+def check_sample_pages(app):
+    """Each sample has a page, and each page has a sample. The manual pages have none of them."""
+    if not manual_names:
+        for error in check_samples(DOCS, SDK, DOCS.parent / "src/samples"):
+            logger.warning(error)
 
 
 def navigation():
@@ -547,6 +542,8 @@ def setup(app):
     # Before the navigation, because this adds an entry to the last list of index.rst
     app.connect("source-read", add_internal, priority=400)
     app.connect("source-read", add_sdk_page)
+    app.connect("doctree-read", allow_parts_of_files)
+    app.connect("builder-inited", check_sample_pages)
     app.connect("source-read", add_navigation)
     # The theme uses the priority 500, and must see the result
     app.connect("html-page-context", nest_navigation, priority=400)

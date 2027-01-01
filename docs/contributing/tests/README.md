@@ -39,7 +39,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 | Packages | `tests/packages` | The packages for the distributions of Linux, and the OCI image, installed and used as a user does. These are also end-to-end tests | [Package tests](PackageTests.md) |
 | Release | `tests/release` | The scripts for a release and for the images of the Devcontainers, without GitHub | [Release procedure](../Release.md#test-the-scripts) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
-| Documentation | `tests/docs` | The script that takes the text for one of the readers | [Render the documentation](../RenderDocs.md#text-for-some-readers) |
+| Documentation | `tests/docs` | The scripts that take the [text for one of the readers](../RenderDocs.md#text-for-some-readers), and the [pages of the Ocre SDK](../RenderDocs.md#pages-of-the-ocre-sdk) | [Render the documentation](../RenderDocs.md) |
 | Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
 | Hardware | `tests_hw` | A real board. Disabled in CI at the moment | [tests_hw](../../../tests_hw/README.md) |
 
@@ -68,7 +68,8 @@ Start with the quickest one that covers your change:
 | `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
 | Comments in the other headers | [Render the internal functions](../RenderDocs.md#internal-functions) |
-| `docs/guards.py` | Documentation |
+| A new sample in `src/samples`, or another version of `ocre-sdk` | [Render the documentation](../RenderDocs.md#samples), which checks that each sample has a page |
+| `docs/guards.py`, `docs/sdk.py` | Documentation |
 | `docs/conf.py`, `docs/build_man.sh` | [Render the documentation](../RenderDocs.md) and the [manual pages](../RenderDocs.md#manual-pages), and Packages |
 | `docs`, or any `.md` file | [Formatting](#formatting-and-licenses), and [render the documentation](../RenderDocs.md) |
 

@@ -92,6 +92,28 @@ What a program can rely on when it uses a virtual file, whatever driver the user
 - Timers and messages: [timer](using/vfs/protocols/timer.md), [timerfd](using/vfs/protocols/timerfd.md), [topic](using/vfs/protocols/topic.md) and [topics](using/vfs/protocols/topics.md)
 - Hardware: [pin](using/vfs/protocols/pin.md) and [registers](using/vfs/protocols/registers.md)
 
+## Samples
+
+Programs to run, to read and to change. Their images and their source code are ready to use:
+
+- [Overview](containers/samples/README.md): all of them in a table, with what each one shows, what it needs, and where it runs
+
+### Container samples
+
+Programs that run in a container. They are a part of the [Ocre SDK](https://github.com/project-ocre/ocre-sdk):
+
+- First steps: [hello-world](containers/samples/hello-world.md), [blink](containers/samples/blink.md) and [button](containers/samples/button.md)
+- Messages: [temperature-sensor](containers/samples/temperature-sensor.md), [temperature-display](containers/samples/temperature-display.md) and [messaging](containers/samples/messaging.md)
+- Files: [filesystem](containers/samples/filesystem.md), [filesystem-full](containers/samples/filesystem-full.md) and [shared-filesystem](containers/samples/shared-filesystem.md)
+- Network: [echo-server](containers/samples/echo-server.md), [webserver](containers/samples/webserver.md), [webserver-complex](containers/samples/webserver-complex.md), [modbus-client](containers/samples/modbus-client.md) and [log_mirror_forwarder](containers/samples/log_mirror_forwarder.md)
+
+### Firmware samples
+
+Programs with Ocre inside, which run containers:
+
+- [firmware](building/samples/firmware.md): the shell with the `ocre` command for a board, with NuttX or Zephyr
+- [mini](building/samples/mini.md), [demo](building/samples/demo.md) and [custom-runtime](building/samples/custom-runtime.md): small programs that show how to use the Ocre Library
+
 ## Developing containers
 
 For developers of containers: write your own programs for them.
@@ -102,21 +124,12 @@ For developers of containers: write your own programs for them.
 
 ## Building and integrating
 
-For integrators: build Ocre, and make it a part of your own product.
+For integrators: build Ocre, and make it a part of your own product. The [firmware samples](#firmware-samples) are a good start.
 
 - [Devcontainers](building/Devcontainers.md): an environment with all the tools for the three systems
 - [Building for Linux](building/Linux.md): the tools, the build, its options, and how it works
 - [Building for NuttX](building/Nuttx.md): the same for NuttX
 - [Building for Zephyr](building/Zephyr.md): the same for Zephyr
-
-### Samples
-
-The firmware is ready to use. The others are small programs that show how to use the Ocre Library:
-
-- [firmware](building/samples/firmware.md): the shell with the `ocre` command for a board, with NuttX or Zephyr
-- [mini](building/samples/mini.md): runs a single container
-- [demo](building/samples/demo.md): runs a few containers, one after the other
-- [custom-runtime](building/application/CustomRuntime.md#the-sample): runs containers that are not WebAssembly, only on Linux
 
 The Pico Plus 2 W and the ESP32-S3-DevKitC-1 work with both systems, so you can choose. Each one has a page for [NuttX](#nuttx-boards) and one for [Zephyr](#zephyr-boards).
 

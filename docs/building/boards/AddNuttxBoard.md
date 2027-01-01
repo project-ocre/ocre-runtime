@@ -63,11 +63,7 @@ Any network configuration and management is out of scope for Ocre.
 
 ## Board-specific configuration
 
-All the samples use the script of the [firmware](../samples/firmware.md#build-it-for-nuttx) sample, and the same file for a board. So one file is enough for the three samples. Check their documentation for their specific usage and requirements:
-
-- [`src/samples/mini/nuttx`](../samples/mini.md)
-- [`src/samples/demo/nuttx`](../samples/demo.md)
-- [`src/samples/firmware/nuttx`](../samples/firmware.md)
+All the samples use the script of the [firmware](../samples/firmware.md#build-it-for-nuttx) sample, and the same file for a board. So one file is enough for [all of them](../../containers/samples/README.md#firmware-samples).
 
 First, write the file with the options of your board, and give it to the script with `-c`. It works with any board of NuttX. The file needs these parts:
 

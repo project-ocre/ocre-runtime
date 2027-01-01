@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # Render the documentation
 
-The Markdown files of `docs` are the source of the documentation. Only the page of [`ocre-image`](../using/cli/ocre-image.md) comes from the [Ocre SDK](https://github.com/project-ocre/ocre-sdk), where the program is. There are three ways to read them:
+The Markdown files of `docs` are the source of the documentation. Only the page of [`ocre-image`](../using/cli/ocre-image.md) and the ones of the [container samples](../containers/samples/README.md#container-samples) come from the [Ocre SDK](https://github.com/project-ocre/ocre-sdk), where the programs are. Check [Pages of the Ocre SDK](#pages-of-the-ocre-sdk). There are three ways to read them:
 
 | | What it has | How it is made |
 |---|---|---|
@@ -88,13 +88,45 @@ There is one directory for each package, because `ocre-client` and `ocre-daemonl
 
 `docs/conf.py` has the list, and the rules:
 
-- `SDK_PAGES` has the pages of the Ocre SDK. There, a link to a page of Ocre is its address in GitHub. The website changes it into a link to its own page. To change such a page, change it in the Ocre SDK, and then update the submodule.
 - The title of the page is not used. The name and the short description of a manual page are in `docs/conf.py`.
 - What is only for other readers is not there. If a page then still names NuttX, Zephyr or one of their options, the build fails.
 - In the pages of `docs/using/cli`, the sections have the usual names of a manual page: Synopsis, Description, Options, Environment, Files, See also.
 - A link to another of these pages becomes the name of its manual page, such as `ocre-vfs-timer(7)`. A link to any other page becomes its address in GitHub.
 
 `packages/build.sh` does this by itself. CI also builds the pages for each pull request, and the [package tests](tests/PackageTests.md) check that `man` shows them without warnings.
+
+## Pages of the Ocre SDK
+
+The text of these pages is only in the Ocre SDK, next to the program that it describes. The website takes it from the submodule `ocre-sdk`, so it always fits the version that is there. To change such a page, change it in the Ocre SDK, and then update the submodule.
+
+In `docs`, there is a file with the same name, which only has a link for the readers on GitHub. So do not link to one of its sections from another page: on GitHub, they are not there.
+
+| File in `docs` | Made from, in the Ocre SDK |
+|----------------|----------------------------|
+| `using/cli/ocre-image.md` | `docs/ocre-image.md` |
+| `containers/samples/NAME.md` | `samples/NAME/README.md` |
+
+`docs/sdk.py` changes the links, so that each page is right in both places:
+
+| Link in the Ocre SDK | On the website |
+|----------------------|----------------|
+| The address of a page of Ocre, `https://github.com/project-ocre/ocre-runtime/blob/main/docs/...` | This page of the website |
+| A relative link to a file that is also a page here, such as `../blink/README.md` | This page of the website |
+| A relative link to another file, such as `main.c` or `../../README.md#sockets` | The file in GitHub, in the `main` branch of the Ocre SDK |
+| A relative link to a picture, as in `![The page](page.png)` | The picture is a part of the website |
+
+The build fails if the file or the heading does not exist, if a link goes to a directory, or if a link or a picture is written in HTML.
+
+### Samples
+
+Each sample needs a page, and a row in the [overview](../containers/samples/README.md). The build of the website fails if a page or a row is missing, if there is one without a sample, or if the images in the row are not the ones of the sample.
+
+- **A new container sample:** add it to the Ocre SDK, with its `README.md`, and update the submodule. Then copy one of the files in `docs/containers/samples`, and change the name in it.
+- **A new sample in `src/samples`:** write its page in `docs/building/samples`, with the name of its directory.
+
+For both, add the row to the overview, and a link to `docs/README.md`.
+
+`python3 tests/docs/test_sdk.py` tests all of this.
 
 ## Text for some readers
 

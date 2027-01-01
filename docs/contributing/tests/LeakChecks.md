@@ -12,7 +12,7 @@ They build an instrumented version of Ocre, and run these programs with it:
 
 - [mini sample](../../building/samples/mini.md)
 - [demo sample](../../building/samples/demo.md)
-- [custom runtime engine sample](../../building/application/CustomRuntime.md#the-sample)
+- [custom-runtime sample](../../building/samples/custom-runtime.md)
 - [System tests](SystemTests.md#linux) of the library
 
 Currently, these only run on Linux.
