@@ -24,11 +24,13 @@ UNIT_TEST(line, "ocre/line.c")
 UNIT_TEST(log_buffer, "ocre/log_buffer.c")
 UNIT_TEST(oci_documents, "ocre/oci/documents.c")
 UNIT_TEST(oci_files, "ocre/oci/files.c")
+UNIT_TEST(oci_firmware_keys, "ocre/oci/firmware_keys.c")
 UNIT_TEST(oci_images, "ocre/oci/images.c")
 UNIT_TEST(oci_info, "ocre/oci/info.c")
 UNIT_TEST(oci_json, "ocre/oci/json.c")
 UNIT_TEST(oci_layers, "ocre/oci/layers.c")
 UNIT_TEST(oci_names, "ocre/oci/names.c")
+UNIT_TEST(oci_only_signed_images, "ocre/oci/only_signed_images.c")
 UNIT_TEST(oci_requirements, "ocre/oci/requirements.c")
 UNIT_TEST(oci_settings, "ocre/oci/settings.c")
 UNIT_TEST(oci_signatures, "ocre/oci/signatures.c")
@@ -40,8 +42,12 @@ UNIT_TEST(remote_none, "posix-ipc/remote_none.c")
 UNIT_TEST(restart, "ocre/restart.c")
 UNIT_TEST(tls_none, "platform/tls_none.c")
 UNIT_TEST(vfs_image, "vfs/image.c")
+UNIT_TEST(vfs_messages_memory, "vfs/messages.c")
 UNIT_TEST(vfs_null, "vfs/null.c")
+UNIT_TEST(vfs_pipe_memory, "vfs/pipe.c")
 UNIT_TEST(vfs_protocols, "vfs/protocols.c")
+UNIT_TEST(vfs_stream_memory, "vfs/stream.c")
+UNIT_TEST(worker, "common/worker_test.c")
 
 /* Files that these tests read, with read_repository_file(). The firmware has them. */
 
@@ -84,8 +90,8 @@ UNIT_TEST_NUTTX(channel, "posix-ipc/channel.c")
 
 /* Only on Linux. The system tests check the same code on the boards, together with the rest of the firmware. */
 
-/* They need worker.h, which looks at the threads of the process in /proc/self/task to know that one of them waits.
- * NuttX and Zephyr do not have it. Most of them also replace a function, or start a process. */
+/* They have threads that wait, as some tests above, but they also replace functions of the system that the whole
+ * firmware needs, have a fake runtime engine, or test code that is only for Linux. */
 
 UNIT_TEST_ONLY_LINUX(container)
 UNIT_TEST_ONLY_LINUX(container_input)
@@ -106,18 +112,14 @@ UNIT_TEST_ONLY_LINUX(vfs_gpio)
 UNIT_TEST_ONLY_LINUX(vfs_gpio_descriptor)
 UNIT_TEST_ONLY_LINUX(vfs_gpio_linux)
 UNIT_TEST_ONLY_LINUX(vfs_messages)
-UNIT_TEST_ONLY_LINUX(vfs_messages_memory)
 UNIT_TEST_ONLY_LINUX(vfs_net)
 UNIT_TEST_ONLY_LINUX(vfs_pipe)
-UNIT_TEST_ONLY_LINUX(vfs_pipe_memory)
 UNIT_TEST_ONLY_LINUX(vfs_random)
 UNIT_TEST_ONLY_LINUX(vfs_stream)
-UNIT_TEST_ONLY_LINUX(vfs_stream_memory)
 UNIT_TEST_ONLY_LINUX(vfs_timer)
 UNIT_TEST_ONLY_LINUX(vfs_timerfd)
 UNIT_TEST_ONLY_LINUX(vfs_timerfd_without_date)
 UNIT_TEST_ONLY_LINUX(vfs_watch)
-UNIT_TEST_ONLY_LINUX(worker)
 
 /* They replace a function that another test also replaces, such as readdir(), or one that NuttX already replaces to
  * handle its signals: it has its own __wrap_write(), and the same for the other system calls */
@@ -160,8 +162,6 @@ UNIT_TEST_ONLY_LINUX(storage)
 /* They build a part of Ocre again with other options. The firmware already has it with its own ones, and the linker
  * would take one of the two for all the tests. */
 
-UNIT_TEST_ONLY_LINUX(oci_firmware_keys)
-UNIT_TEST_ONLY_LINUX(oci_only_signed_images)
 UNIT_TEST_ONLY_LINUX(oci_without_gzip)
 UNIT_TEST_ONLY_LINUX(vfs_mmio)
 

@@ -6,7 +6,7 @@
  */
 
 /*
- * The unit tests that only need plain C, in one program for a board. On Linux, each of them is a program: check
+ * The unit tests that also run on the boards, in one program. On Linux, each of them is a program: check
  * tests/unit. The list is tests/unit/boards.inc.
  */
 

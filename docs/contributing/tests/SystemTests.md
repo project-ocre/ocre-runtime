@@ -143,7 +143,7 @@ These are the tests:
 - `vfs`: the virtual files and the POSIX timers of the Ocre SDK. `build.sh` also builds the programs of its containers, with the WASI SDK. In QEMU, there are fewer [random calls](#random-calls), as on Zephyr
 - `programs`: programs that use Ocre one after the other
 - `download`: the download of images, from a server in the same device
-- `unit`: the [unit tests that only need plain C](UnitTests.md#nuttx-and-zephyr)
+- `unit`: the [unit tests that also run on the boards](UnitTests.md#nuttx-and-zephyr)
 
 And these are the boards:
 
@@ -187,7 +187,7 @@ Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell`, `uni
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
 - `tests/system/zephyr/shell` - Tests the `ocre` command of the monolithic mode, with several shells at the same time
 - `tests/system/zephyr/vfs` - Tests the [virtual files](../../using/vfs/README.md) and the POSIX timers of the Ocre SDK
-- `tests/system/zephyr/unit` - The [unit tests that only need plain C](UnitTests.md#nuttx-and-zephyr)
+- `tests/system/zephyr/unit` - The [unit tests that also run on the boards](UnitTests.md#nuttx-and-zephyr)
 
 To run the test:
 

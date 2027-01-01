@@ -46,6 +46,7 @@ add_library(OcreTestCommon STATIC
     common/files.c
     common/http_server.c
     common/worker.c
+    common/worker_linux.c
 )
 
 target_include_directories(OcreTestCommon PUBLIC

@@ -80,7 +80,8 @@ else
     export OCRE_TEST_SOURCE OCRE_TEST_CLIENT OCRE_PRELOAD_WITHOUT_DAEMON
     rm -f "$BUILD_DIR/apps/testing/ocre/.built" "$BUILD_DIR"/apps/testing/ocre/suite.c*.o \
         "$BUILD_DIR"/apps/testing/ocre/main.c*.o "$BUILD_DIR/apps/examples/ocre_firmware/.built" \
-        "$BUILD_DIR"/apps/examples/ocre_firmware/preload.c*.o
+        "$BUILD_DIR"/apps/examples/ocre_firmware/preload.c*.o "$BUILD_DIR/apps/system/ocre/.built" \
+        "$BUILD_DIR"/apps/system/ocre/ocre/src/vfs/vfs.c*.o
 
     # The suite of the virtual files has its own programs, and tests the driver of the documentation
     if [ "$SUITE" = vfs ]; then
@@ -95,7 +96,10 @@ else
         IMAGES=
         OCRE_TEST_ROOT="$(cd "$HERE/../../.." && pwd)"
         EXTRA_LIBS="$(sed -n 's/^UNIT_TEST_WRAP(\(.*\))$/--wrap=\1/p' "$HERE/../../unit/boards.inc" | tr '\n' ' ')"
-        export OCRE_TEST_ROOT EXTRA_LIBS
+        # A thread that waits for a virtual file looks again by itself after this time. With one hour, a test does not end
+        # if nothing wakes it up. Without this, it would only be slower.
+        EXTRAFLAGS="-DOCRE_VFS_MAX_WAIT=3600000000000"
+        export OCRE_TEST_ROOT EXTRA_LIBS EXTRAFLAGS
     fi
 fi
 

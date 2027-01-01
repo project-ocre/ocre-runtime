@@ -11,6 +11,11 @@
 
 #define _GNU_SOURCE
 
+/* The boards only have this way */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define STREAM_IN_MEMORY
+#endif
+
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -19,10 +24,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
+
+#ifndef STREAM_IN_MEMORY
+#include <sys/socket.h>
+#include <sys/wait.h>
+#endif
 
 #include <unity.h>
 
@@ -44,7 +52,9 @@
 #define RW	  (OCRE_VFS_READ | OCRE_VFS_WRITE)
 #define ALL	  (RW | OCRE_VFS_HANGUP)
 
+#ifndef STREAM_IN_MEMORY
 static pid_t other_process; /* Of the test that runs now */
+#endif
 
 void setUp(void)
 {
@@ -55,11 +65,13 @@ void tearDown(void)
 {
 	fail_alloc_stop();
 
+#ifndef STREAM_IN_MEMORY
 	if (other_process > 0) {
 		kill(other_process, SIGKILL);
 		waitpid(other_process, NULL, 0);
 		other_process = 0;
 	}
+#endif
 
 	tmp_dir_remove();
 }
@@ -655,7 +667,13 @@ static void test_packets(void)
 
 /* Data that shows if something is missing, there twice, or in another order */
 
-#define TOTAL 400000
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define TOTAL	 40000
+#define TOGETHER 1 /* How many connections there are at the same time. Each one needs four stacks. */
+#else
+#define TOTAL	 400000
+#define TOGETHER COUNT
+#endif
 
 static unsigned char get_byte(uint32_t position, uint32_t seed)
 {
@@ -748,7 +766,9 @@ static void test_nothing_is_lost(void)
 	struct ocre_vfs *vfs = create_files(tmp_dir);
 	struct ocre_vfs *client_vfs = create_files(tmp_dir);
 
-	/* With packets or without, and with a slow reader, a slow writer, or both. All the threads run at once. */
+	/* With packets or without, and with a slow reader, a slow writer, or both. The threads of all the connections
+	 * run at once, or on a board only the ones of one connection.
+	 */
 
 	enum {
 		COUNT = 8
@@ -760,37 +780,39 @@ static void test_nothing_is_lost(void)
 
 	TEST_ASSERT_TRUE(servers[0] && servers[1]);
 
-	for (int i = 0; i < COUNT; i++) {
-		const bool packet = i & 1;
+	for (int first = 0; first < COUNT; first += TOGETHER) {
+		for (int i = first; i < first + TOGETHER; i++) {
+			const bool packet = i & 1;
 
-		files[i][0] = open_file(client_vfs, packet ? "/packet-client" : "/client");
-		files[i][1] = accept_file(servers[packet]);
-		TEST_ASSERT_TRUE(files[i][0] && files[i][1]);
+			files[i][0] = open_file(client_vfs, packet ? "/packet-client" : "/client");
+			files[i][1] = accept_file(servers[packet]);
+			TEST_ASSERT_TRUE(files[i][0] && files[i][1]);
 
-		for (int j = 0; j < 4; j++) {
-			/* 0 and 1 are one direction, and 2 and 3 the other one */
+			for (int j = 0; j < 4; j++) {
+				/* 0 and 1 are one direction, and 2 and 3 the other one */
 
-			transfers[i][j] = (struct transfer){
-				.file = files[i][j == 1 || j == 2],
-				.seed = 1 + i * 2 + j / 2,
-				.packet = packet,
-				.slow = j & 1 ? i & 2 : i & 4,
-			};
-			worker_start(&workers[i][j], j & 1 ? receive_data : send_data, &transfers[i][j]);
-		}
-	}
-
-	for (int i = 0; i < COUNT; i++) {
-		for (int j = 0; j < 4; j++) {
-			TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[i][j]));
+				transfers[i][j] = (struct transfer){
+					.file = files[i][j == 1 || j == 2],
+					.seed = 1 + i * 2 + j / 2,
+					.packet = packet,
+					.slow = j & 1 ? i & 2 : i & 4,
+				};
+				worker_start(&workers[i][j], j & 1 ? receive_data : send_data, &transfers[i][j]);
+			}
 		}
 
-		TEST_ASSERT_GREATER_OR_EQUAL_UINT32(TOTAL, transfers[i][0].total);
-		TEST_ASSERT_EQUAL_UINT32(transfers[i][0].total, transfers[i][1].total);
-		TEST_ASSERT_GREATER_OR_EQUAL_UINT32(TOTAL, transfers[i][2].total);
-		TEST_ASSERT_EQUAL_UINT32(transfers[i][2].total, transfers[i][3].total);
-		ocre_vfs_close(files[i][0]);
-		ocre_vfs_close(files[i][1]);
+		for (int i = first; i < first + TOGETHER; i++) {
+			for (int j = 0; j < 4; j++) {
+				TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[i][j]));
+			}
+
+			TEST_ASSERT_GREATER_OR_EQUAL_UINT32(TOTAL, transfers[i][0].total);
+			TEST_ASSERT_EQUAL_UINT32(transfers[i][0].total, transfers[i][1].total);
+			TEST_ASSERT_GREATER_OR_EQUAL_UINT32(TOTAL, transfers[i][2].total);
+			TEST_ASSERT_EQUAL_UINT32(transfers[i][2].total, transfers[i][3].total);
+			ocre_vfs_close(files[i][0]);
+			ocre_vfs_close(files[i][1]);
+		}
 	}
 
 	ocre_vfs_close(servers[0]);
@@ -1326,9 +1348,12 @@ static void test_wait_for_queue(void)
 
 #endif
 
+#ifdef STREAM_IN_MEMORY
+int main(void)
+{
+#else
 int main(int argc, char **argv)
 {
-#ifndef STREAM_IN_MEMORY
 	if (argc > 1) {
 		return run_process(argv);
 	}

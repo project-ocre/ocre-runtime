@@ -26,6 +26,8 @@ target_sources(app
     ../../unit.c
     ${UNIT}/common/fail_alloc.c
     ${UNIT}/common/files.c
+    ${UNIT}/common/worker.c
+    ${UNIT}/common/worker_zephyr.c
     ${UNIT}/ocre/oci/oci_fixture.c
     ${UNIT}/vfs/mounted.c
     # The firmware has no remote control, so it also does not have these
@@ -56,6 +58,22 @@ foreach(line ${lines})
         set_property(SOURCE ../../unit.c APPEND PROPERTY OBJECT_DEPENDS ${OCRE_ROOT}/${CMAKE_MATCH_1})
     endif()
 endforeach()
+
+# The keys that the test oci_firmware_keys has, as with OCRE_TRUST_FILES. The ones of the firmware have the same name.
+set(KEYS ${CMAKE_CURRENT_BINARY_DIR}/firmware_keys)
+set(KEY_FILES ${UNIT}/ocre/oci/data/trusted.pem ${UNIT}/ocre/oci/data/other.pem)
+file(MAKE_DIRECTORY ${KEYS})
+add_custom_command(OUTPUT ${KEYS}/trusted_keys.inc
+    COMMAND ${PYTHON_EXECUTABLE} ${OCRE_ROOT}/src/ocre/oci/trusted_keys.py ${KEYS}/trusted_keys.inc ${KEY_FILES}
+    DEPENDS ${OCRE_ROOT}/src/ocre/oci/trusted_keys.py ${KEY_FILES}
+    VERBATIM
+)
+target_sources(app PRIVATE ${KEYS}/trusted_keys.inc)
+set_property(SOURCE ${UNIT}/ocre/oci/firmware_keys.c APPEND PROPERTY COMPILE_DEFINITIONS OCRE_HAS_FIRMWARE_KEYS)
+set_property(SOURCE ${UNIT}/ocre/oci/firmware_keys.c APPEND PROPERTY INCLUDE_DIRECTORIES ${KEYS})
+
+# A thread that waits looks again by itself after this time. With one hour, the test does not end if nothing wakes it up.
+target_compile_definitions(OcreVfs PRIVATE OCRE_VFS_MAX_WAIT=3600000000000)
 
 target_compile_definitions(app
     PRIVATE
