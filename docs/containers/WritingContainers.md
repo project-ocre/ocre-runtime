@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This page is for anyone who writes a program that runs as an Ocre container. It explains how to compile it, what it can access, and which limits it has. The same image runs on Linux, NuttX and Zephyr.
 
-To build and run one of the samples step by step, check [Create and run containers](../using/CreateAndRunContainers.md).
+The [samples](samples/README.md#container-samples) are programs to start from. To build and run one of them step by step, check [Create and run containers](../using/CreateAndRunContainers.md).
 
 ## What is a container image
 
@@ -67,7 +67,7 @@ Argument 2: two
 
 [Building images](BuildingImages.md) explains what else an image can have, how to build it with a Containerfile, and how to push it to a registry. [Images](../using/Images.md#to-a-device) shows how to load it on a device.
 
-With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://github.com/project-ocre/ocre-sdk) does. Its directory `samples` has more examples.
+With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://github.com/project-ocre/ocre-sdk) does. Its [samples](samples/README.md#container-samples) are more examples.
 
 ### AOT images
 
@@ -191,7 +191,20 @@ On NuttX and Zephyr, `/net` needs `CONFIG_OCRE_VFS_NET`. The files for UDP also 
 
 ### Functions for sockets
 
-For programs that already use sockets, the runtime engine has its own functions, because WASI preview 1 has no function to create a socket. They need `CONFIG_OCRE_NETWORKING` on NuttX and Zephyr, and a library that gives them the usual names: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. To use it:
+WASI preview 1 has no function to create a socket. For programs that already use sockets, there are two libraries with the usual functions: `socket()`, `bind()`, `connect()`, `getaddrinfo()` and so on. An image can only use one of them:
+
+| Library | For | What the container needs |
+|---------|-----|--------------------------|
+| `ocre_socket`, of the [Ocre SDK](https://github.com/project-ocre/ocre-sdk#sockets) | TCP, with IPv4 and IPv6. **Use this one** if you do not need UDP | The directory `/net`, with `-D /net=net` or the `networking` capability |
+| `socket_wasi_ext`, of the runtime engine | UDP, and TCP. Only IPv4 | The `networking` capability |
+
+With `ocre_socket`, the image needs no functions of the runtime engine, and you can [allow only a part](../using/vfs/drivers/net.md#options) of the network. The sample [echo-server](samples/echo-server.md) shows how to use it. The page of the Ocre SDK has what is different from other systems.
+
+The container uses the network of the host directly: there are no private addresses and no port mapping. Two containers cannot normally listen on the same port.
+
+#### The functions of the runtime engine
+
+They need `CONFIG_OCRE_NETWORKING` on NuttX and Zephyr. To use them:
 
 1. Include `wasi_socket_ext.h` after `sys/socket.h`.
 2. Compile `wasi_socket_ext.c` together with your program.
@@ -203,9 +216,7 @@ SOCKET=wasm-micro-runtime/core/iwasm/libraries/lib-socket
 /opt/wasi-sdk/bin/clang -Os -I$SOCKET/inc -o client.wasm client.c $SOCKET/src/wasi/wasi_socket_ext.c
 ```
 
-With the CMake files of the Ocre SDK, link to the `socket_wasi_ext` library instead. Its sample `echo-server` shows how.
-
-The container uses the network of the host directly: there are no private addresses and no port mapping. Two containers cannot normally listen on the same port.
+With the CMake files of the Ocre SDK, link to the library `socket_wasi_ext` [instead](https://github.com/project-ocre/ocre-sdk#udp).
 
 Only IPv4 addresses are allowed here. With an IPv6 address, `bind()` and `connect()` fail with `EACCES`, even with the `networking` capability. Without the capability, they also fail with `EACCES` for IPv4.
 
