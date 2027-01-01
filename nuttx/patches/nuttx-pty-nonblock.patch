@@ -6,26 +6,59 @@ of the same side of the terminal, also of other programs. A container with a
 pseudo terminal from the option -D did not end, because it waited in read().
 
 With ONLCR, each NL gets a CR before it. If there is place for only one byte,
-the next try must not write the CR again, and if the other side is closed, the
-error has to be EIO.
+none of them is written, so that the next try does not write the CR again.
 
 https://github.com/apache/nuttx/pull/24483
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
+diff --git a/drivers/serial/ptmx.c b/drivers/serial/ptmx.c
+index c7d8466395dbf..5f79e66eae5c5 100644
+--- a/drivers/serial/ptmx.c
++++ b/drivers/serial/ptmx.c
+@@ -203,10 +203,13 @@ static int ptmx_open(FAR struct file *filep)
+       return ret;
+     }
+ 
+-  /* Open the master device:  /dev/ptyN, where N=minor */
++  /* Open the master device:  /dev/ptyN, where N=minor.  It replaces filep,
++   * so it needs the O_NONBLOCK of filep.
++   */
+ 
+   snprintf(devname, sizeof(devname), "/dev/pty%d", minor);
+-  ret = file_open(&temp, devname, O_RDWR | O_CLOEXEC);
++  ret = file_open(&temp, devname, O_RDWR | O_CLOEXEC |
++                  (filep->f_oflags & O_NONBLOCK));
+   if (ret < 0)
+     {
+       goto errout_with_pair;
 diff --git a/drivers/serial/pty.c b/drivers/serial/pty.c
-index 757bc57d..d2d994a5 100644
+index 757bc57df89f8..863d481415e51 100644
 --- a/drivers/serial/pty.c
 +++ b/drivers/serial/pty.c
-@@ -99,6 +99,7 @@ struct pty_dev_s
-                                   * (see the UART_ESCAPE_* values used in
-                                   * pty_read())
-                                   */
-+  bool pd_crsent;               /* The CR of a CR NL is written, but not the NL */
- #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
-   pid_t pd_pid;                 /* Thread PID to receive signals (-1 if none) */
- #endif
-@@ -522,6 +523,25 @@ static int pty_close(FAR struct file *filep)
+@@ -29,6 +29,7 @@
+ #include <ctype.h>
+ #include <sys/types.h>
+ #include <sys/ioctl.h>
++#include <sys/uio.h>
+ #include <stdbool.h>
+ #include <unistd.h>
+ #include <sched.h>
+@@ -290,6 +291,13 @@ static int pty_pipe(FAR struct pty_devpair_s *devpair)
+       return ret;
+     }
+ 
++  /* With ONLCR, the slave writes an NL as CR NL.  Both bytes go into the
++   * pipe or none, and POLLOUT needs space for both.
++   */
++
++  file_ioctl(pipe_a[1], PIPEIOC_ATOMICWRITE, 1);
++  file_ioctl(pipe_a[1], PIPEIOC_POLLOUTTHRD, 1);
++
+   pipe_b[0] = &devpair->pp_slave.pd_src;
+   pipe_b[1] = &devpair->pp_master.pd_sink;
+ 
+@@ -522,6 +530,29 @@ static int pty_close(FAR struct file *filep)
    return OK;
  }
  
@@ -33,10 +66,14 @@ index 757bc57d..d2d994a5 100644
 + * Name: pty_pipe_end
 + *
 + * Description:
-+ *   Get an end of a pipe with the O_NONBLOCK of this open file.  All the
-+ *   files that have the device open share the ends of the pipes, and each
-+ *   file has its own O_NONBLOCK.  So use a copy: read() and write() of a
-+ *   pipe only look at the inode and the flags.
++ *   Copy a pipe end of the device and give the copy the O_NONBLOCK of an
++ *   open file.  All open files of one side of the pair share its pipe ends,
++ *   but O_NONBLOCK belongs to each open file.
++ *
++ * Input Parameters:
++ *   end    - The location of the copy
++ *   shared - The pipe end of the device
++ *   filep  - The open file that reads or writes
 + *
 + ****************************************************************************/
 +
@@ -44,14 +81,14 @@ index 757bc57d..d2d994a5 100644
 +                         FAR const struct file *filep)
 +{
 +  *end = *shared;
-+  end->f_oflags &= ~O_NONBLOCK;
-+  end->f_oflags |= filep->f_oflags & O_NONBLOCK;
++  end->f_oflags = (shared->f_oflags & ~O_NONBLOCK) |
++                  (filep->f_oflags & O_NONBLOCK);
 +}
 +
  /****************************************************************************
   * Name: pty_read
   ****************************************************************************/
-@@ -530,6 +550,7 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
+@@ -530,6 +561,7 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
  {
    FAR struct inode *inode;
    FAR struct pty_dev_s *dev;
@@ -59,7 +96,7 @@ index 757bc57d..d2d994a5 100644
    ssize_t ntotal;
    ssize_t i;
    ssize_t j;
-@@ -539,6 +560,8 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
+@@ -539,6 +571,8 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
    dev   = inode->i_private;
    DEBUGASSERT(dev != NULL);
  
@@ -68,7 +105,7 @@ index 757bc57d..d2d994a5 100644
    /* Do input processing if any is enabled
     *
     * Specifically not handled:
-@@ -552,7 +575,7 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
+@@ -552,7 +586,7 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
  
    if (dev->pd_termios.iflag & (INLCR | IGNCR | ICRNL))
      {
@@ -77,7 +114,7 @@ index 757bc57d..d2d994a5 100644
          {
            /* Read again if every byte was an ignored CR */
  
-@@ -566,18 +589,13 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
+@@ -566,18 +600,13 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
      }
    else
      {
@@ -90,10 +127,10 @@ index 757bc57d..d2d994a5 100644
 -       * How would we ripple the O_NONBLOCK characteristic to the
 -       * contained source pipe? file_fcntl()?  Or FIONREAD?  See the
 -       * TODO comment at the top of this file.
-+      /* NOTE: without O_NONBLOCK, the source pipe will block if no data is
-+       * available in the pipe.   Otherwise, it will return data from the
-+       * pipe.  If there are fewer than 'len' bytes in the, it will return
-+       * with ntotal < len.
++      /* NOTE: the source pipe will block if no data is available in the
++       * pipe and O_NONBLOCK is not set.  Otherwise, it will return data
++       * from the pipe.  If there are fewer than 'len' bytes in the pipe, it
++       * will return with ntotal < len.
         */
  
 -      ntotal = file_read(&dev->pd_src, buffer, len);
@@ -101,7 +138,7 @@ index 757bc57d..d2d994a5 100644
      }
  
    if ((dev->pd_termios.lflag & ECHO) && (ntotal > 0))
-@@ -685,6 +703,7 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -685,6 +714,7 @@ static ssize_t pty_write(FAR struct file *filep,
  {
    FAR struct inode *inode;
    FAR struct pty_dev_s *dev;
@@ -109,7 +146,7 @@ index 757bc57d..d2d994a5 100644
    ssize_t ntotal = 0;
    ssize_t nwritten;
  #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
-@@ -696,6 +715,8 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -696,6 +726,8 @@ static ssize_t pty_write(FAR struct file *filep,
    dev   = inode->i_private;
    DEBUGASSERT(dev != NULL);
  
@@ -118,7 +155,18 @@ index 757bc57d..d2d994a5 100644
  #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
    pid = dev->pd_devpair->pp_master.pd_pid;
    if (dev->pd_master)
-@@ -775,20 +796,21 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -732,9 +764,8 @@ static ssize_t pty_write(FAR struct file *filep,
+       FAR const char *sig;
+       int signo = 0;
+ #endif
++      struct iovec iov;
+       size_t nbulk;
+-      size_t nout;
+-      size_t i;
+       char out[2];
+ 
+       while (ntotal < len)
+@@ -775,14 +806,14 @@ static ssize_t pty_write(FAR struct file *filep,
  #endif
  
            /* Write the run of ordinary bytes before the special byte (or the
@@ -136,14 +184,7 @@ index 757bc57d..d2d994a5 100644
                if (nwritten < 0)
                  {
                    ntotal = ntotal ? ntotal : nwritten;
-                   break;
-                 }
- 
-+              dev->pd_crsent = false;
-               ntotal += nwritten;
-               if (nwritten < nbulk)
-                 {
-@@ -810,21 +832,23 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -810,23 +841,15 @@ static ssize_t pty_write(FAR struct file *filep,
  #endif
  
            /* The inserted CR is not counted, or we would return more than
@@ -151,29 +192,30 @@ index 757bc57d..d2d994a5 100644
 -           * accept a CR NL pair only in part and the NL would be lost.
 -           *
 -           * REVISIT: Should not block if the oflags include O_NONBLOCK.
-+           * len.  A non-blocking sink pipe can accept only the CR of a CR NL
-+           * pair, and the caller then writes the NL again.  So remember that
-+           * its CR is already there.
++           * len.  The write is atomic: a pipe with space for one byte and
++           * O_NONBLOCK must not take the CR only.
             */
  
-           nout = uart_termios_out_char(&dev->pd_termios, buffer[ntotal],
-                                        out, sizeof(out));
+-          nout = uart_termios_out_char(&dev->pd_termios, buffer[ntotal],
+-                                       out, sizeof(out));
 -          for (i = 0; i < nout; i++)
-+          nwritten = 0;
-+          for (i = nout > 1 && dev->pd_crsent ? 1 : 0; i < nout; i++)
-             {
+-            {
 -              nwritten = file_write(&dev->pd_sink, &out[i], 1);
-+              nwritten = file_write(&sink, &out[i], 1);
-               if (nwritten < 0)
-                 {
-                   break;
-                 }
-+
-+              dev->pd_crsent = i + 1 < nout;
-             }
- 
+-              if (nwritten < 0)
+-                {
+-                  break;
+-                }
+-            }
+-
++          iov.iov_base = out;
++          iov.iov_len  = uart_termios_out_char(&dev->pd_termios,
++                                               buffer[ntotal], out,
++                                               sizeof(out));
++          nwritten = file_writev(&sink, &iov, 1);
            if (nwritten < 0)
-@@ -840,16 +864,11 @@ static ssize_t pty_write(FAR struct file *filep,
+             {
+               ntotal = ntotal ? ntotal : nwritten;
+@@ -840,16 +863,11 @@ static ssize_t pty_write(FAR struct file *filep,
      }
    else
      {
@@ -193,7 +235,7 @@ index 757bc57d..d2d994a5 100644
      }
  
    /* The master is closed: POSIX wants EIO after a hang-up, not EPIPE */
-@@ -1037,16 +1056,6 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -1037,16 +1055,6 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
          }
          break;
  
