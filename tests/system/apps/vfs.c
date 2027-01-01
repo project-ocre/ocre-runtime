@@ -1522,6 +1522,14 @@ static int test_bind_file(void)
 	CHECK(ftruncate(fd, 0) < 0);
 	CHECK(!close(fd));
 
+	/* POSIX does not say what this does, but the page of the driver does */
+
+	fd = open("/file", O_RDONLY | O_TRUNC);
+	CHECK(fd >= 0);
+	CHECK(!fstat(fd, &st) && !st.st_size);
+	CHECK(FAILS(write(fd, "x", 1), EBADF));
+	CHECK(!close(fd));
+
 	fd = open("/file", O_WRONLY | O_CREAT | O_TRUNC, 0666);
 	CHECK(fd >= 0);
 	CHECK(write(fd, "container", 9) == 9);

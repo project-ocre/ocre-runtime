@@ -108,6 +108,7 @@ After that, they are not followed anymore: if a part of the path of a file is re
 | `open()` | `ELOOP`, `ENOTDIR` | The file, or a directory of its path, was replaced by a [symbolic link](#symbolic-links) |
 | `write()`, `pwrite()` | `ENOSPC` | There is no space |
 | `lseek()` | `EINVAL` | The position would be negative |
+| `read()`, `write()`, `ftruncate()` and the ones with a position | `EFBIG` or `EINVAL` | The position or the size is larger than what the file system allows |
 
 If `src` is something else, such as a socket or a pipe, the container is not created.
 

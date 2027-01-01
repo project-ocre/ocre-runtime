@@ -51,8 +51,13 @@ int __wrap_fstat(int fd, struct stat *st)
 	return __real_fstat(fd, st);
 }
 
+/* The flags of the last file that was opened, without its directories */
+static int open_flags;
+
 int __wrap_openat(int dir, const char *path, int flags, ...)
 {
+	open_flags = flags & O_PATH ? open_flags : flags;
+
 	/* Not for the directories of the path */
 
 	if (fail_open && !(flags & O_PATH)) {
@@ -236,6 +241,17 @@ static void test_open_flags(void)
 	assert_content("0123456789+");
 	ocre_vfs_close(file);
 
+	/* The file becomes empty, but it is not open for writing */
+
+	file = mounted_file(OCRE_VFS_READ | OCRE_VFS_TRUNC, false);
+	TEST_ASSERT_EQUAL_INT(O_RDWR | O_TRUNC, open_flags & (O_ACCMODE | O_TRUNC));
+	assert_content("");
+	TEST_ASSERT_EQUAL_INT(-EBADF, mounted_write(file, "x"));
+	ocre_vfs_close(file);
+
+	file = mounted_file(OCRE_VFS_WRITE, false);
+	TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "+"));
+	ocre_vfs_close(file);
 	ocre_vfs_close(mounted_file(OCRE_VFS_WRITE | OCRE_VFS_TRUNC, false));
 	assert_content("");
 }
