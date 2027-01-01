@@ -1,0 +1,2744 @@
+drivers/serial: Lines in the terminals: Ctrl-D, Backspace and poll().
+
+In a pseudo terminal, such as the one of SSH, a program got each key at once,
+so Backspace and Ctrl-D were keys like all the others. In a serial console,
+Ctrl-D was too, and Backspace did not always work. Now both have the canonical
+mode of POSIX: a program gets a complete line, Backspace and Ctrl-U edit it, and
+Ctrl-D is the end of the input. After Ctrl-C, what was typed before it is gone.
+
+These are several corrections. Each one has its own text below. There is no pull
+request for them yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+From 95140a9f1a9f308cac5f77ac5acd4d627066f30b Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 00:16:24 +0100
+Subject: [PATCH 1/6] fs/poll: let a driver take an event back
+
+A driver notifies poll() from the place where something happens, often an
+interrupt handler. There it cannot always know yet if this is what the
+caller waits for. For example, a terminal in canonical mode gets single
+characters, but it is only readable after a complete line.
+
+Now the driver can clear the event when poll() removes its setup, which is
+in the context of the caller. If no event is left, poll() continues to wait
+for the rest of the timeout, and does not return 0 too early. Nothing
+changes for the drivers that do not clear events.
+
+poll() can wait several times then. It sets the signal mask of ppoll() only
+once, so the thread has its own mask again after the call. A signal handler
+that runs between two waits ends the call with EINTR, as during a wait: the
+program can wait for this signal. For this, the thread counts its delivered
+signals.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ fs/vfs/fs_poll.c           | 84 ++++++++++++++++++++++++++++++--------
+ include/nuttx/sched.h      |  1 +
+ sched/signal/sig_deliver.c |  1 +
+ 3 files changed, 70 insertions(+), 16 deletions(-)
+
+diff --git a/fs/vfs/fs_poll.c b/fs/vfs/fs_poll.c
+index 4df4b9b5..97c926ee 100644
+--- a/fs/vfs/fs_poll.c
++++ b/fs/vfs/fs_poll.c
+@@ -30,6 +30,8 @@
+ #include <errno.h>
+ #include <limits.h>
+ #include <poll.h>
++#include <stdbool.h>
++#include <sys/param.h>
+ #include <time.h>
+ #include <nuttx/debug.h>
+ 
+@@ -74,7 +76,10 @@ struct pollinfo_s
+  *
+  * Description:
+  *   Teardown the poll operation for each descriptor in the list and return
+- *   the count of non-zero poll events.
++ *   the count of non-zero poll events.  A driver can take an event back
++ *   here, if it was not what the caller waits for: a terminal in canonical
++ *   mode is notified for each character, but it is readable only after a
++ *   complete line.
+  *
+  ****************************************************************************/
+ 
+@@ -131,7 +136,10 @@ static inline int poll_setup(FAR struct pollfd_s *fds, nfds_t nfds,
+ {
+   unsigned int i;
+   int ret = OK;
+-  int count = 0;
++  int count;
++
++again:
++  count = 0;
+ 
+   /* Process each descriptor in the list */
+ 
+@@ -201,6 +209,12 @@ static inline int poll_setup(FAR struct pollfd_s *fds, nfds_t nfds,
+        */
+ 
+       poll_teardown(fds, i, &count);
++      if (count == 0)
++        {
++          /* The drivers took the events back, and no poll is set up now */
++
++          goto again;
++        }
+     }
+ 
+   return count;
+@@ -439,6 +453,14 @@ int nx_poll(FAR struct pollfd *fds, nfds_t nfds, int timeout,
+   sem_t sem;
+   sigset_t saved;
+   irqstate_t flags = 0;
++  clock_t elapsed;
++  clock_t start;
++  bool notified = false;
++  bool armed = false;
++#ifdef CONFIG_ENABLE_ALL_SIGNALS
++  FAR struct tcb_s *tcb = nxsched_self();
++  unsigned int nsignals = 0;
++#endif
+   int count = 0;
+   int ret = OK;
+   nfds_t i;
+@@ -486,6 +508,9 @@ int nx_poll(FAR struct pollfd *fds, nfds_t nfds, int timeout,
+   /* Set up the poll structure */
+ 
+   nxsem_init(&sem, 0, 0);
++  start = clock_systime_ticks();
++
++again:
+ 
+   /* If there are already events available in poll_setup,
+    * we return immediately
+@@ -505,16 +530,31 @@ int nx_poll(FAR struct pollfd *fds, nfds_t nfds, int timeout,
+ 
+       /* Driver setup can block.  Keep signals masked until setup is done
+        * so a signal cannot be consumed before the poll wait is armed.
++       *
++       * The mask then stays until the end, also if the drivers take the
++       * events back and this waits again.  A handler that runs between two
++       * waits ends the poll too: the program waits for the signal.
+        */
+ 
+-      if (sigmask != NULL)
++      flags = enter_critical_section();
++      if (!armed)
+         {
+-          flags = enter_critical_section();
+-          if (nxsig_waitmask_set(sigmask, &saved))
++          armed = true;
++          if (sigmask != NULL && nxsig_waitmask_set(sigmask, &saved))
+             {
+               ret = -EINTR;
+             }
++
++#ifdef CONFIG_ENABLE_ALL_SIGNALS
++          nsignals = tcb->nsigdelivered;
++#endif
+         }
++#ifdef CONFIG_ENABLE_ALL_SIGNALS
++      else if (nsignals != tcb->nsigdelivered)
++        {
++          ret = -EINTR;
++        }
++#endif
+ 
+       if (ret == OK && timeout > 0)
+         {
+@@ -535,7 +575,11 @@ int nx_poll(FAR struct pollfd *fds, nfds_t nfds, int timeout,
+            * will return immediately.
+            */
+ 
+-          ret = nxsem_tickwait(&sem, MSEC2TICK((clock_t)timeout));
++          elapsed  = MIN(clock_systime_ticks() - start,
++                         MSEC2TICK((clock_t)timeout));
++          ret      = nxsem_tickwait(&sem, MSEC2TICK((clock_t)timeout) -
++                                          elapsed);
++          notified = ret == OK;
+           if (ret < 0)
+             {
+               if (ret == -ETIMEDOUT)
+@@ -552,14 +596,11 @@ int nx_poll(FAR struct pollfd *fds, nfds_t nfds, int timeout,
+         {
+           /* Wait for the poll event or signal with no timeout */
+ 
+-          ret = nxsem_wait(&sem);
++          ret      = nxsem_wait(&sem);
++          notified = ret == OK;
+         }
+ 
+-      if (sigmask != NULL)
+-        {
+-          nxsig_waitmask_restore(&saved);
+-          leave_critical_section(flags);
+-        }
++      leave_critical_section(flags);
+ 
+       /* Teardown the poll operation and get the count of events.  Zero will
+        * be returned in the case of a timeout.
+@@ -572,13 +613,24 @@ int nx_poll(FAR struct pollfd *fds, nfds_t nfds, int timeout,
+       /* Pop the cancellation point */
+ 
+       tls_cleanup_pop(tls_get_info(), 0);
++
++      /* Wait for the rest of the time if the drivers took the events back */
++
++      if (count == 0 && notified)
++        {
++          notified = false;
++          goto again;
++        }
+     }
+-  else if (sigmask != NULL)
+-    {
+-      /* poll_setup already tore down the ready descriptors. */
+ 
++  /* Every descriptor is torn down now.  Signals also end the poll if the
++   * descriptors were ready at once.
++   */
++
++  if (sigmask != NULL)
++    {
+       flags = enter_critical_section();
+-      if (nxsig_waitmask_set(sigmask, &saved))
++      if (!armed && nxsig_waitmask_set(sigmask, &saved))
+         {
+           ret = -EINTR;
+         }
+diff --git a/include/nuttx/sched.h b/include/nuttx/sched.h
+index 847e30a8..c5fe305d 100644
+--- a/include/nuttx/sched.h
++++ b/include/nuttx/sched.h
+@@ -851,6 +851,7 @@ struct tcb_s
+   sig_deliver_t sigdeliver;
+   sq_queue_t sigpendactionq;             /* List of pending signal actions  */
+   sq_queue_t sigpostedq;                 /* List of posted signals          */
++  unsigned int nsigdelivered;            /* Number of delivered signals     */
+ #endif /* CONFIG_ENABLE_ALL_SIGNALS*/
+ #ifndef CONFIG_DISABLE_ALL_SIGNALS
+   sigset_t   sigprocmask;                /* Signals that are blocked        */
+diff --git a/sched/signal/sig_deliver.c b/sched/signal/sig_deliver.c
+index 7f5085b1..5dd88bac 100644
+--- a/sched/signal/sig_deliver.c
++++ b/sched/signal/sig_deliver.c
+@@ -100,6 +100,7 @@ void nxsig_deliver(FAR struct tcb_s *stcb)
+       /* Indicate that a signal is being delivered */
+ 
+       stcb->flags |= TCB_FLAG_SIGNAL_ACTION;
++      stcb->nsigdelivered++;
+ 
+       sinfo("Deliver signal %d to PID %d\n",
+             sigq->info.si_signo, stcb->pid);
+-- 
+2.98.0
+
+From e31b1fea048299527ae0a343f9aad2ec3e131b0e Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 03:14:13 +0100
+Subject: [PATCH 2/6] fs/epoll: let a driver take an event back
+
+As for poll(), a driver can find out in the context of the caller that the
+event was not what the caller waits for. epoll_wait() did not ask the
+driver: it reported a terminal in canonical mode after each character. A
+program that then read the terminal waited for the rest of the line.
+
+Now epoll_wait() takes the poll of a driver down when it has reported
+POLLIN, so that the driver can take it back, and sets it up again. If no
+event is left, it waits for the rest of the timeout. An incomplete line also
+does not use up EPOLLONESHOT, and EPOLLET reports each line once.
+
+This is only for the files of drivers. Nothing changes for sockets, pipes
+and the other descriptors.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ fs/vfs/fs_epoll.c | 109 +++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 98 insertions(+), 11 deletions(-)
+
+diff --git a/fs/vfs/fs_epoll.c b/fs/vfs/fs_epoll.c
+index 6342e014..51535e59 100644
+--- a/fs/vfs/fs_epoll.c
++++ b/fs/vfs/fs_epoll.c
+@@ -27,6 +27,7 @@
+ #include <nuttx/config.h>
+ 
+ #include <sys/epoll.h>
++#include <sys/param.h>
+ 
+ #include <inttypes.h>
+ #include <stdint.h>
+@@ -105,8 +106,9 @@ struct epoll_head_s
+                                    * memory in epoll_do_close().
+                                    */
+   spinlock_t            poll_lock;
+-  bool                  insetup;  /* epoll_setup() runs: a set that holds
+-                                   * itself through other sets ends there.
++  bool                  insetup;  /* epoll_setup() or epoll_teardown() runs:
++                                   * a set that holds itself through other
++                                   * sets ends there.
+                                    */
+   FAR struct pollfd_s  *fds[CONFIG_EPOLL_NPOLLWAITERS];
+ };
+@@ -549,6 +551,65 @@ static int epoll_setup(FAR epoll_head_t *eph)
+   return ret;
+ }
+ 
++/****************************************************************************
++ * Name: epoll_take
++ *
++ * Description:
++ *   Take the events of a notified node, under the lock of the set.
++ *
++ *   A driver can take POLLIN back when its poll is taken down, and the node
++ *   then waits for the next event.
++ *
++ * Input Parameters:
++ *   epn - The epoll node
++ *
++ * Returned Value:
++ *   The events of the node, or zero
++ *
++ ****************************************************************************/
++
++static pollevent_t epoll_take(FAR epoll_node_t *epn)
++{
++  pollevent_t revents;
++  pollevent_t again;
++
++  epn->notified = false;
++  if ((epn->pfd.revents & POLLIN) == 0 ||
++      !INODE_IS_DRIVER(epn->filep->f_inode))
++    {
++      revents = epn->pfd.revents;
++      epn->pfd.revents = 0;
++      return revents;
++    }
++
++  /* Ask the driver: it can take POLLIN back, as for poll() */
++
++  epoll_disarm(epn);
++  epn->notified = false;
++  revents = epn->pfd.revents;
++  epn->pfd.revents = 0;
++  if (revents == 0 || (epn->pfd.events & EPOLLONESHOT) == 0)
++    {
++      /* A poll set up again tells again what is ready.  With EPOLLET, report
++       * it now, and only once.  Only the driver can say if a new POLLIN is
++       * right.
++       */
++
++      if (epoll_arm(epn) < 0)
++        {
++          revents |= POLLERR;
++        }
++      else if (revents != 0 && (epn->pfd.events & EPOLLET) != 0)
++        {
++          again = epn->pfd.revents;
++          epn->pfd.revents &= POLLIN & ~revents;
++          revents |= again & ~POLLIN;
++        }
++    }
++
++  return revents;
++}
++
+ /****************************************************************************
+  * Name: epoll_teardown
+  *
+@@ -572,6 +633,7 @@ static int epoll_teardown(FAR epoll_head_t *eph, FAR struct epoll_event *evs,
+ {
+   FAR epoll_node_t *tepn;
+   FAR epoll_node_t *epn;
++  pollevent_t revents;
+   bool pending = false;
+   int i = 0;
+   int ret;
+@@ -582,6 +644,8 @@ static int epoll_teardown(FAR epoll_head_t *eph, FAR struct epoll_event *evs,
+       return ret;
+     }
+ 
++  eph->insetup = true;
++
+   list_for_every_entry_safe(&eph->setup, epn, tepn, epoll_node_t, node)
+     {
+       /* Only check the notified fd */
+@@ -610,10 +674,14 @@ static int epoll_teardown(FAR epoll_head_t *eph, FAR struct epoll_event *evs,
+             }
+           else if (i < maxevents)
+             {
++              revents = epoll_take(epn);
++              if (revents == 0)
++                {
++                  continue;
++                }
++
+               evs[i].data      = epn->data;
+-              evs[i++].events  = epn->pfd.revents;
+-              epn->notified    = false;
+-              epn->pfd.revents = 0;
++              evs[i++].events  = revents;
+               if ((epn->pfd.events & EPOLLONESHOT) != 0)
+                 {
+                   epoll_disarm(epn);
+@@ -643,12 +711,11 @@ static int epoll_teardown(FAR epoll_head_t *eph, FAR struct epoll_event *evs,
+ 
+           list_delete(&epn->node);
+ 
+-          if (epn->pfd.revents != 0 && i < maxevents)
++          revents = i < maxevents ? epoll_take(epn) : 0;
++          if (revents != 0)
+             {
+               evs[i].data      = epn->data;
+-              evs[i++].events  = epn->pfd.revents;
+-              epn->notified    = false;
+-              epn->pfd.revents = 0;
++              evs[i++].events  = revents;
+               if ((epn->pfd.events & EPOLLONESHOT) != 0)
+                 {
+                   epoll_disarm(epn);
+@@ -676,6 +743,7 @@ static int epoll_teardown(FAR epoll_head_t *eph, FAR struct epoll_event *evs,
+         }
+     }
+ 
++  eph->insetup = false;
+   nxrmutex_unlock(&eph->lock);
+ 
+   if (pending)
+@@ -692,6 +760,23 @@ static int epoll_teardown(FAR epoll_head_t *eph, FAR struct epoll_event *evs,
+   return i;
+ }
+ 
++/****************************************************************************
++ * Name: epoll_rest
++ *
++ * Description:
++ *   Return the rest of the timeout, in ticks.  epoll_wait() can wait several
++ *   times if the drivers take their events back.
++ *
++ ****************************************************************************/
++
++static clock_t epoll_rest(int timeout, clock_t start)
++{
++  clock_t elapsed = clock_systime_ticks() - start;
++
++  return MSEC2TICK((clock_t)timeout) -
++         MIN(elapsed, MSEC2TICK((clock_t)timeout));
++}
++
+ /****************************************************************************
+  * Name: epoll_cleanup
+  *
+@@ -1094,6 +1179,7 @@ int epoll_pwait(int epfd, FAR struct epoll_event *evs,
+   FAR sigset_t *saved = &oldsigmask;
+   irqstate_t flags;
+ #endif
++  clock_t start = clock_systime_ticks();
+   int ret;
+ 
+   if (maxevents <= 0)
+@@ -1148,7 +1234,7 @@ retry:
+     }
+   else if (timeout > 0)
+     {
+-      ret = nxsem_tickwait(&eph->sem, MSEC2TICK(timeout));
++      ret = nxsem_tickwait(&eph->sem, epoll_rest(timeout, start));
+     }
+   else
+     {
+@@ -1210,6 +1296,7 @@ int epoll_wait(int epfd, FAR struct epoll_event *evs,
+ {
+   FAR struct file *filep = NULL;
+   FAR epoll_head_t *eph;
++  clock_t start = clock_systime_ticks();
+   int ret;
+ 
+   if (maxevents <= 0)
+@@ -1245,7 +1332,7 @@ retry:
+     }
+   else if (timeout > 0)
+     {
+-      ret = nxsem_tickwait(&eph->sem, MSEC2TICK(timeout));
++      ret = nxsem_tickwait(&eph->sem, epoll_rest(timeout, start));
+     }
+   else
+     {
+-- 
+2.98.0
+
+From 3041d18556c346800811442c9f3d1beb0b5a4579 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 01:32:35 +0100
+Subject: [PATCH 3/6] drivers/serial: discard the input before INTR and SUSP
+
+POSIX: if NOFLSH is not set, the INTR and SUSP characters discard the
+input that no program has read. NuttX only removed the character itself, so
+the next program could get what the user had typed for the one that Ctrl-C
+has ended.
+
+Only a reader moves the tail of the receive buffer. So the interrupt handler
+notes the position, and the next reader discards everything up to it. The
+pseudo terminal empties its pipe before it sends the signal.
+
+NOFLSH keeps the input, as before.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ drivers/serial/pty.c          | 38 ++++++++++++++++++
+ drivers/serial/serial.c       | 73 ++++++++++++++++++++++++++++++++---
+ drivers/serial/serial_dma.c   |  7 ++++
+ include/nuttx/serial/serial.h |  9 +++++
+ 4 files changed, 121 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/serial/pty.c b/drivers/serial/pty.c
+index 863d4814..7b5d626e 100644
+--- a/drivers/serial/pty.c
++++ b/drivers/serial/pty.c
+@@ -553,6 +553,37 @@ static void pty_pipe_end(FAR struct file *end, FAR const struct file *shared,
+                   (filep->f_oflags & O_NONBLOCK);
+ }
+ 
++/****************************************************************************
++ * Name: pty_flush
++ *
++ * Description:
++ *   Discard the input of the slave that no program has read.
++ *
++ ****************************************************************************/
++
++#if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
++static void pty_flush(FAR struct pty_devpair_s *devpair)
++{
++  struct file src;
++  char discard[32];
++
++  if (nxmutex_lock(&devpair->pp_lock) < 0)
++    {
++      return;
++    }
++
++  /* Without an open slave, the end is closed and the read fails */
++
++  src = devpair->pp_slave.pd_src;
++  src.f_oflags |= O_NONBLOCK;
++  while (file_read(&src, discard, sizeof(discard)) > 0)
++    {
++    }
++
++  nxmutex_unlock(&devpair->pp_lock);
++}
++#endif
++
+ /****************************************************************************
+  * Name: pty_read
+  ****************************************************************************/
+@@ -835,6 +866,13 @@ static ssize_t pty_write(FAR struct file *filep,
+ #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
+           if (sig != NULL)
+             {
++              /* INTR and SUSP discard the input before them */
++
++              if (dev->pd_master && (tc->lflag & NOFLSH) == 0)
++                {
++                  pty_flush(dev->pd_devpair);
++                }
++
+               nxsig_kill_foreground(pid, signo);
+               return ntotal + 1;
+             }
+diff --git a/drivers/serial/serial.c b/drivers/serial/serial.c
+index 4a4f9c20..dbab8a57 100644
+--- a/drivers/serial/serial.c
++++ b/drivers/serial/serial.c
+@@ -121,6 +121,10 @@
+ static void    uart_poll_notify(FAR uart_dev_t *dev, unsigned int min,
+                                 unsigned int max, pollevent_t eventset);
+ 
++/* Read support */
++
++static bool    uart_rxflush(FAR uart_dev_t *dev);
++
+ /* Write support */
+ 
+ static ssize_t uart_putxmitbuf(FAR uart_dev_t *dev, FAR const char *buf,
+@@ -262,6 +266,36 @@ static void uart_poll_notify(FAR uart_dev_t *dev, unsigned int min,
+   uart_spinunlock(dev, true, flags);
+ }
+ 
++/****************************************************************************
++ * Name: uart_rxflush
++ *
++ * Description:
++ *   Discard the input before the last INTR or SUSP character.  The caller
++ *   holds recv.lock.
++ *
++ * Returned Value:
++ *   true if there was something to do.  Then recv.head can be newer than the
++ *   value that the caller has read.
++ *
++ ****************************************************************************/
++
++static bool uart_rxflush(FAR uart_dev_t *dev)
++{
++  if (!dev->rxflush)
++    {
++      return false;
++    }
++
++  /* Clear the flag first: the next such character can come at any time, and
++   * then sets it again.
++   */
++
++  dev->rxflush = false;
++  SMP_MB();
++  dev->recv.tail = dev->flushpos;
++  return true;
++}
++
+ /****************************************************************************
+  * Name: uart_putxmitbuf
+  *
+@@ -1170,8 +1204,14 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+        * The following code is therefore safe even with interrupts enabled.
+        */
+ 
+-      tail = rxbuf->tail;
+       head = rxbuf->head;
++      SMP_RMB();
++      if (uart_rxflush(dev))
++        {
++          continue;
++        }
++
++      tail = rxbuf->tail;
+       if (head != tail)
+         {
+           if (rawmode)
+@@ -2009,16 +2049,17 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+             {
+               int count;
+               irqstate_t flags = uart_spinlock(dev, false);
++              int tail = dev->rxflush ? dev->flushpos : dev->recv.tail;
+ 
+               /* Determine the number of bytes available in the RX buffer */
+ 
+-              if (dev->recv.tail <= dev->recv.head)
++              if (tail <= dev->recv.head)
+                 {
+-                  count = dev->recv.head - dev->recv.tail;
++                  count = dev->recv.head - tail;
+                 }
+               else
+                 {
+-                  count = dev->recv.size - (dev->recv.tail - dev->recv.head);
++                  count = dev->recv.size - (tail - dev->recv.head);
+                 }
+ 
+               uart_spinunlock(dev, false, flags);
+@@ -2100,6 +2141,7 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+               if (arg == TCIFLUSH || arg == TCIOFLUSH)
+                 {
+                   dev->recv.tail = dev->recv.head;
++                  dev->flushpos  = dev->recv.head;
+ 
+ #ifdef CONFIG_SERIAL_IFLOWCONTROL
+                   /* De-activate RX flow control. */
+@@ -2401,6 +2443,7 @@ static int uart_poll(FAR struct file *filep,
+        */
+ 
+       nxmutex_lock(&dev->recv.lock);
++      uart_rxflush(dev);
+       if (dev->recv.head != dev->recv.tail)
+         {
+           eventset |= POLLIN;
+@@ -2815,6 +2858,8 @@ void uart_reset_sem(FAR uart_dev_t *dev)
+  *   remove them: the INTR and SUSP characters that send a signal (POSIX:
+  *   the terminal discards them), the launch character and the panic
+  *   character.  *size returns the number of characters that are left.
++ *   Without NOFLSH, INTR and SUSP also discard the input before them.  The
++ *   caller adds the characters at recv.head after this.
+  *
+  * Returned Value:
+  *   SIGINT or SIGTSTP for the first INTR or SUSP character, else 0.
+@@ -2927,9 +2972,25 @@ int uart_check_special(FAR uart_dev_t *dev, FAR char *buf,
+ #endif
+ 
+ #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
+-      if (special == isig && signo == 0)
++      if (special == isig)
+         {
+-          signo = sig;
++          if (signo == 0)
++            {
++              signo = sig;
++            }
++
++          if ((dev->termios.lflag & NOFLSH) == 0)
++            {
++              /* The next reader discards what is in the buffer.  It sees
++               * the flag before the characters that come after this.
++               */
++
++              kept          = 0;
++              dev->flushpos = dev->recv.head;
++              SMP_WMB();
++              dev->rxflush  = true;
++              SMP_WMB();
++            }
+         }
+ #endif
+     }
+diff --git a/drivers/serial/serial_dma.c b/drivers/serial/serial_dma.c
+index 2562f236..4ce177bc 100644
+--- a/drivers/serial/serial_dma.c
++++ b/drivers/serial/serial_dma.c
+@@ -79,6 +79,13 @@ static int uart_recvchars_check_special(FAR uart_dev_t *dev)
+   nsecond = xfer->nbytes - xfer->length;
+   signo   = uart_check_special(dev, xfer->buffer, &nfirst);
+   sig     = uart_check_special(dev, xfer->nbuffer, &nsecond);
++  if (sig != 0 && (dev->termios.lflag & NOFLSH) == 0)
++    {
++      /* The first region is also input before this character */
++
++      nfirst = 0;
++    }
++
+   if (signo == 0)
+     {
+       signo = sig;
+diff --git a/include/nuttx/serial/serial.h b/include/nuttx/serial/serial.h
+index 80b432ef..3b979c7d 100644
+--- a/include/nuttx/serial/serial.h
++++ b/include/nuttx/serial/serial.h
+@@ -387,6 +387,13 @@ struct uart_dev_s
+   mutex_t              closelock;    /* Locks out new open while close is in progress */
+   rspinlock_t          lock;         /* The protection rspinlock for critical section */
+ 
++  /* Input to discard.  Only a reader moves recv.tail, so it also discards
++   * what was before the INTR or SUSP character: everything up to flushpos.
++   */
++
++  volatile bool        rxflush;      /* true: There is input to discard */
++  volatile sbuf_size_t flushpos;     /* recv.head when that character came */
++
+   /* I/O buffers */
+ 
+   struct uart_buffer_s xmit;         /* Describes transmit buffer */
+@@ -724,6 +731,8 @@ void uart_reset_sem(FAR uart_dev_t *dev);
+  *   remove them: the INTR and SUSP characters that send a signal (POSIX:
+  *   the terminal discards them), the launch character and the panic
+  *   character.  *size returns the number of characters that are left.
++ *   Without NOFLSH, INTR and SUSP also discard the input before them.  The
++ *   caller adds the characters at recv.head after this.
+  *
+  * Returned Value:
+  *   SIGINT or SIGTSTP for the first INTR or SUSP character, else 0.
+-- 
+2.98.0
+
+From bd33125b15d650b9292be9e6c20298bb434d8005 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 03:14:13 +0100
+Subject: [PATCH 4/6] fs/vfs: return at once from a readv() of 0 bytes
+
+file_read() does this already, but file_readv() gave the request to the
+driver, and read() uses file_readv() if the driver has the readv method. So
+read(fd, buf, 0) could wait for input, and take an end of file or a
+datagram.
+
+Linux returns 0 at once for a terminal and for a socket.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ fs/vfs/fs_read.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/fs/vfs/fs_read.c b/fs/vfs/fs_read.c
+index 6b54d660..09c50ba7 100644
+--- a/fs/vfs/fs_read.c
++++ b/fs/vfs/fs_read.c
+@@ -202,6 +202,15 @@ ssize_t file_readv(FAR struct file *filep,
+       return -EBADF;
+     }
+ 
++  /* As in file_read(), a driver never sees a read of 0 bytes: it could wait
++   * for input, or take an end of file or a datagram.
++   */
++
++  if (len == 0)
++    {
++      return 0;
++    }
++
+   /* Is a driver or mountpoint registered? If so, does it support the read
+    * method?
+    * If yes, then let it perform the read.  NOTE that for the case of the
+-- 
+2.98.0
+
+From a713cf2d9843cfa2087a3294159bd1bad3056760 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 03:14:13 +0100
+Subject: [PATCH 5/6] drivers/serial: complete the canonical mode
+
+With ICANON, the driver edited the line in the buffer of the reader. So
+ERASE did not work after the program had read a part of the line, typed
+characters were lost with O_NONBLOCK or after a signal, and poll() reported
+a line that was not complete. EOF and KILL were normal characters.
+
+Now the device keeps the line that is being typed, until a read has taken
+all of it:
+
+- A read returns when the line is complete, and never gets more than one
+  line. What does not fit into the buffer is for the next read.
+- EOF (Ctrl-D) at the start of a line is the end of the input: the read
+  returns 0. In a line, the read returns what is there. After a part that
+  has filled the line, EOF only ends the line.
+- ERASE removes the last character, also if it has several bytes in UTF-8.
+  While it is BS or DEL, both of them work, as before.
+- KILL (Ctrl-U) removes the line.
+- poll() reports POLLIN only if a read would not wait, and FIONREAD tells
+  how much this read can get.
+- ECHOE, ECHOK and ECHONL say what the user sees. Programs can change the
+  special characters, or switch them off with _POSIX_VDISABLE.
+- When ICANON is switched off, a read or a poll() that waits for the rest of
+  a line gets what is there.
+
+The code for the line is in serial_termios.c, so that the pseudo terminal
+can use it too. The memory, about 260 bytes, is allocated at the first read
+in canonical mode, and freed at the last close.
+
+The mode without ICANON does not change. A program that reads single keys
+has to switch ICANON off, as on other systems: before, this also worked
+without it, if the program read one byte at once.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ drivers/serial/serial.c         | 482 ++++++++++++++++++++++++--------
+ drivers/serial/serial_termios.c | 174 ++++++++++++
+ include/nuttx/serial/serial.h   | 102 ++++++-
+ 3 files changed, 632 insertions(+), 126 deletions(-)
+
+diff --git a/drivers/serial/serial.c b/drivers/serial/serial.c
+index dbab8a57..6c8bf243 100644
+--- a/drivers/serial/serial.c
++++ b/drivers/serial/serial.c
+@@ -47,6 +47,7 @@
+ #include <nuttx/arch.h>
+ #include <nuttx/clock.h>
+ #include <nuttx/init.h>
++#include <nuttx/kmalloc.h>
+ #include <nuttx/sched.h>
+ #include <nuttx/signal.h>
+ #include <nuttx/fs/fs.h>
+@@ -124,6 +125,13 @@ static void    uart_poll_notify(FAR uart_dev_t *dev, unsigned int min,
+ /* Read support */
+ 
+ static bool    uart_rxflush(FAR uart_dev_t *dev);
++static void    uart_rxtaken(FAR uart_dev_t *dev);
++static void    uart_canon_echo(FAR uart_dev_t *dev, int echo,
++                               bool oktoblock);
++static int     uart_canon_fill(FAR uart_dev_t *dev, bool oktoblock);
++static void    uart_canon_off(FAR uart_dev_t *dev);
++static bool    uart_rxready(FAR uart_dev_t *dev);
++static void    uart_wakeup(FAR sem_t *sem);
+ 
+ /* Write support */
+ 
+@@ -293,9 +301,247 @@ static bool uart_rxflush(FAR uart_dev_t *dev)
+   dev->rxflush = false;
+   SMP_MB();
+   dev->recv.tail = dev->flushpos;
++  uart_canon_reset(dev->canon);
+   return true;
+ }
+ 
++/****************************************************************************
++ * Name: uart_rxtaken
++ *
++ * Description:
++ *   Tell the lower half that there can be free space in the receive buffer.
++ *   The caller holds recv.lock.
++ *
++ ****************************************************************************/
++
++static void uart_rxtaken(FAR uart_dev_t *dev)
++{
++#ifdef CONFIG_SERIAL_IFLOWCONTROL
++  FAR struct uart_buffer_s *rxbuf = &dev->recv;
++#endif
++#ifdef CONFIG_SERIAL_IFLOWCONTROL_WATERMARKS
++  unsigned int nbuffered;
++  unsigned int watermark;
++  sbuf_size_t head;
++  sbuf_size_t tail;
++#endif
++#ifdef CONFIG_SERIAL_RXDMA
++  irqstate_t flags;
++#endif
++
++#ifdef CONFIG_SERIAL_RXDMA
++  /* Notify DMA that there is free space in the RX buffer */
++
++  flags = uart_spinlock(dev, false);
++  uart_dmarxfree(dev);
++  uart_spinunlock(dev, false, flags);
++#endif
++
++  /* RX interrupt could be disabled by RX buffer overflow. Enable it now. */
++
++  uart_enablerxint(dev);
++
++#ifdef CONFIG_SERIAL_IFLOWCONTROL
++#ifdef CONFIG_SERIAL_IFLOWCONTROL_WATERMARKS
++  /* How many bytes are now buffered. Head needs to be copied
++   * to a non-volatile variable to prevent TOCTOU error in case
++   * the interrupt handler changes it between comparison and assignment.
++   * (Copy of tail is not strictly needed but saves us few instructions.)
++   */
++
++  head = rxbuf->head;
++  tail = rxbuf->tail;
++
++  if (head >= tail)
++    {
++      nbuffered = head - tail;
++    }
++  else
++    {
++      nbuffered = rxbuf->size - tail + head;
++    }
++
++  /* Is the level now below the watermark level that we need to report? */
++
++  watermark = (CONFIG_SERIAL_IFLOWCONTROL_LOWER_WATERMARK *
++               rxbuf->size) / 100;
++  if (nbuffered <= watermark)
++    {
++      /* Let the lower level driver know that the watermark level has been
++       * crossed.  It will probably deactivate RX flow control.
++       */
++
++      uart_rxflowcontrol(dev, nbuffered, false);
++    }
++#else
++  /* Is the RX buffer empty? */
++
++  if (rxbuf->head == rxbuf->tail)
++    {
++      /* Deactivate RX flow control. */
++
++      uart_rxflowcontrol(dev, 0, false);
++    }
++#endif
++#endif
++}
++
++/****************************************************************************
++ * Name: uart_canon_echo
++ *
++ * Description:
++ *   Echo what uart_canon_put() has returned.  If the caller cannot block,
++ *   the echo is lost if there is no space for it.
++ *
++ ****************************************************************************/
++
++static void uart_canon_echo(FAR uart_dev_t *dev, int echo, bool oktoblock)
++{
++#ifdef CONFIG_SERIAL_TXDMA
++  irqstate_t flags;
++#endif
++
++  if (echo == 0)
++    {
++      return;
++    }
++
++  if (oktoblock)
++    {
++      nxmutex_lock(&dev->xmit.lock);
++    }
++  else if (nxmutex_trylock(&dev->xmit.lock) < 0)
++    {
++      return;
++    }
++
++  if (echo == '\n')
++    {
++      uart_putxmitchar(dev, '\r', oktoblock);
++    }
++
++  if (echo > 0)
++    {
++      uart_putxmitchar(dev, echo, oktoblock);
++    }
++
++  for (; echo < 0; echo++)
++    {
++      uart_putxmitbuf(dev, "\b \b", 3, oktoblock);
++    }
++
++  nxmutex_unlock(&dev->xmit.lock);
++
++#ifdef CONFIG_SERIAL_TXDMA
++  flags = uart_spinlock(dev, true);
++  uart_dmatxavail(dev);
++  uart_spinunlock(dev, true, flags);
++#endif
++  uart_enabletxint(dev);
++}
++
++/****************************************************************************
++ * Name: uart_canon_fill
++ *
++ * Description:
++ *   Canonical mode: take characters from the receive buffer until the line
++ *   is complete.  The caller holds recv.lock.
++ *
++ * Input Parameters:
++ *   dev       - Serial device
++ *   oktoblock - true: The echo can wait for space in the xmit buffer
++ *
++ * Returned Value:
++ *   1 if the line is complete, 0 if it needs more characters, or a negated
++ *   errno value.
++ *
++ ****************************************************************************/
++
++static int uart_canon_fill(FAR uart_dev_t *dev, bool oktoblock)
++{
++  FAR struct uart_buffer_s *rxbuf = &dev->recv;
++  sbuf_size_t head;
++  sbuf_size_t tail;
++  char ch;
++
++  if (dev->canon == NULL)
++    {
++      dev->canon = kmm_zalloc(sizeof(struct uart_canon_s));
++      if (dev->canon == NULL)
++        {
++          return -ENOMEM;
++        }
++    }
++
++  for (; ; )
++    {
++      head = rxbuf->head;
++      SMP_RMB();
++      if (uart_rxflush(dev))
++        {
++          continue;
++        }
++
++      tail = rxbuf->tail;
++      if (dev->canon->done || head == tail)
++        {
++          break;
++        }
++
++      ch = rxbuf->buffer[tail];
++      rxbuf->tail = tail + 1 < rxbuf->size ? tail + 1 : 0;
++      uart_canon_echo(dev, uart_canon_put(dev->canon, &dev->termios, ch),
++                      oktoblock);
++    }
++
++  /* The rest of the line can need this space */
++
++  uart_rxtaken(dev);
++  return dev->canon->done;
++}
++
++/****************************************************************************
++ * Name: uart_canon_off
++ *
++ * Description:
++ *   ICANON was switched off: what was typed until now can be read.
++ *
++ ****************************************************************************/
++
++static void uart_canon_off(FAR uart_dev_t *dev)
++{
++  if (dev->canon != NULL)
++    {
++      dev->canon->more = false;
++      if (dev->canon->len > 0)
++        {
++          uart_poll_notify(dev, 0, CONFIG_SERIAL_NPOLLWAITERS, POLLIN);
++        }
++    }
++
++  uart_wakeup(&dev->recvsem);
++}
++
++/****************************************************************************
++ * Name: uart_rxready
++ *
++ * Description:
++ *   Return true if a read would not wait.  The caller holds recv.lock.
++ *
++ ****************************************************************************/
++
++static bool uart_rxready(FAR uart_dev_t *dev)
++{
++  if ((dev->termios.lflag & ICANON) != 0)
++    {
++      return uart_canon_fill(dev, false) != 0;
++    }
++
++  uart_rxflush(dev);
++  return dev->recv.head != dev->recv.tail ||
++         (dev->canon != NULL && dev->canon->len > 0);
++}
++
+ /****************************************************************************
+  * Name: uart_putxmitbuf
+  *
+@@ -1099,6 +1345,11 @@ static int uart_close(FAR struct file *filep)
+ 
+   uart_spinunlock(dev, false, flags);
+ 
++  /* Nobody reads anymore */
++
++  kmm_free(dev->canon);
++  dev->canon = NULL;
++
+   /* Wake up read and poll functions */
+ 
+   uart_datareceived(dev);
+@@ -1135,10 +1386,6 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+   FAR struct inode *inode = filep->f_inode;
+   FAR uart_dev_t *dev = inode->i_private;
+   FAR struct uart_buffer_s *rxbuf = &dev->recv;
+-#ifdef CONFIG_SERIAL_IFLOWCONTROL_WATERMARKS
+-  unsigned int nbuffered;
+-  unsigned int watermark;
+-#endif
+   irqstate_t flags;
+   ssize_t recvd = 0;
+   ssize_t buflen;
+@@ -1169,10 +1416,12 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+ 
+   buflen = uio->uio_resid;
+   rawmode = (dev->termios.iflag & (INLCR | IGNCR | ICRNL)) == 0 &&
+-            (dev->termios.lflag & (ICANON | ECHO)) == 0;
++            (dev->termios.lflag & ECHO) == 0;
+ 
+   while (recvd < buflen)
+     {
++      bool icanon = (dev->termios.lflag & ICANON) != 0;
++
+ #ifdef CONFIG_SERIAL_REMOVABLE
+       /* If the removable device is no longer connected, refuse to read any
+        * further from the device.
+@@ -1204,6 +1453,37 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+        * The following code is therefore safe even with interrupts enabled.
+        */
+ 
++      if (icanon)
++        {
++          /* A read gets one line, or the first part of it */
++
++          ret = uart_canon_fill(dev, true);
++          if (ret > 0)
++            {
++              recvd += uart_canon_get(dev->canon, uio, recvd,
++                                      buflen - recvd);
++              break;
++            }
++          else if (ret < 0)
++            {
++              recvd = recvd > 0 ? recvd : ret;
++              break;
++            }
++        }
++      else if (dev->canon != NULL)
++        {
++          /* What was typed before ICANON was switched off, but not an EOF,
++           * and not what INTR or tcflush() has discarded.
++           */
++
++          uart_rxflush(dev);
++          recvd += uart_canon_get(dev->canon, uio, recvd, buflen - recvd);
++          if (recvd == buflen)
++            {
++              break;
++            }
++        }
++
+       head = rxbuf->head;
+       SMP_RMB();
+       if (uart_rxflush(dev))
+@@ -1214,6 +1494,13 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+       tail = rxbuf->tail;
+       if (head != tail)
+         {
++          if (icanon)
++            {
++              /* It came after uart_canon_fill() */
++
++              continue;
++            }
++
+           if (rawmode)
+             {
+               ssize_t ncopy;
+@@ -1268,38 +1555,9 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+               continue;
+             }
+ 
+-          if ((dev->termios.lflag & ICANON) &&
+-              (ch == ASCII_BS || ch == ASCII_DEL))
+-            {
+-              if (recvd > 0)
+-                {
+-                  static const char zero = '\0';
+-
+-                  uio_copyfrom(uio, recvd, &zero, 1);
+-                  recvd--;
+-                  if (dev->termios.lflag & ECHO)
+-                    {
+-                      nxmutex_lock(&dev->xmit.lock);
+-                      uart_putxmitchar(dev, '\b', true);
+-                      uart_putxmitchar(dev, ' ', true);
+-                      uart_putxmitchar(dev, '\b', true);
+-                      nxmutex_unlock(&dev->xmit.lock);
+-
+-#ifdef CONFIG_SERIAL_TXDMA
+-                      flags = uart_spinlock(dev, true);
+-                      uart_dmatxavail(dev);
+-                      uart_spinunlock(dev, true, flags);
+-#endif
+-                      uart_enabletxint(dev);
+-                    }
+-                }
+-
+-              continue;
+-            }
+-
+           /* Specifically not handled:
+            *
+-           * All of the local modes; echo, line editing, etc.
++           * Line editing in canonical mode: see uart_canon_fill().
+            * Anything to do with break or parity errors.
+            * ISTRIP - we should be 8-bit clean.
+            * IUCLC - Not Posix
+@@ -1386,26 +1644,9 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+                    * sequence received, but enable the tx interrupt.
+                    */
+ 
+-                  if (dev->termios.lflag & ICANON)
+-                    {
+-#ifdef CONFIG_SERIAL_TXDMA
+-                      flags = uart_spinlock(dev, true);
+-                      uart_dmatxavail(dev);
+-                      uart_spinunlock(dev, true, flags);
+-#endif
+-                      uart_enabletxint(dev);
+-                    }
+-                  else
+-                    {
+-                      echoed = true;
+-                    }
++                  echoed = true;
+                 }
+             }
+-
+-          if ((dev->termios.lflag & ICANON) && ch == '\n')
+-            {
+-              break;
+-            }
+         }
+ 
+       /* Otherwise we are going to have to wait for data to arrive */
+@@ -1484,7 +1725,7 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+                * anything to the caller?
+                */
+ 
+-              else if (recvd > 0 && !(dev->termios.lflag & ICANON)
++              else if (recvd > 0
+ #  ifdef CONFIG_SERIAL_TERMIOS
+                        && (recvd >= dev->termios.vmin ||
+                            (filep->f_oflags & O_NONBLOCK) != 0)
+@@ -1543,7 +1784,7 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+                    * thread goes to sleep.
+                    */
+ 
+-                  if (dev->termios.lflag & ICANON)
++                  if (icanon)
+                     {
+ #ifdef CONFIG_SERIAL_TERMIOS
+                       dev->minrecv = 0;
+@@ -1660,62 +1901,17 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+       uart_enabletxint(dev);
+     }
+ 
+-#ifdef CONFIG_SERIAL_RXDMA
+-  /* Notify DMA that there is free space in the RX buffer */
+-
+-  flags = uart_spinlock(dev, false);
+-  uart_dmarxfree(dev);
+-  uart_spinunlock(dev, false, flags);
+-#endif
+-
+-  /* RX interrupt could be disabled by RX buffer overflow. Enable it now. */
+-
+-  uart_enablerxint(dev);
++  uart_rxtaken(dev);
+ 
+-#ifdef CONFIG_SERIAL_IFLOWCONTROL
+-#ifdef CONFIG_SERIAL_IFLOWCONTROL_WATERMARKS
+-  /* How many bytes are now buffered. Head needs to be copied
+-   * to a non-volatile variable to prevent TOCTOU error in case
+-   * the interrupt handler changes it between comparison and assignment.
+-   * (Copy of tail is not strictly needed but saves us few instructions.)
++  /* uart_datareceived() leaves one count for the reads that were about to
++   * wait, so they wake each other: the rest is for the next one.
+    */
+ 
+-  rxbuf = &dev->recv;
+-  head = rxbuf->head;
+-  tail = rxbuf->tail;
+-
+-  if (head >= tail)
+-    {
+-      nbuffered = head - tail;
+-    }
+-  else
+-    {
+-      nbuffered = rxbuf->size - tail + head;
+-    }
+-
+-  /* Is the level now below the watermark level that we need to report? */
+-
+-  watermark = (CONFIG_SERIAL_IFLOWCONTROL_LOWER_WATERMARK *
+-               rxbuf->size) / 100;
+-  if (nbuffered <= watermark)
+-    {
+-      /* Let the lower level driver know that the watermark level has been
+-       * crossed.  It will probably deactivate RX flow control.
+-       */
+-
+-      uart_rxflowcontrol(dev, nbuffered, false);
+-    }
+-#else
+-  /* Is the RX buffer empty? */
+-
+-  if (rxbuf->head == rxbuf->tail)
++  if (recvd >= 0 && (rxbuf->head != rxbuf->tail ||
++                     (dev->canon != NULL && dev->canon->len > 0)))
+     {
+-      /* Deactivate RX flow control. */
+-
+-      uart_rxflowcontrol(dev, 0, false);
++      uart_wakeup(&dev->recvsem);
+     }
+-#endif
+-#endif
+ 
+   nxmutex_unlock(&dev->recv.lock);
+   if (recvd >= 0)
+@@ -2006,6 +2202,7 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+   FAR struct inode *inode = filep->f_inode;
+   FAR uart_dev_t   *dev   = inode->i_private;
+   FAR struct termios *termiosp = (FAR struct termios *)(uintptr_t)arg;
++  tcflag_t lflag;
+   int ret = -ENOTTY;
+ 
+   /* Handle TTY-level IOCTLs here */
+@@ -2047,9 +2244,28 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+ 
+           case FIONREAD:
+             {
++              irqstate_t flags;
+               int count;
+-              irqstate_t flags = uart_spinlock(dev, false);
+-              int tail = dev->rxflush ? dev->flushpos : dev->recv.tail;
++              int tail;
++
++              if ((dev->termios.lflag & ICANON) != 0)
++                {
++                  /* What one read can get: the line, if it is complete */
++
++                  ret = nxmutex_lock(&dev->recv.lock);
++                  if (ret >= 0)
++                    {
++                      *(FAR int *)((uintptr_t)arg) =
++                        uart_canon_fill(dev, false) > 0 ?
++                        dev->canon->len : 0;
++                      nxmutex_unlock(&dev->recv.lock);
++                    }
++
++                  break;
++                }
++
++              flags = uart_spinlock(dev, false);
++              tail  = dev->rxflush ? dev->flushpos : dev->recv.tail;
+ 
+               /* Determine the number of bytes available in the RX buffer */
+ 
+@@ -2062,6 +2278,11 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+                   count = dev->recv.size - (tail - dev->recv.head);
+                 }
+ 
++              if (dev->canon != NULL && !dev->rxflush)
++                {
++                  count += dev->canon->len;
++                }
++
+               uart_spinunlock(dev, false, flags);
+ 
+               *(FAR int *)((uintptr_t)arg) = count;
+@@ -2143,6 +2364,10 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+                   dev->recv.tail = dev->recv.head;
+                   dev->flushpos  = dev->recv.head;
+ 
++                  /* The next reader also forgets its line in ICANON */
++
++                  dev->rxflush   = true;
++
+ #ifdef CONFIG_SERIAL_IFLOWCONTROL
+                   /* De-activate RX flow control. */
+ 
+@@ -2324,14 +2549,6 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+               /* And update with flags from this layer */
+ 
+               uart_termios_getattr(&dev->termios, termiosp);
+-
+-              /* The special characters that this layer acts on besides
+-               * the ones of the helpers.  ERASE cannot be changed: ICANON
+-               * erases with DEL and with BS.
+-               */
+-
+-              termiosp->c_cc[VERASE] = ASCII_DEL;
+-
+               ret = 0;
+             }
+             break;
+@@ -2346,10 +2563,17 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+ 
+               /* Update the flags we keep at this layer */
+ 
++              lflag = dev->termios.lflag;
+               uart_termios_setattr(&dev->termios, termiosp);
+ #ifdef CONFIG_SERIAL_TERMIOS
+-              dev->minrecv = dev->termios.vmin;
++              dev->minrecv = (dev->termios.lflag & ICANON) != 0 ? 0 :
++                             dev->termios.vmin;
+ #endif
++              if ((lflag & ~termiosp->c_lflag & ICANON) != 0)
++                {
++                  uart_canon_off(dev);
++                }
++
+               ret = 0;
+             }
+             break;
+@@ -2443,8 +2667,7 @@ static int uart_poll(FAR struct file *filep,
+        */
+ 
+       nxmutex_lock(&dev->recv.lock);
+-      uart_rxflush(dev);
+-      if (dev->recv.head != dev->recv.tail)
++      if (uart_rxready(dev))
+         {
+           eventset |= POLLIN;
+         }
+@@ -2482,6 +2705,25 @@ static int uart_poll(FAR struct file *filep,
+       fds->priv = NULL;
+ 
+       uart_spinunlock(dev, false, flags);
++
++      /* Each character notifies POLLIN, but in canonical mode, only a
++       * complete line is readable.  Without one, take the event back:
++       * poll() then continues to wait.
++       */
++
++      if ((fds->revents & POLLIN) != 0 &&
++          (dev->termios.lflag & ICANON) != 0)
++        {
++          if (nxmutex_lock(&dev->recv.lock) >= 0)
++            {
++              if (!uart_rxready(dev))
++                {
++                  fds->revents &= ~POLLIN;
++                }
++
++              nxmutex_unlock(&dev->recv.lock);
++            }
++        }
+     }
+ 
+   return ret;
+@@ -2679,7 +2921,7 @@ int uart_register(FAR const char *path, FAR uart_dev_t *dev)
+        */
+ 
+       uart_termios_init(&dev->termios, ICRNL, OPOST | ONLCR,
+-                        ISIG | ECHO | ICANON);
++                        ISIG | ECHO | ECHOE | ECHOK | ICANON);
+ 
+       /* Clear escape counter */
+ 
+diff --git a/drivers/serial/serial_termios.c b/drivers/serial/serial_termios.c
+index a4924a2c..92b68e57 100644
+--- a/drivers/serial/serial_termios.c
++++ b/drivers/serial/serial_termios.c
+@@ -26,13 +26,97 @@
+ 
+ #include <nuttx/config.h>
+ 
++#include <ctype.h>
+ #include <signal.h>
+ #include <string.h>
+ #include <sys/param.h>
+ #include <unistd.h>
+ 
++#include <nuttx/ascii.h>
+ #include <nuttx/serial/serial.h>
+ 
++/****************************************************************************
++ * Private Functions
++ ****************************************************************************/
++
++/****************************************************************************
++ * Name: uart_canon_echoed
++ *
++ * Description:
++ *   Return true if this next character of the line is echoed, and count the
++ *   columns of the terminal that the line uses.  Control characters and
++ *   escape sequences, such as the ones of the arrow keys, are not echoed:
++ *   check UART_ESCAPE_* in serial.c.  A character of several bytes in UTF-8
++ *   uses one column.
++ *
++ ****************************************************************************/
++
++static bool uart_canon_echoed(FAR struct uart_canon_s *canon,
++                              unsigned char ch, FAR int *columns)
++{
++  if (ch == ASCII_ESC ||
++      (canon->escape == ASCII_ESC &&
++       (ch == ASCII_LBRACKET || ch == ASCII_O)))
++    {
++      canon->escape = ch;
++      return false;
++    }
++
++  if (canon->escape == ASCII_LBRACKET || canon->escape == ASCII_O)
++    {
++      /* The final byte ends the sequence */
++
++      if (canon->escape == ASCII_O || (ch >= 0x40 && ch <= 0x7e))
++        {
++          canon->escape = 0;
++        }
++
++      return false;
++    }
++
++  canon->escape = 0;
++  if (iscntrl(ch))
++    {
++      return false;
++    }
++
++  if (canon->nbytes > 0 && (ch & 0xc0) == 0x80)
++    {
++      canon->nbytes--;
++    }
++  else
++    {
++      canon->nbytes = ch >= 0xf0 ? 3 : ch >= 0xe0 ? 2 : ch >= 0xc0;
++      (*columns)++;
++    }
++
++  return true;
++}
++
++/****************************************************************************
++ * Name: uart_canon_columns
++ *
++ * Description:
++ *   Return how many columns of the terminal the echo of the line uses.  Only
++ *   ERASE and KILL need this.
++ *
++ ****************************************************************************/
++
++static int uart_canon_columns(FAR struct uart_canon_s *canon)
++{
++  int columns = 0;
++  size_t i;
++
++  canon->escape = 0;
++  canon->nbytes = 0;
++  for (i = 0; i < canon->len; i++)
++    {
++      uart_canon_echoed(canon, canon->buf[i], &columns);
++    }
++
++  return columns;
++}
++
+ /****************************************************************************
+  * Public Functions
+  ****************************************************************************/
+@@ -55,6 +139,9 @@ void uart_termios_getattr(FAR const struct uart_termios_s *tc,
+ #ifdef CONFIG_TTY_SIGTSTP
+   termiosp->c_cc[VSUSP] = tc->vsusp;
+ #endif
++  termiosp->c_cc[VERASE] = tc->verase;
++  termiosp->c_cc[VKILL]  = tc->vkill;
++  termiosp->c_cc[VEOF]   = tc->veof;
+ #ifdef CONFIG_SERIAL_TERMIOS
+   termiosp->c_cc[VMIN]  = tc->vmin;
+   termiosp->c_cc[VTIME] = tc->vtime;
+@@ -75,6 +162,9 @@ void uart_termios_setattr(FAR struct uart_termios_s *tc,
+ #ifdef CONFIG_TTY_SIGTSTP
+   tc->vsusp = termiosp->c_cc[VSUSP];
+ #endif
++  tc->verase = termiosp->c_cc[VERASE];
++  tc->vkill  = termiosp->c_cc[VKILL];
++  tc->veof   = termiosp->c_cc[VEOF];
+ #ifdef CONFIG_SERIAL_TERMIOS
+   tc->vmin  = termiosp->c_cc[VMIN];
+   tc->vtime = termiosp->c_cc[VTIME];
+@@ -251,3 +341,87 @@ uart_termios_isig_find(FAR const struct uart_termios_s *tc,
+ 
+   return special;
+ }
++
++int uart_canon_put(FAR struct uart_canon_s *canon,
++                   FAR const struct uart_termios_s *tc, char ch)
++{
++  int columns = 0;
++
++  if (canon->done || !uart_termios_in_char(tc, &ch))
++    {
++      return 0;
++    }
++
++  if (tc->verase != _POSIX_VDISABLE &&
++      (ch == (char)tc->verase ||
++       ((ch == ASCII_BS || ch == ASCII_DEL) &&
++        (tc->verase == ASCII_BS || tc->verase == ASCII_DEL))))
++    {
++      size_t first = canon->len;
++
++      columns = uart_canon_columns(canon);
++
++      /* In UTF-8, the other bytes of a character come after its first one */
++
++      while (first > 0 && (canon->buf[first - 1] & 0xc0) == 0x80)
++        {
++          first--;
++        }
++
++      if (first == 0 || (canon->buf[first - 1] & 0xc0) != 0xc0)
++        {
++          first = canon->len;
++        }
++
++      canon->len = first > 0 ? first - 1 : 0;
++      columns    = uart_canon_columns(canon) - columns;
++      return (tc->lflag & ECHO) != 0 && (tc->lflag & ECHOE) != 0 ?
++             columns : 0;
++    }
++
++  if (tc->vkill != _POSIX_VDISABLE && ch == (char)tc->vkill)
++    {
++      columns = uart_canon_columns(canon);
++      uart_canon_reset(canon);
++      return (tc->lflag & ECHO) != 0 && (tc->lflag & ECHOK) != 0 ?
++             -columns : 0;
++    }
++
++  if (tc->veof != _POSIX_VDISABLE && ch == (char)tc->veof)
++    {
++      /* The reader already has the line that this EOF completes */
++
++      canon->done = !canon->more;
++      canon->more = false;
++      return 0;
++    }
++
++  canon->buf[canon->len++] = ch;
++  canon->more = ch != '\n' && canon->len == MAX_CANON;
++  canon->done = ch == '\n' || canon->more;
++  if (ch == '\n')
++    {
++      return (tc->lflag & (ECHO | ECHONL)) != 0 ? ch : 0;
++    }
++
++  return uart_canon_echoed(canon, ch, &columns) &&
++         (tc->lflag & ECHO) != 0 ? (unsigned char)ch : 0;
++}
++
++size_t uart_canon_get(FAR struct uart_canon_s *canon, FAR struct uio *uio,
++                      size_t offset, size_t len)
++{
++  len = MIN(len, canon->len);
++  uio_copyfrom(uio, offset, canon->buf, len);
++
++  canon->len -= len;
++  memmove(canon->buf, &canon->buf[len], canon->len);
++  if (canon->len == 0)
++    {
++      canon->done   = false;
++      canon->escape = 0;
++      canon->nbytes = 0;
++    }
++
++  return len;
++}
+diff --git a/include/nuttx/serial/serial.h b/include/nuttx/serial/serial.h
+index 3b979c7d..9d80eeb8 100644
+--- a/include/nuttx/serial/serial.h
++++ b/include/nuttx/serial/serial.h
+@@ -33,9 +33,12 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include <errno.h>
++#include <limits.h>
+ #include <termios.h>
+ 
++#include <nuttx/ascii.h>
+ #include <nuttx/fs/fs.h>
++#include <nuttx/fs/uio.h>
+ #include <nuttx/semaphore.h>
+ #include <nuttx/spinlock.h>
+ #include <nuttx/power/pm.h>
+@@ -326,12 +329,31 @@ struct uart_termios_s
+ #ifdef CONFIG_TTY_SIGTSTP
+   cc_t     vsusp;                    /* c_cc[VSUSP] */
+ #endif
++  cc_t     verase;                   /* c_cc[VERASE] */
++  cc_t     vkill;                    /* c_cc[VKILL] */
++  cc_t     veof;                     /* c_cc[VEOF] */
+ #ifdef CONFIG_SERIAL_TERMIOS
+   cc_t     vmin;                     /* c_cc[VMIN] */
+   cc_t     vtime;                    /* c_cc[VTIME] */
+ #endif
+ };
+ 
++/* The line that is being typed in canonical mode (ICANON).  It is here until
++ * a read has taken all of it.
++ */
++
++struct uart_canon_s
++{
++  uint16_t len;                      /* Characters that were not read yet */
++  bool     done;                     /* Complete: NL, EOF or no space left */
++  bool     more;                     /* The line before had no space left:
++                                      * this one is the rest of it
++                                      */
++  uint8_t  escape;                   /* In an escape sequence: ESC, [ or O */
++  uint8_t  nbytes;                   /* Bytes that the last character needs */
++  char     buf[MAX_CANON];
++};
++
+ /* This is the device structure used by the driver.  The caller of
+  * uart_register() must allocate and initialize this structure.  The
+  * calling logic need only set all fields to zero except:
+@@ -374,6 +396,12 @@ struct uart_dev_s
+ 
+   struct uart_termios_s termios;
+ 
++  /* The line in canonical mode, or NULL until the first read needs it.
++   * Protected by recv.lock.
++   */
++
++  FAR struct uart_canon_s *canon;
++
+   /* Terminal window size (TIOCGWINSZ, TIOCSWINSZ) */
+ 
+ #ifdef CONFIG_SERIAL_WINSIZE
+@@ -440,8 +468,8 @@ typedef struct uart_dev_s uart_dev_t;
+  *
+  * Description:
+  *   Initialize all fields of the state: the given iflag, oflag and lflag,
+- *   the INTR and SUSP characters of the configuration, and VMIN 1 and
+- *   VTIME 0.
++ *   the INTR and SUSP characters of the configuration, the usual ERASE,
++ *   KILL and EOF characters, and VMIN 1 and VTIME 0.
+  *
+  ****************************************************************************/
+ 
+@@ -458,12 +486,35 @@ uart_termios_init(FAR struct uart_termios_s *tc, tcflag_t iflag,
+ #ifdef CONFIG_TTY_SIGTSTP
+   tc->vsusp = CONFIG_TTY_SIGTSTP_CHAR;
+ #endif
++  tc->verase = ASCII_DEL;
++  tc->vkill  = ASCII_NAK;
++  tc->veof   = ASCII_EOT;
+ #ifdef CONFIG_SERIAL_TERMIOS
+   tc->vmin  = 1;
+   tc->vtime = 0;
+ #endif
+ }
+ 
++/****************************************************************************
++ * Name: uart_canon_reset
++ *
++ * Description:
++ *   Forget the line.  canon can be NULL.
++ *
++ ****************************************************************************/
++
++static inline_function void uart_canon_reset(FAR struct uart_canon_s *canon)
++{
++  if (canon != NULL)
++    {
++      canon->len    = 0;
++      canon->done   = false;
++      canon->more   = false;
++      canon->escape = 0;
++      canon->nbytes = 0;
++    }
++}
++
+ /****************************************************************************
+  * Name: uart_termios_in_char
+  *
+@@ -762,10 +813,10 @@ int uart_gdbstub_register(FAR uart_dev_t *dev, FAR const char *path);
+  * Name: uart_termios_getattr / uart_termios_setattr
+  *
+  * Description:
+- *   Copy c_iflag/c_oflag/c_lflag and the INTR and SUSP characters between
+- *   the state and a termios.  getattr sets the other entries of c_cc to
+- *   _POSIX_VDISABLE and c_cc[VMIN] to 1; the caller adds the ones that it
+- *   acts on.
++ *   Copy c_iflag/c_oflag/c_lflag and the INTR, SUSP, ERASE, KILL and EOF
++ *   characters between the state and a termios.  getattr sets the other
++ *   entries of c_cc to _POSIX_VDISABLE and c_cc[VMIN] to 1; the caller adds
++ *   the ones that it acts on.
+  *
+  ****************************************************************************/
+ 
+@@ -814,6 +865,45 @@ FAR const char *
+ uart_termios_isig_find(FAR const struct uart_termios_s *tc,
+                        FAR const char *src, size_t len, FAR int *signo);
+ 
++/****************************************************************************
++ * Name: uart_canon_put
++ *
++ * Description:
++ *   Canonical mode: apply input processing to a character, and then add it
++ *   to the line, or edit the line with it.  A complete line does not change:
++ *   the character is lost, so do not take it from the input before.
++ *
++ *   ERASE removes the last character, which can have several bytes in UTF-8.
++ *   While ERASE is BS or DEL, both of them do this, because terminals send
++ *   one or the other for the same key.  KILL removes the whole line.  NL and
++ *   EOF complete the line, and EOF is not a part of it.  A line of MAX_CANON
++ *   characters is complete too, and the next one is the rest of it: an EOF
++ *   at its start is not the end of the input.
++ *
++ * Returned Value:
++ *   What the driver has to echo: a character (NL as '\n'), a negated number
++ *   of columns to erase before the cursor, or 0.
++ *
++ ****************************************************************************/
++
++int uart_canon_put(FAR struct uart_canon_s *canon,
++                   FAR const struct uart_termios_s *tc, char ch);
++
++/****************************************************************************
++ * Name: uart_canon_get
++ *
++ * Description:
++ *   Copy up to len characters of the line to uio, after the first 'offset'
++ *   bytes of it.  When nothing of it is left, the next line can begin.
++ *
++ * Returned Value:
++ *   The number of characters, which is 0 at the end of the input.
++ *
++ ****************************************************************************/
++
++size_t uart_canon_get(FAR struct uart_canon_s *canon, FAR struct uio *uio,
++                      size_t offset, size_t len);
++
+ #if defined(__cplusplus)
+ }
+ #endif
+-- 
+2.98.0
+
+From ed941c820968ee4a950502a7dd9cb6902a9ea92f Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 03:14:13 +0100
+Subject: [PATCH 6/6] drivers/serial/pty: add the canonical mode
+
+ICANON was set by default in the slave, but had no effect: a program got
+each character at once, and ERASE, KILL and EOF were normal characters. So
+Ctrl-D in an SSH session did not end the input of a program.
+
+Use the same code for the line as the serial driver. The slave then behaves
+like a serial console. When the master is closed, a line that is not
+complete can still be read, and then the end of the file.
+
+Several threads can read and poll the same slave. The characters go from the
+pipe into the line with the lock held, and a read waits without having taken
+one, so the characters stay in their order. A read also continues if the
+poll() of another thread has completed the line. So it does not wait in the
+pipe: the master wakes one read, and each read wakes the next one.
+
+The echo is written in pieces of up to 64 characters, and not one character
+after the other. An SSH server sends a packet for each piece. With one
+packet for each character, a paste of 3000 characters over SSH always
+stopped on a Pico Plus 2 W with Wi-Fi (8 of 8 runs). With the echo in pieces
+it does not.
+
+poll() takes characters too, but it cannot wait for space for their echo.
+What has no space is kept, and the next read or poll() writes it.
+
+The mode without ICANON does not change.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ drivers/serial/pty.c | 622 ++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 612 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/serial/pty.c b/drivers/serial/pty.c
+index 7b5d626e..be7e320d 100644
+--- a/drivers/serial/pty.c
++++ b/drivers/serial/pty.c
+@@ -47,6 +47,7 @@
+ #include <nuttx/sched.h>
+ #include <nuttx/semaphore.h>
+ #include <nuttx/fs/fs.h>
++#include <nuttx/fs/uio.h>
+ #include <nuttx/serial/pty.h>
+ #include <nuttx/serial/serial.h>
+ #include <nuttx/signal.h>
+@@ -77,16 +78,33 @@
+ #  define CONFIG_DEV_PTY_NPOLLWAITERS 2
+ #endif
+ 
++/* How much of the echo in canonical mode is written at once, and how much of
++ * it can wait while the terminal is full
++ */
++
++#define PTY_ECHO_SIZE     64
++#define PTY_ECHO_MAXLATER 4096
++
+ /****************************************************************************
+  * Private Types
+  ****************************************************************************/
+ 
+ struct pty_poll_s
+ {
++  FAR struct pollfd_s *fds;
+   FAR void *src;
+   FAR void *sink;
+ };
+ 
++/* What to echo: this text, and then how many columns to erase */
++
++struct pty_echo_s
++{
++  size_t len;
++  int erase;
++  char text[PTY_ECHO_SIZE];
++};
++
+ /* This device structure describes on memory of the PTY device pair */
+ 
+ struct pty_devpair_s;
+@@ -104,6 +122,22 @@ struct pty_dev_s
+   pid_t pd_pid;                 /* Thread PID to receive signals (-1 if none) */
+ #endif
+   struct uart_termios_s pd_termios;
++
++  /* Only for the slave in canonical mode: the line, which is NULL until the
++   * first read needs it and is protected by pp_lock, and the semaphore where
++   * a read waits for more input.
++   */
++
++  FAR struct uart_canon_s *pd_canon;
++  sem_t pd_rxsem;
++
++  /* The echo that had no space in a poll() or without waiting.  The next
++   * read or poll() writes it.
++   */
++
++  FAR char *pd_later;
++  size_t pd_nlater;
++
+   struct pty_poll_s pd_poll[CONFIG_DEV_PTY_NPOLLWAITERS];
+ };
+ 
+@@ -131,13 +165,13 @@ struct pty_devpair_s
+  ****************************************************************************/
+ 
+ static void    pty_closepipes(FAR struct pty_devpair_s *devpair);
++static void    pty_canon_drop(FAR struct pty_dev_s *dev);
+ static void    pty_destroy(FAR struct pty_devpair_s *devpair,
+                            FAR struct pty_dev_s *unlinked);
+ static int     pty_pipe(FAR struct pty_devpair_s *devpair);
+ static int     pty_open(FAR struct file *filep);
+ static int     pty_close(FAR struct file *filep);
+-static ssize_t pty_read(FAR struct file *filep, FAR char *buffer,
+-                        size_t buflen);
++static ssize_t pty_readv(FAR struct file *filep, FAR struct uio *uio);
+ static ssize_t pty_write(FAR struct file *filep, FAR const char *buffer,
+                          size_t buflen);
+ static int     pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg);
+@@ -155,13 +189,13 @@ static const struct file_operations g_pty_fops =
+ {
+   pty_open,      /* open */
+   pty_close,     /* close */
+-  pty_read,      /* read */
++  NULL,          /* read */
+   pty_write,     /* write */
+   NULL,          /* seek */
+   pty_ioctl,     /* ioctl */
+   NULL,          /* truncate */
+   pty_poll,      /* poll */
+-  NULL,          /* readv */
++  pty_readv,     /* readv */
+   NULL           /* writev */
+ #ifdef CONFIG_FS_FILEMAP
+   , NULL         /* mmap */
+@@ -263,6 +297,9 @@ static void pty_destroy(FAR struct pty_devpair_s *devpair,
+ 
+   nxmutex_destroy(&devpair->pp_lock);
+   nxsem_destroy(&devpair->pp_slavesem);
++  nxsem_destroy(&devpair->pp_slave.pd_rxsem);
++  kmm_free(devpair->pp_slave.pd_canon);
++  kmm_free(devpair->pp_slave.pd_later);
+   kmm_free(devpair);
+ }
+ 
+@@ -447,6 +484,28 @@ static int pty_open(FAR struct file *filep)
+   return ret;
+ }
+ 
++/****************************************************************************
++ * Name: pty_rxwakeup
++ *
++ * Description:
++ *   Wake a read of the slave that waits in canonical mode, or leave one
++ *   count for a read that is about to wait.  This is for one read only, so
++ *   each of them wakes the next one before it returns: there can be another
++ *   line, or the end of the input, for it.
++ *
++ ****************************************************************************/
++
++static void pty_rxwakeup(FAR struct pty_devpair_s *devpair)
++{
++  FAR sem_t *sem = &devpair->pp_slave.pd_rxsem;
++  int sval;
++
++  if (nxsem_get_value(sem, &sval) >= 0 && sval <= 0)
++    {
++      nxsem_post(sem);
++    }
++}
++
+ /****************************************************************************
+  * Name: pty_close
+  ****************************************************************************/
+@@ -497,6 +556,13 @@ static int pty_close(FAR struct file *filep)
+ 
+       file_close(&dev->pd_src);
+       file_close(&dev->pd_sink);
++
++      if (dev->pd_master)
++        {
++          /* This is the end of the input */
++
++          pty_rxwakeup(devpair);
++        }
+     }
+ 
+   /* Is this the last open reference?  If so, was the driver previously
+@@ -516,13 +582,16 @@ static int pty_close(FAR struct file *filep)
+     {
+       /* Otherwise just decrement the open count.  A pair that stays after
+        * its last close (BSD) makes new pipes at its next open: close the
+-       * ends that a side that was not opened still holds.
++       * ends that a side that was not opened still holds.  The next
++       * session must not get the input of this one.
+        */
+ 
+       devpair->pp_nopen--;
+       if (devpair->pp_nopen == 0)
+         {
+           pty_closepipes(devpair);
++          uart_canon_reset(devpair->pp_slave.pd_canon);
++          pty_canon_drop(&devpair->pp_slave);
+         }
+     }
+ 
+@@ -553,6 +622,21 @@ static void pty_pipe_end(FAR struct file *end, FAR const struct file *shared,
+                   (filep->f_oflags & O_NONBLOCK);
+ }
+ 
++/****************************************************************************
++ * Name: pty_canon_drop
++ *
++ * Description:
++ *   Forget the echo that waits for space.  The caller holds pp_lock.
++ *
++ ****************************************************************************/
++
++static void pty_canon_drop(FAR struct pty_dev_s *dev)
++{
++  kmm_free(dev->pd_later);
++  dev->pd_later  = NULL;
++  dev->pd_nlater = 0;
++}
++
+ /****************************************************************************
+  * Name: pty_flush
+  *
+@@ -580,10 +664,353 @@ static void pty_flush(FAR struct pty_devpair_s *devpair)
+     {
+     }
+ 
++  uart_canon_reset(devpair->pp_slave.pd_canon);
++  pty_canon_drop(&devpair->pp_slave);
+   nxmutex_unlock(&devpair->pp_lock);
+ }
+ #endif
+ 
++/****************************************************************************
++ * Name: pty_canon_alloc
++ *
++ * Description:
++ *   Get the memory for the line, if the device does not have it yet.  The
++ *   caller holds pp_lock.
++ *
++ ****************************************************************************/
++
++static int pty_canon_alloc(FAR struct pty_dev_s *dev)
++{
++  if (dev->pd_canon == NULL)
++    {
++      dev->pd_canon = kmm_zalloc(sizeof(struct uart_canon_s));
++    }
++
++  return dev->pd_canon != NULL ? OK : -ENOMEM;
++}
++
++/****************************************************************************
++ * Name: pty_canon_take
++ *
++ * Description:
++ *   Put what was typed into the line, until the line is complete or nothing
++ *   is left.  This also ends when 'echo' is full or after an ERASE or KILL.
++ *   It does not wait.  The caller holds pp_lock.
++ *
++ * Returned Value:
++ *   1 if it has taken something, 0 if the master is closed, or a negated
++ *   errno value: -EAGAIN if nothing is there.
++ *
++ ****************************************************************************/
++
++static int pty_canon_take(FAR struct pty_dev_s *dev,
++                          FAR struct pty_echo_s *echo)
++{
++  struct file src = dev->pd_src;
++  ssize_t ret = 1;
++  int taken = 0;
++  int ch;
++  char c;
++
++  src.f_oflags |= O_NONBLOCK;
++  echo->len     = 0;
++  echo->erase   = 0;
++
++  while (!dev->pd_canon->done && echo->erase == 0 &&
++         echo->len < sizeof(echo->text))
++    {
++      ret = file_read(&src, &c, 1);
++      if (ret <= 0)
++        {
++          break;
++        }
++
++      taken = 1;
++      ch    = uart_canon_put(dev->pd_canon, &dev->pd_termios, c);
++      if (ch > 0)
++        {
++          echo->text[echo->len++] = ch;
++        }
++      else
++        {
++          echo->erase = -ch;
++        }
++    }
++
++  return taken ? 1 : ret;
++}
++
++/****************************************************************************
++ * Name: pty_canon_echo
++ *
++ * Description:
++ *   Write the echo in as few pieces as possible.  Each piece wakes the
++ *   master, and a network server sends a packet for it.
++ *
++ ****************************************************************************/
++
++static void pty_canon_echo(FAR struct file *filep,
++                           FAR const struct pty_echo_s *echo)
++{
++  int i;
++
++  if (echo->len > 0)
++    {
++      pty_write(filep, echo->text, echo->len);
++    }
++
++  for (i = 0; i < echo->erase; i++)
++    {
++      pty_write(filep, "\b \b", 3);
++    }
++}
++
++/****************************************************************************
++ * Name: pty_canon_later
++ *
++ * Description:
++ *   Keep the echo until there is space for it.  If this is too much, or
++ *   without memory, it is lost.  The caller holds pp_lock.
++ *
++ ****************************************************************************/
++
++static void pty_canon_later(FAR struct pty_dev_s *dev,
++                            FAR const struct pty_echo_s *echo)
++{
++  size_t len = echo->len + 3 * echo->erase;
++  FAR char *later;
++  int i;
++
++  if (len == 0 || dev->pd_nlater + len > PTY_ECHO_MAXLATER)
++    {
++      return;
++    }
++
++  later = kmm_realloc(dev->pd_later, dev->pd_nlater + len);
++  if (later == NULL)
++    {
++      return;
++    }
++
++  dev->pd_later = later;
++  later        += dev->pd_nlater;
++  memcpy(later, echo->text, echo->len);
++  later        += echo->len;
++  for (i = 0; i < echo->erase; i++)
++    {
++      memcpy(&later[3 * i], "\b \b", 3);
++    }
++
++  dev->pd_nlater += len;
++}
++
++/****************************************************************************
++ * Name: pty_canon_flush
++ *
++ * Description:
++ *   Write the echo that waits for space, without waiting.  The caller holds
++ *   pp_lock.
++ *
++ ****************************************************************************/
++
++static void pty_canon_flush(FAR struct file *filep,
++                            FAR struct pty_dev_s *dev)
++{
++  struct file file = *filep;
++  ssize_t nwritten;
++
++  if (dev->pd_nlater > 0)
++    {
++      file.f_oflags |= O_NONBLOCK;
++      nwritten = pty_write(&file, dev->pd_later, dev->pd_nlater);
++      if (nwritten == -EAGAIN)
++        {
++          return;
++        }
++
++      if (nwritten >= 0 && nwritten < dev->pd_nlater)
++        {
++          dev->pd_nlater -= nwritten;
++          memmove(dev->pd_later, &dev->pd_later[nwritten], dev->pd_nlater);
++        }
++      else
++        {
++          pty_canon_drop(dev);
++        }
++    }
++}
++
++/****************************************************************************
++ * Name: pty_canon_ready
++ *
++ * Description:
++ *   Return true if a read from the slave in canonical mode would not wait.
++ *   This takes what was typed until the line is complete.  The caller holds
++ *   pp_lock, so the echo does not wait.  What has no space stays for later.
++ *
++ ****************************************************************************/
++
++static bool pty_canon_ready(FAR struct file *filep,
++                            FAR struct pty_dev_s *dev)
++{
++  struct pty_echo_s echo;
++  int ret = 1;
++
++  if (pty_canon_alloc(dev) < 0)
++    {
++      return true;
++    }
++
++  while (!dev->pd_canon->done && ret > 0)
++    {
++      ret = pty_canon_take(dev, &echo);
++      pty_canon_later(dev, &echo);
++    }
++
++  pty_canon_flush(filep, dev);
++  return dev->pd_canon->done || ret != -EAGAIN;
++}
++
++/****************************************************************************
++ * Name: pty_canon_read
++ *
++ * Description:
++ *   Read from the slave in canonical mode: one line, or the first part of
++ *   it.
++ *
++ *   Other threads can read or poll the slave at the same time.  So take the
++ *   characters and put them into the line with pp_lock held, and wait
++ *   without the lock and without a character.  Another thread can also
++ *   complete the line: then the pipe is empty, but there is something to
++ *   read.  This is why a wait in the pipe is not enough.
++ *
++ * Returned Value:
++ *   The number of bytes, 0 at the end of the input, or a negated errno
++ *   value.  -ERESTART if ICANON was switched off and there is no line: the
++ *   caller has to read without it.
++ *
++ ****************************************************************************/
++
++static ssize_t pty_canon_read(FAR struct file *filep,
++                              FAR struct pty_dev_s *dev,
++                              FAR struct uio *uio)
++{
++  FAR mutex_t *lock = &dev->pd_devpair->pp_lock;
++  struct pty_echo_s echo;
++  FAR char *later;
++  size_t nlater;
++  ssize_t ret;
++
++  for (; ; )
++    {
++      ret = nxmutex_lock(lock);
++      if (ret < 0)
++        {
++          return ret;
++        }
++
++      ret = pty_canon_alloc(dev);
++      if (ret < 0)
++        {
++          nxmutex_unlock(lock);
++          return ret;
++        }
++
++      if ((filep->f_oflags & O_NONBLOCK) != 0 &&
++          (dev->pd_termios.lflag & ICANON) != 0)
++        {
++          /* This takes all of it, without waiting for space for the echo */
++
++          ret = pty_canon_ready(filep, dev) ? 0 : -EAGAIN;
++        }
++      else if (dev->pd_nlater > 0)
++        {
++          later          = dev->pd_later;
++          nlater         = dev->pd_nlater;
++          dev->pd_later  = NULL;
++          dev->pd_nlater = 0;
++          nxmutex_unlock(lock);
++
++          pty_write(filep, later, nlater);
++          kmm_free(later);
++          continue;
++        }
++
++      /* If ICANON was switched off in the meantime, return what is there */
++
++      if (dev->pd_canon->done || (dev->pd_termios.lflag & ICANON) == 0)
++        {
++          ret = -ERESTART;
++          if (dev->pd_canon->done || dev->pd_canon->len > 0)
++            {
++              ret = uart_canon_get(dev->pd_canon, uio, 0, uio->uio_resid);
++            }
++
++          pty_rxwakeup(dev->pd_devpair);
++          nxmutex_unlock(lock);
++          return ret;
++        }
++
++      echo.len   = 0;
++      echo.erase = 0;
++      if ((filep->f_oflags & O_NONBLOCK) == 0)
++        {
++          ret = pty_canon_take(dev, &echo);
++        }
++
++      if (ret == 0)
++        {
++          /* The master is closed.  The last line can be incomplete. */
++
++          dev->pd_canon->done = true;
++        }
++
++      nxmutex_unlock(lock);
++
++      if (ret == -EAGAIN && (filep->f_oflags & O_NONBLOCK) == 0)
++        {
++          ret = nxsem_wait(&dev->pd_rxsem);
++        }
++
++      if (ret < 0)
++        {
++          return ret;
++        }
++
++      pty_canon_echo(filep, &echo);
++    }
++}
++
++/****************************************************************************
++ * Name: pty_canon_off
++ *
++ * Description:
++ *   ICANON of the slave was switched off: what was typed until now can be
++ *   read.  The caller holds pp_lock.
++ *
++ ****************************************************************************/
++
++static void pty_canon_off(FAR struct pty_dev_s *dev)
++{
++  FAR struct pollfd_s *fds;
++  int i;
++
++  if (dev->pd_canon != NULL)
++    {
++      dev->pd_canon->more = false;
++      for (i = 0; i < CONFIG_DEV_PTY_NPOLLWAITERS; i++)
++        {
++          fds = dev->pd_poll[i].fds;
++          if (fds != NULL && dev->pd_canon->len > 0)
++            {
++              poll_notify(&fds, 1, POLLIN);
++            }
++        }
++
++      pty_rxwakeup(dev->pd_devpair);
++    }
++}
++
+ /****************************************************************************
+  * Name: pty_read
+  ****************************************************************************/
+@@ -736,6 +1163,126 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
+   return ntotal;
+ }
+ 
++/****************************************************************************
++ * Name: pty_readv
++ ****************************************************************************/
++
++static ssize_t pty_readv(FAR struct file *filep, FAR struct uio *uio)
++{
++  FAR struct pty_dev_s *dev = filep->f_inode->i_private;
++  ssize_t ntotal = 0;
++  ssize_t nread = 0;
++  int i;
++
++  if (!dev->pd_master)
++    {
++      if ((dev->pd_termios.lflag & ICANON) != 0)
++        {
++          ntotal = pty_canon_read(filep, dev, uio);
++          if (ntotal != -ERESTART)
++            {
++              goto out;
++            }
++
++          ntotal = 0;
++        }
++
++      if (dev->pd_canon != NULL)
++        {
++          /* What was typed before ICANON was switched off, but not an EOF */
++
++          ntotal = nxmutex_lock(&dev->pd_devpair->pp_lock);
++          if (ntotal >= 0)
++            {
++              ntotal = uart_canon_get(dev->pd_canon, uio, 0,
++                                      uio->uio_resid);
++              nxmutex_unlock(&dev->pd_devpair->pp_lock);
++            }
++
++          if (ntotal != 0)
++            {
++              goto out;
++            }
++        }
++    }
++
++  /* A short read or an error ends it */
++
++  for (i = 0; i < uio->uio_iovcnt; i++)
++    {
++      FAR const struct iovec *iov = &uio->uio_iov[i];
++
++      if (iov->iov_len > 0)
++        {
++          nread = pty_read(filep, iov->iov_base, iov->iov_len);
++          if (nread < 0)
++            {
++              ntotal = ntotal > 0 ? ntotal : nread;
++              break;
++            }
++
++          ntotal += nread;
++          if (nread < iov->iov_len)
++            {
++              break;
++            }
++        }
++    }
++
++out:
++  if (ntotal > 0)
++    {
++      uio_advance(uio, ntotal);
++    }
++
++  return ntotal;
++}
++
++/****************************************************************************
++ * Name: pty_sink_write
++ *
++ * Description:
++ *   Write to the sink pipe.  The master also wakes the reads of the slave in
++ *   canonical mode, which do not wait in the pipe: each time that something
++ *   new is in the pipe, and always before it waits for space.
++ *
++ ****************************************************************************/
++
++static ssize_t pty_sink_write(FAR struct pty_dev_s *dev,
++                              FAR struct file *sink,
++                              FAR const char *buffer, size_t len)
++{
++  struct file nonblock;
++  size_t ntotal = 0;
++  ssize_t ret;
++
++  if (!dev->pd_master)
++    {
++      return file_write(sink, buffer, len);
++    }
++
++  nonblock           = *sink;
++  nonblock.f_oflags |= O_NONBLOCK;
++  while (ntotal < len)
++    {
++      ret = file_write(&nonblock, &buffer[ntotal], len - ntotal);
++      if (ret == -EAGAIN && (sink->f_oflags & O_NONBLOCK) == 0)
++        {
++          ret = file_write(sink, &buffer[ntotal], 1);
++        }
++
++      if (ret < 0)
++        {
++          return ntotal > 0 ? ntotal : ret;
++        }
++
++      ntotal += ret;
++      pty_rxwakeup(dev->pd_devpair);
++    }
++
++  return ntotal;
++}
++
+ /****************************************************************************
+  * Name: pty_write
+  ****************************************************************************/
+@@ -844,7 +1391,7 @@ static ssize_t pty_write(FAR struct file *filep,
+           nbulk = special != NULL ? special - &buffer[ntotal] : len - ntotal;
+           if (nbulk > 0)
+             {
+-              nwritten = file_write(&sink, &buffer[ntotal], nbulk);
++              nwritten = pty_sink_write(dev, &sink, &buffer[ntotal], nbulk);
+               if (nwritten < 0)
+                 {
+                   ntotal = ntotal ? ntotal : nwritten;
+@@ -894,6 +1441,11 @@ static ssize_t pty_write(FAR struct file *filep,
+               break;
+             }
+ 
++          if (dev->pd_master)
++            {
++              pty_rxwakeup(dev->pd_devpair);
++            }
++
+           /* Update the count of bytes transferred */
+ 
+           ntotal++;
+@@ -905,7 +1457,7 @@ static ssize_t pty_write(FAR struct file *filep,
+        * will block until all 'len' bytes have been written to the pipe.
+        */
+ 
+-      ntotal = file_write(&sink, buffer, len);
++      ntotal = pty_sink_write(dev, &sink, buffer, len);
+     }
+ 
+   /* The master is closed: POSIX wants EIO after a hang-up, not EPIPE */
+@@ -1038,6 +1590,7 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+       case TCSETS:
+         {
+           FAR struct termios *termiosp = (FAR struct termios *)arg;
++          tcflag_t lflag = devpair->pp_slave.pd_termios.lflag;
+ 
+           if (!termiosp)
+             {
+@@ -1050,17 +1603,42 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+            */
+ 
+           uart_termios_setattr(&devpair->pp_slave.pd_termios, termiosp);
++          if ((lflag & ~termiosp->c_lflag & ICANON) != 0)
++            {
++              if (!dev->pd_master)
++                {
++                  pty_canon_flush(filep, dev);
++                }
++
++              pty_canon_drop(&devpair->pp_slave);
++              pty_canon_off(&devpair->pp_slave);
++            }
++
+           ret = OK;
+         }
+         break;
+ 
+       /* Get the number of bytes that are immediately available for reading
+-       * from the source pipe.
++       * from the source pipe.  In canonical mode, this is what one read can
++       * get: the line, if it is complete.
+        */
+ 
+       case FIONREAD:
+         {
++          if (!dev->pd_master && (dev->pd_termios.lflag & ICANON) != 0)
++            {
++              *(FAR int *)((uintptr_t)arg) =
++                pty_canon_ready(filep, dev) && dev->pd_canon != NULL ?
++                dev->pd_canon->len : 0;
++              ret = OK;
++              break;
++            }
++
+           ret = file_ioctl(&dev->pd_src, cmd, arg);
++          if (ret >= 0 && dev->pd_canon != NULL)
++            {
++              *(FAR int *)((uintptr_t)arg) += dev->pd_canon->len;
++            }
+         }
+         break;
+ 
+@@ -1255,6 +1833,7 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+   FAR struct pty_dev_s *dev;
+   FAR struct pty_devpair_s *devpair;
+   FAR struct pty_poll_s *pollp = NULL;
++  bool canon;
+   int ret;
+   int i;
+ 
+@@ -1295,6 +1874,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+         }
+     }
+ 
++  pollp->fds = NULL;
++
+   /* POLLIN: Data may be read without blocking.  This is also for POLLHUP,
+    * which is reported even if no event is requested.
+    */
+@@ -1308,6 +1889,24 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+ 
+   pollp->src = fds->priv;
+ 
++  /* The pipe notifies POLLIN for each character, but in canonical mode, only
++   * a complete line is readable.  Without one, take the event back at the
++   * end: poll() then continues to wait.  The line can also be complete while
++   * the pipe is empty.
++   */
++
++  canon = !dev->pd_master && (dev->pd_termios.lflag & ICANON) != 0;
++  if (setup && (canon ? pty_canon_ready(filep, dev) :
++                (dev->pd_canon != NULL && dev->pd_canon->len > 0)))
++    {
++      poll_notify(&fds, 1, POLLIN);
++    }
++  else if (!setup && canon && (fds->revents & POLLIN) != 0 &&
++           !pty_canon_ready(filep, dev))
++    {
++      fds->revents &= ~POLLIN;
++    }
++
+   /* POLLOUT: Normal data may be written without blocking. */
+ 
+   if ((fds->events & POLLOUT) != 0)
+@@ -1331,7 +1930,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+ 
+   if (setup)
+     {
+-      fds->priv = pollp;
++      fds->priv  = pollp;
++      pollp->fds = fds;
+     }
+ 
+ errout:
+@@ -1422,6 +2022,7 @@ int pty_register2(int minor, bool susv1)
+   /* Initialize semaphores & mutex */
+ 
+   nxsem_init(&devpair->pp_slavesem, 0, 0);
++  nxsem_init(&devpair->pp_slave.pd_rxsem, 0, 0);
+   nxmutex_init(&devpair->pp_lock);
+ 
+   /* Map CR -> NL from terminal input (master) with ICRNL of the slave, so
+@@ -1439,7 +2040,7 @@ int pty_register2(int minor, bool susv1)
+   devpair->pp_slave.pd_devpair  = devpair;
+   uart_termios_init(&devpair->pp_master.pd_termios, 0, OPOST, 0);
+   uart_termios_init(&devpair->pp_slave.pd_termios, ICRNL, OPOST | ONLCR,
+-                    ECHO | ICANON | ISIG);
++                    ECHO | ECHOE | ECHOK | ICANON | ISIG);
+ #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
+   /* Initialize  of the task that will receive SIGINT signals. */
+ 
+@@ -1499,6 +2100,7 @@ errout_with_master:
+ errout_with_devpair:
+   nxmutex_destroy(&devpair->pp_lock);
+   nxsem_destroy(&devpair->pp_slavesem);
++  nxsem_destroy(&devpair->pp_slave.pd_rxsem);
+   kmm_free(devpair);
+   return ret;
+ }
+-- 
+2.98.0
+

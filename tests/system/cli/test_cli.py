@@ -6746,19 +6746,7 @@ class Input(TestCase):
                     terminal.start_command(command)
                     terminal.expect("ready\n")
                     terminal.type("helo\x7flo\r")
-                    # On NuttX, Backspace only deletes in the console. With SSH, it is a key like all the others.
-                    deletes = target.has_terminal_end or terminal is first
-                    line = "hello\n" if deletes else "helo\x7flo\n"
-                    terminal.expect(line)
-                    if not target.has_terminal_end:
-                        # Ctrl-D is a key like all the others. Only the answer shows it, and not the echo.
-                        terminal.type("wor\x04\r")
-                        terminal.expect("wor\x04\n")
-                        terminal.type(CTRL_C)
-                        self.assertFalse(terminal.finish_command()[1])
-                        self.assertEqual(f"ready\n{line}wor\x04\n",
-                                         self.ok("ocre logs c", terminal))
-                        continue
+                    terminal.expect("hello\n")
                     # In a line, it only sends what is already there. At the start of a line, it is the end.
                     terminal.type("wor\x04")
                     terminal.expect("wor" * (1 + target.has_echo))
@@ -6788,14 +6776,8 @@ class Input(TestCase):
                 # Before this, the other terminal does not find the container
                 terminal.expect("ready\n")
                 self.paste(lines, terminal, other, "ready\n")
-                if target.has_terminal_end:
-                    terminal.type("\x04")
-                else:
-                    # Only Ctrl-C ends it, so first wait until it has read everything
-                    self.wait_for_log("c", f"ready\n{lines}", other)
-                    terminal.type(CTRL_C)
-                self.assertEqual(target.has_terminal_end,
-                                 terminal.finish_command()[1])
+                terminal.type("\x04")
+                self.assertTrue(terminal.finish_command()[1])
                 self.assertEqual(f"ready\n{lines}",
                                  self.ok("ocre logs c", terminal))
             self.ok("ocre rm c")
@@ -6989,15 +6971,13 @@ class Pipes(TestCase):
 
     def test_input_from_the_terminal(self):
         # The same container again gets a new input, and nothing of the last one
-        first.start_command(
-            f"ocre run -n c cli {'cat' if target.has_terminal_end else 'line'}")
+        first.start_command("ocre run -n c cli cat")
         for text in ("one", "two"):
             first.wait(0.5)
             first.type(f"{text}\r")
             # What the user types, and the answer
             first.expect(f"{text}\n" * (1 + target.has_echo))
-            if target.has_terminal_end:
-                first.type("\x04")
+            first.type("\x04")
             self.assertTrue(first.finish_command()[1])
             self.assertEqual(f"{text}\n", self.ok("ocre logs c"))
             if text == "one":
