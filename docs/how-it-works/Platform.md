@@ -217,3 +217,27 @@ For the options of an application, check [Configuration for Zephyr](../building/
 **Working directory.** Zephyr has no locks for files. There is only one program, so `lock.c` keeps a list of the directories that are in use. It compares them without `.`, `..` and repeated `/`: Zephyr has no links and no current directory, so this finds a directory under any of its names. Only on FAT, a name with other capital letters is not found.
 
 **Options.** They are in `zephyr/Kconfig`. [Building for Zephyr](../building/Zephyr.md#kconfig) has more about it.
+
+## Options of NuttX and Zephyr
+
+Each of them has its own file with the options, because they depend on other options of the system and enable others. But an option that is in both files is the same for the user: the type, the title, the default, the range and the help text. The same is for what it does.
+
+So if you add or change one, do it in both files. In the help text, a paragraph that is only for one system begins with "On NuttX, " or "On Zephyr, ":
+
+```text
+Each of them needs a thread, but only until the address is known.
+
+On NuttX, the stack of this thread has PTHREAD_STACK_DEFAULT bytes.
+```
+
+This test compares the files, and CI runs it too:
+
+```sh
+python3 tests/kconfig/test_kconfig.py
+```
+
+It also fails if only one of the systems has an option. If there is a good reason for a difference, add it to the lists at the beginning of the test. It is not a reason that nobody has done it for the other system yet.
+
+Each option also needs a help text, and the code has to use it. The test does not compare what an option depends on and what it enables, because this is different in each system. So check it yourself.
+
+On Linux, the options are in `src/platform/posix/include/ocre/platform/config.h`. They are not for the user, so the test does not look at them.

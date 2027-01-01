@@ -60,6 +60,9 @@ jobs:
       - name: Test the scripts for the SBOM
         run: python3 tests/sbom/test_sbom.py
 
+      - name: Compare the options for NuttX and Zephyr
+        run: python3 tests/kconfig/test_kconfig.py
+
       - name: Test the scripts for a release
         run: python3 tests/release/test_release.py
 

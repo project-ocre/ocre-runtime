@@ -70,8 +70,8 @@ config OCRE_IMAGE_GZIP
 	bool "Images that are compressed with gzip"
 	default y
 	---help---
-		This needs about 4 KB of flash, and 41 KB of the heap while an image
-		is loaded. Without it, such an image is refused.
+		This needs 4 to 5 KB of flash, and 41 KB of memory while an image is
+		loaded. Without it, such an image is refused.
 
 config OCRE_DOWNLOAD_HTTPS
 	bool "Downloads with https"
@@ -81,11 +81,15 @@ config OCRE_DOWNLOAD_HTTPS
 	depends on MBEDTLS_X509_CRT_PARSE_C && MBEDTLS_PEM_PARSE_C && MBEDTLS_PSA_CRYPTO_C
 	depends on DEV_URANDOM_ARCH || DEV_URANDOM_RANDOM_POOL || OCRE_TLS_TEST_RANDOM
 	---help---
-		"ocre load" also accepts https. The certificate of the server is
-		always verified, so set OCRE_HTTPS_CA_FILES.
+		"ocre pull" and "ocre load" also accept https. The certificate of
+		each server is always verified, also after a redirection, so it
+		needs the certificates of the authorities that you trust. Set
+		OCRE_HTTPS_CA_FILES in the build.
 
-		TLS is not secure if somebody can predict the random numbers. So this
-		needs a source of them in the hardware, or the entropy pool.
+		TLS is not secure if somebody can predict the random numbers. So
+		this needs a source of them in the hardware.
+
+		On NuttX, the entropy pool is accepted too.
 
 config OCRE_HTTPS_CA_FILES
 	string "Files with the trusted certificates"
@@ -111,8 +115,8 @@ config OCRE_SIGNATURE_P384
 		signatures, and does not keep them for "ocre save".
 
 		Mbed TLS checks them. So this is the default if the firmware already
-		uses it for https or the remote control, or if it needs signed images.
-		In the other ones, it is much larger.
+		uses it for https or the remote control, or if it needs signed
+		images. In the other ones, it is much larger.
 
 config OCRE_SIGNATURE_P521
 	bool "Signatures of the type ECDSA P-521"
@@ -145,12 +149,13 @@ config OCRE_TRUST_FILES
 		More keys can be in the directory "trust" of the working directory.
 
 config OCRE_TLS_TEST_RANDOM
-	bool "Allow https with random numbers that can be predicted"
+	bool "Allow TLS with random numbers that can be predicted, only in a simulator"
 	default n
 	depends on ARCH_SIM && DEV_URANDOM
 	---help---
-		The simulator has no source of random numbers, so https is not
-		secure there. This allows it anyway. It does not exist for a device.
+		TLS is not secure without a source of random numbers in the
+		hardware. This allows it for a simulator, which has none. It does
+		not exist for a device.
 
 config OCRE_CONTAINER_STACK_SIZE
 	int "Stack size of a container"
@@ -167,9 +172,9 @@ config OCRE_INTERPRETER_STACK_SIZE
 	range 1024 1048576
 	---help---
 		Each thread of a container has a stack of this size for the calls
-		and the variables of its functions, in bytes. If it is too small, the
-		container is aborted with "wasm operand stack overflow". It is a part
-		of the heap while the container runs.
+		and the variables of its functions, in bytes. If it is too small,
+		the container is aborted with "wasm operand stack overflow". It is a
+		part of the memory for the containers while the container runs.
 
 config SYSTEM_OCRE_DAEMON
 	bool "ocred, the daemon"
@@ -203,8 +208,9 @@ config OCRE_MAX_COMMANDS
 	default 8
 	range 2 64
 	---help---
-		Including the ones that wait for a container. Each one sends requests
-		to ocred, one after the other.
+		Including the ones that wait for a container.
+
+		On NuttX, each one sends requests to ocred, one after the other.
 
 config OCRE_COMMAND_STACK_SIZE
 	int "Stack size of a request"
@@ -215,14 +221,16 @@ config OCRE_COMMAND_STACK_SIZE
 		stays for the next command.
 
 config OCRE_START_DELAY
-	int "Seconds before the containers start"
+	int "Seconds before the containers start after a reset"
 	default 5
 	range 0 3600
 	depends on OCRE_KEEP_CONTAINERS
 	---help---
-		After the start of ocred. If a container resets the device each time
-		that it runs, the user has this time to remove it with "ocre rm".
-		With 0, the containers start immediately.
+		If a container resets the device each time that it runs, the user
+		has this time to remove it with "ocre rm". With 0, the containers
+		start immediately.
+
+		On NuttX, the time begins when ocred starts.
 
 config OCRE_REMOTE_WITHOUT_KEY
 	bool "Allow the remote control without a key"
@@ -230,7 +238,9 @@ config OCRE_REMOTE_WITHOUT_KEY
 	depends on NET_TCP
 	---help---
 		Only for tests. There is no encryption, and everybody who can reach
-		the device controls it. Then OCRE_REMOTE does not need Mbed TLS.
+		the device controls it.
+
+		On NuttX, OCRE_REMOTE then does not need Mbed TLS.
 
 config OCRE_REMOTE
 	bool "Remote control"
@@ -246,11 +256,13 @@ config OCRE_REMOTE
 	select MBEDTLS_THREADING_C if !OCRE_REMOTE_WITHOUT_KEY
 	select MBEDTLS_THREADING_PTHREAD if !OCRE_REMOTE_WITHOUT_KEY
 	---help---
-		ocred also listens on a TCP port, so that the "ocre" command of a
-		computer can control the containers of this device, with the options
-		-H and -K. The connection is encrypted, and needs a key.
+		The firmware also listens on a TCP port, so that the "ocre" command
+		of a computer can control the containers of this device, with the
+		options -H and -K. The connection is encrypted, and needs a key. It
+		only listens if the file with the keys is there when the device
+		starts.
 
-		ocred only listens if the file with the keys is there.
+		On NuttX, ocred does this.
 
 if OCRE_REMOTE
 
@@ -258,7 +270,8 @@ config OCRE_REMOTE_ADDRESS
 	string "Address"
 	default "tcp://0.0.0.0:7376"
 	---help---
-		Where ocred listens. 0.0.0.0 is for all the networks of the device.
+		Where the firmware listens. 0.0.0.0 is for all the networks of the
+		device.
 
 config OCRE_REMOTE_KEY_FILE
 	string "File with the keys"
@@ -308,6 +321,9 @@ config SYSTEM_OCRE_STACKSIZE
 	default 4096 if DEFAULT_TASK_STACKSIZE < 4096
 	default DEFAULT_TASK_STACKSIZE
 	depends on SYSTEM_OCRE_CLI
+	---help---
+		Each ocre command that runs has its own stack. The work is done by
+		ocred, which has another one.
 
 config SYSTEM_OCRE_HEAPSIZE
 	int "Heap size of the ocre command"
@@ -329,7 +345,7 @@ endif # SYSTEM_OCRE_DAEMON
 comment "Features of the containers"
 
 config OCRE_FILESYSTEM
-	bool "Files"
+	bool "Files for the containers"
 	default y
 	---help---
 		Give a root directory to the containers with the filesystem
@@ -344,30 +360,34 @@ config OCRE_KEEP_CONTAINERS
 		Save the containers in the working directory, except for the ones
 		that remove themselves. ocre_create_context() loads them again, and
 		ocre_context_start_at_boot() starts the ones with a restart policy
-		that were running. ocred does both.
+		that were running.
 
-		The flash is only written when a container is created or removed, and
-		when a container with the restart policy "always" or "unless-stopped"
-		is started or stopped by the user. It is not written when a container
-		exits or starts again by itself.
+		The flash is only written when a container is created or removed,
+		and when a container with the restart policy "always" or
+		"unless-stopped" is started or stopped by the user. It is not
+		written when a container exits or starts again by itself.
 
 		The environment variables of the containers are also saved, and they
 		are not encrypted.
 
+		On NuttX, ocred does both.
+
 config OCRE_NETWORKING
-	bool "Network"
+	bool "Network for the containers"
 	default y if NET_IPv4 && NET_TCP
 	depends on NET_IPv4
 	select NET_TCP_WRITE_BUFFERS if NET_TCP && !NET_TCP_NO_STACK
 	select NET_SOLINGER if NET_TCP && !NET_TCP_NO_STACK
 	---help---
-		Allow the containers with the networking capability to use sockets.
+		Let the containers with the networking capability use the functions
+		for sockets. They only allow IPv4 addresses. The virtual files for
+		the network do not need this, but the driver 'net'.
 
-		The runtime engine sets SO_LINGER before it calls bind(), so a
-		server needs NET_SOLINGER.
+		On NuttX, the runtime engine sets SO_LINGER before it calls bind(),
+		so a server needs NET_SOLINGER.
 
 config OCRE_SHARED_HEAP
-	bool "Shared memory"
+	bool "Shared memory for the containers"
 	default n
 	---help---
 		Memory that is common to the containers with the ocre:shared_heap
@@ -382,7 +402,7 @@ config OCRE_SHARED_HEAP_BUF_SIZE
 		of its containers uses it.
 
 config OCRE_VFS
-	bool "Virtual files"
+	bool "Virtual files for the containers"
 	default y
 	select EVENT_FD
 	---help---
@@ -396,7 +416,7 @@ config OCRE_VFS_MAX_FILES
 	default 16
 	range 1 1024
 	---help---
-		Each open file needs memory of the system, which all the containers
+		Each open file needs memory of the device, which all the containers
 		share. Without a limit, a single container could use all of it. This
 		option does not use memory by itself: only a file that is open does.
 		How much this is depends on the driver.
@@ -415,13 +435,13 @@ config OCRE_VFS_RANDOM
 	bool "Driver 'random'"
 	default y
 	---help---
-		A file with random numbers, for keys and everything else that
-		nobody may predict.
-
-		This needs DEV_RANDOM, DEV_URANDOM_ARCH, or
-		DEV_URANDOM_RANDOM_POOL with BOARD_INITRNGSEED. Without them, the
-		driver only works with its option "nowait", and the numbers can be
+		A file with random numbers, for keys and everything else that nobody
+		may predict. Without a source of them in the hardware, the driver
+		only works with its option "nowait", and the numbers can be
 		predicted.
+
+		On NuttX, this needs DEV_RANDOM, DEV_URANDOM_ARCH, or
+		DEV_URANDOM_RANDOM_POOL with BOARD_INITRNGSEED.
 
 config OCRE_VFS_RANDOM_TEST
 	bool "Driver 'random' for tests, with numbers that can be predicted"
@@ -453,8 +473,10 @@ config OCRE_VFS_TCP_CLIENT
 	select NET_BINDTODEVICE if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
-		A file which is a connection to a server. To use names, it needs
-		NETDB_DNSCLIENT.
+		A file which is a connection to a server. It enables
+		NET_TCP_KEEPALIVE, to notice when a server has disappeared.
+
+		On NuttX, it needs NETDB_DNSCLIENT to use names.
 
 config OCRE_VFS_TCP_SERVER
 	bool "Driver 'tcp_server'"
@@ -465,6 +487,8 @@ config OCRE_VFS_TCP_SERVER
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	---help---
 		A file which is a server: accept() gives a new file for each client.
+		It enables NET_TCP_KEEPALIVE, to notice when a client has
+		disappeared.
 
 config OCRE_VFS_NET
 	bool "Driver 'net'"
@@ -476,8 +500,9 @@ config OCRE_VFS_NET
 	---help---
 		A directory for the whole network: connections to every server,
 		servers on every port, and the addresses of names. The containers
-		with the networking capability get it in /net. To use names, it
-		needs NETDB_DNSCLIENT.
+		with the networking capability get it in /net.
+
+		On NuttX, it needs NETDB_DNSCLIENT to use names.
 
 config OCRE_VFS_NET_UDP
 	bool "UDP in the driver 'net'"
@@ -487,13 +512,15 @@ config OCRE_VFS_NET_UDP
 	---help---
 		Datagrams to every address, and from everybody.
 
-		Ocre waits for a socket with one thread and looks at it with
-		another one, so NET_UDP_NPOLLWAITERS has to be at least 2.
-
 		It is not enabled by default. If a container does not read its
 		datagrams, they use the network buffers of the device. One file can
-		take all of them, or at most a half with nuttx-udp-unread.patch of
-		Ocre, but many files only leave a few. And NuttX can wait up to
+		take all of them. Then nothing else can use the network, for example
+		the other containers and the shell over the network.
+
+		On NuttX, Ocre waits for a socket with one thread and looks at it
+		with another one, so NET_UDP_NPOLLWAITERS has to be at least 2. With
+		nuttx-udp-unread.patch of Ocre, one file takes at most a half of the
+		buffers, but many files only leave a few. And NuttX can wait up to
 		some seconds for the address of a device that does not answer, also
 		if the program does not want to wait. The container cannot be
 		stopped then.
@@ -507,9 +534,11 @@ config OCRE_VFS_NET_SOCKETS
 	---help---
 		How many connections, servers and sockets for UDP of the same option
 		-D can be open at the same time. If there are more, open() and
-		accept() fail with EMFILE. Each one needs a connection of
-		NET_TCP_PREALLOC_CONNS or NET_UDP_PREALLOC_CONNS, which all the
-		containers and programs share.
+		accept() fail with EMFILE. Each one needs a socket of the device,
+		which all the containers and the rest of the firmware share.
+
+		On NuttX, it is a connection of NET_TCP_PREALLOC_CONNS or
+		NET_UDP_PREALLOC_CONNS.
 
 config OCRE_VFS_NET_LOOKUPS
 	int "Names that each virtual file for the network looks up at once"
@@ -518,10 +547,10 @@ config OCRE_VFS_NET_LOOKUPS
 	---help---
 		How many names of servers the same option -D can look up at the same
 		time. With one, a name that no DNS server answers stops the others
-		for some seconds.
+		for some seconds. Each of them needs a thread, but only until the
+		address is known.
 
-		Each of them needs a thread with a stack of PTHREAD_STACK_DEFAULT,
-		but only until the address is known.
+		On NuttX, the stack of this thread has PTHREAD_STACK_DEFAULT bytes.
 
 config OCRE_VFS_TCP_QUEUE
 	int "Clients that can wait for each server"
@@ -529,7 +558,7 @@ config OCRE_VFS_TCP_QUEUE
 	range 1 128
 	---help---
 		Clients that are connected before the container calls accept(). Each
-		one already needs a connection, which does not count for
+		one already needs a socket, which does not count for
 		OCRE_VFS_NET_SOCKETS. If there are more, the system of the client
 		tries again.
 
@@ -540,8 +569,9 @@ config OCRE_VFS_BIND
 	default y
 	depends on OCRE_FILESYSTEM
 	---help---
-		A file, a directory or a character device of NuttX, which can be
-		read-only.
+		A file or a directory of the device, which can be read-only.
+
+		On NuttX, it can also be a character device.
 
 config OCRE_VFS_GPIO
 	bool "Driver 'gpio'"
@@ -549,11 +579,13 @@ config OCRE_VFS_GPIO
 	depends on DEV_GPIO
 	depends on DEV_GPIO_NPOLLWAITERS != 0
 	---help---
-		A directory which is a pin of the board: a device in /dev that was
-		registered with gpio_pin_register() or gpio_pin_register_byname().
+		A directory which is a pin of the board. Its files are the level and
+		the changes.
 
-		To wait for changes of a pin, DEV_GPIO_NPOLLWAITERS has to be at
-		least the number of files that wait for it, plus one.
+		On NuttX, the pin is a device in /dev that was registered with
+		gpio_pin_register() or gpio_pin_register_byname(). To wait for
+		changes of a pin, DEV_GPIO_NPOLLWAITERS has to be at least the
+		number of files that wait for it, plus one.
 
 config OCRE_VFS_MMIO
 	bool "Driver 'mmio'"
@@ -573,6 +605,9 @@ config OCRE_VFS_MMIO_START
 	hex "First address that can be used"
 	default 0x40000000 if ARCH_ARMV6M || ARCH_ARMV7M || ARCH_ARMV8M
 	default 0x0
+	---help---
+		The containers can only use the registers between this address and
+		OCRE_VFS_MMIO_END.
 
 config OCRE_VFS_MMIO_END
 	hex "Last address that can be used"
@@ -597,7 +632,8 @@ config OCRE_VFS_MESSAGES_SIZE
 	default 1024
 	range 1 65535
 	---help---
-		In bytes. With the default, this is the same as on Linux.
+		In bytes. The messages are in the heap until all the readers have
+		them. With the default, this is the same as on Linux.
 
 config OCRE_VFS_MESSAGES_QUEUE
 	int "Number of messages that can wait for each reader"
@@ -629,10 +665,10 @@ config OCRE_VFS_STREAM_SIZE
 	default 1024
 	range 1 65535
 	---help---
-		For 'stream' and 'pipe', in bytes. Each connection has two of them,
-		one for each direction. This is also the maximum size of a packet,
-		with the option "packet". With the default, packets are the same as
-		on Linux.
+		For 'stream' and 'pipe', in bytes. Each connection has two of them
+		in the heap, one for each direction. This is also the maximum size
+		of a packet, with the option "packet". With the default, packets are
+		the same as on Linux.
 
 # It has a value also without the driver, because both drivers are in the same files
 
@@ -649,9 +685,13 @@ endif # OCRE_VFS_STREAM || OCRE_VFS_PIPE
 endif # OCRE_VFS
 
 config OCRE_WAMR_AOT
-	bool "Programs compiled ahead of time"
+	bool "Programs that were compiled ahead of time"
 	default n
 	select ARCH_USE_TEXT_HEAP if ARCH_HAVE_TEXT_HEAP
+	---help---
+		Images whose program was compiled ahead of time for this processor.
+		They are faster, and their programs have no limits, so only run the
+		ones that you trust.
 
 comment "Messages and logs"
 
@@ -661,8 +701,8 @@ config OCRE_CONTAINER_LOG_SIZE
 	range 0 1048576
 	---help---
 		How many bytes of the output of each container to keep in RAM, for
-		ocre_container_logs() and ocre_container_attach(). When it is full,
-		the oldest output is dropped.
+		"ocre logs", ocre_container_logs() and ocre_container_attach(). When
+		it is full, the oldest output is dropped.
 
 		A detached container then only writes to its log. The others also
 		write to the console.
@@ -692,10 +732,14 @@ config OCRE_LOG_LEVEL_DEFAULT
 	int "Messages that are shown"
 	default 2
 	range 0 4
+	---help---
+		The same numbers as for OCRE_LOG_LEVEL
 
 config OCRE_WAMR_LOG_LEVEL
-	int "Messages of WAMR"
+	int "Messages of the runtime engine"
 	default 2
 	range 0 4
+	---help---
+		0: fatal errors, 1: errors, 2: warnings, 3: debug, 4: everything
 
 endif # SYSTEM_OCRE

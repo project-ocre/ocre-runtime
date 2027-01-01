@@ -23,10 +23,11 @@ config OCRE
 if OCRE
 
 config OCRE_DEFAULT_WORKING_DIRECTORY
-    string "Default OCRE working directory"
+    string "Default working directory"
     default "/lfs/ocre"
     help
-        Default working directory for OCRE.
+        Where the images, and the files of the containers are stored. The parent
+        directory must exist, and the file system must have directories.
 
 # WAMR uses one eventfd for each container thread that is blocked, to be able to kill it
 
@@ -134,6 +135,8 @@ comment "Storage partition"
 config OCRE_STORAGE_PARTITION
     bool "Enable building of storage partition binary"
     default $(dt_nodelabel_exists,storage_partition)
+    help
+        Make a file with the content of the storage partition, such as the images of the containers.
 
 if OCRE_STORAGE_PARTITION
 
@@ -180,37 +183,39 @@ config OCRE_INTERPRETER_STACK_SIZE
     help
         Each thread of a container has a stack of this size for the calls and
         the variables of its functions, in bytes. If it is too small, the
-        container is aborted with "wasm operand stack overflow". It is a part
-        of the memory for the containers while the container runs.
+        container is aborted with "wasm operand stack overflow". It is a part of
+        the memory for the containers while the container runs.
 
 config OCRE_WAMR_AOT
-    bool "Enable AOT execution"
+    bool "Programs that were compiled ahead of time"
     default n
     depends on !SOC_SERIES_ESP32S3
     help
-        Enable execution of ahead of time compiled code.
+        Images whose program was compiled ahead of time for this processor. They
+        are faster, and their programs have no limits, so only run the ones that
+        you trust.
 
-        The code is in the memory of the containers. The ESP32-S3 cannot
-        execute anything at the addresses that this memory has there.
+        On Zephyr, the code is in the memory of the containers. The ESP32-S3
+        cannot execute anything at the addresses that this memory has there.
 
 comment "Container features"
 
 config OCRE_NETWORKING
-    bool "Enable container networking support"
+    bool "Network for the containers"
     default n
     depends on NET_IPV4 || NET_IPV6
     select NET_UDP
     select NET_TCP
     select NET_SOCKETS
     help
-        Let the containers use sockets and the virtual files for the network. The functions for
-        sockets only allow IPv4 addresses. The virtual files can also use IPv6, if it is enabled in Zephyr.
+        Let the containers with the networking capability use the functions for sockets. They only allow IPv4
+        addresses. The virtual files for the network do not need this, but the driver 'net'.
 
 config OCRE_FILESYSTEM
-    bool "Enable Container file system support"
+    bool "Files for the containers"
     default n
     help
-      Enable support for containers to access the filesystem
+      Give a root directory to the containers with the filesystem capability.
 
 config OCRE_KEEP_CONTAINERS
     bool "Keep the containers after a reset"
@@ -231,19 +236,20 @@ config OCRE_KEEP_CONTAINERS
         not encrypted.
 
 config OCRE_SHARED_HEAP
-    bool "Enable container shared heap support"
+    bool "Shared memory for the containers"
     default n
     help
-        Enable shared heap support for containers.
+        Memory that is common to the containers with the ocre:shared_heap
+        capability.
 
 if OCRE_SHARED_HEAP
 
 config OCRE_SHARED_HEAP_BUF_SIZE
-    int "Shared heap buffer size in bytes"
+    int "Size of the shared memory"
     default 65536
     help
-      Size of the pre-allocated buffer for the shared heap.
-      This memory is shared between WebAssembly modules.
+      In bytes. Each context of the library has its own, and only if one of its
+      containers uses it.
 
 endif # OCRE_SHARED_HEAP
 
@@ -311,7 +317,7 @@ config OCRE_SIGNATURE_P384
         Without this and OCRE_SIGNATURE_P521, the firmware does not know any signatures, and does not keep them for
         "ocre save".
 
-        Mbed TLS checks them. So this is the default if the firmware already has it for https or the remote control, or
+        Mbed TLS checks them. So this is the default if the firmware already uses it for https or the remote control, or
         if it needs signed images. In the other ones, it is much larger.
 
 config OCRE_SIGNATURE_P521
@@ -344,8 +350,10 @@ config OCRE_IMAGE_GZIP
     bool "Images that are compressed with gzip"
     default y
     help
-        This needs 4 to 5 KB of flash, and 41 KB of the memory for the containers while an image is loaded. Without it,
-        such an image is refused.
+        This needs 4 to 5 KB of flash, and 41 KB of memory while an image is loaded. Without it, such an image is
+        refused.
+
+        On Zephyr, this is the memory for the containers.
 
 config OCRE_DOWNLOAD
     bool "Enable downloading images"
@@ -359,11 +367,11 @@ config OCRE_DOWNLOAD
         the environment variables http_proxy and https_proxy.
 
 config OCRE_VFS
-    bool "Enable virtual files for containers"
+    bool "Virtual files for the containers"
     default n
     help
-      Enable files that are served by drivers of Ocre. The containers use
-      them like any other file.
+      Files that are served by drivers of Ocre. The containers use them like any
+      other file.
 
 if OCRE_VFS
 
@@ -379,17 +387,17 @@ config ZVFS_OPEN_ADD_SIZE_OCRE_VFS
     default ZVFS_EVENTFD_ADD_SIZE_OCRE_VFS
 
 config OCRE_VFS_MAX_FILES
-    int "Maximum number of open virtual files for each container"
+    int "Open virtual files for each container"
     default 16
     range 1 1024
     help
-      Each open file needs memory of the host, which all the containers
-      share. Without a limit, a single container could use all of it. This
-      option does not use memory by itself: only a file that is open does.
-      How much this is depends on the driver.
+      Each open file needs memory of the device, which all the containers share.
+      Without a limit, a single container could use all of it. This option does
+      not use memory by itself: only a file that is open does. How much this is
+      depends on the driver.
 
-      If a container has this many files open, open() and accept() fail
-      with EMFILE. Each client of a server is also an open file.
+      If a container has this many files open, open() and accept() fail with
+      EMFILE. Each client of a server is also an open file.
 
 # The sockets of the computer, in the simulator, end the program if a thread waits for one that another thread is already
 # waiting for. So there is no thread for them, and the containers look for data every 20 ms.
@@ -410,11 +418,10 @@ config OCRE_VFS_RANDOM
     imply CSPRNG_NEEDED
     help
       A file with random numbers, for keys and everything else that nobody may
-      predict.
+      predict. Without a source of them in the hardware, the driver only works
+      with its option "nowait", and the numbers can be predicted.
 
-      It enables CSPRNG_NEEDED, to use the generator of the hardware. Without
-      one, the driver only works with its option "nowait", and the numbers
-      can be predicted.
+      On Zephyr, it enables CSPRNG_NEEDED, to use the generator of the hardware.
 
 config OCRE_VFS_RANDOM_TEST
     bool "Driver 'random' for tests, with numbers that can be predicted"
@@ -441,43 +448,45 @@ config OCRE_VFS_TIMERFD
 
 config OCRE_VFS_TCP_CLIENT
     bool "Driver 'tcp_client'"
-    default y if NET_TCP
+    default y
     depends on NET_TCP
     select NET_SOCKETS
     imply DNS_RESOLVER
     imply NET_TCP_KEEPALIVE
     help
-      A file which is a connection to a server.
+      A file which is a connection to a server. It enables NET_TCP_KEEPALIVE, to
+      notice when a server has disappeared.
 
-      It enables NET_TCP_KEEPALIVE, to notice when a server has disappeared.
-      This can be disabled.
+      On Zephyr, NET_TCP_KEEPALIVE can be disabled.
 
 config OCRE_VFS_TCP_SERVER
     bool "Driver 'tcp_server'"
-    default y if NET_TCP
+    default y
     depends on NET_TCP
     select NET_SOCKETS
     imply NET_TCP_KEEPALIVE
     imply NET_IPV4_MAPPING_TO_IPV6 if NET_IPV4
     help
-      A file which is a server: accept() gives a new file for each client.
+      A file which is a server: accept() gives a new file for each client. It
+      enables NET_TCP_KEEPALIVE, to notice when a client has disappeared.
 
-      It enables NET_TCP_KEEPALIVE, to notice when a client has disappeared,
-      and NET_IPV4_MAPPING_TO_IPV6, so that one server can be reached with
-      IPv4 and IPv6. Both can be disabled.
+      On Zephyr, it also enables NET_IPV4_MAPPING_TO_IPV6, so that one server
+      can be reached with IPv4 and IPv6. Both can be disabled.
 
 config OCRE_VFS_NET
     bool "Driver 'net'"
-    default y if NET_TCP
+    default y
     depends on NET_TCP
     select NET_SOCKETS
     imply DNS_RESOLVER
     imply NET_TCP_KEEPALIVE
     imply NET_IPV4_MAPPING_TO_IPV6 if NET_IPV4
     help
-      A directory for the whole network: connections to every server,
-      servers on every port, and the addresses of names. The containers with
-      the networking capability get it in /net.
+      A directory for the whole network: connections to every server, servers on
+      every port, and the addresses of names. The containers with the networking
+      capability get it in /net.
+
+      On Zephyr, it can also use IPv6, if it is enabled.
 
 config OCRE_VFS_NET_UDP
     bool "UDP in the driver 'net'"
@@ -486,13 +495,14 @@ config OCRE_VFS_NET_UDP
     help
       Datagrams to every address, and from everybody.
 
-      It is not enabled by default. If a container does not read its
-      datagrams, they use the network buffers of the device. Without
-      NET_SOCKETS_DGRAM_RX_SHARE, one file can take all of them. Then
-      nothing else can use the network, for example the other containers and
-      the shell over the network. With this option, which is only in our
-      version of Zephyr, one file takes at most a half, but many of them
-      only leave a few.
+      It is not enabled by default. If a container does not read its datagrams,
+      they use the network buffers of the device. One file can take all of them.
+      Then nothing else can use the network, for example the other containers
+      and the shell over the network.
+
+      On Zephyr, one file takes at most a half of the buffers with
+      NET_SOCKETS_DGRAM_RX_SHARE, which is only in our version of Zephyr. But
+      many files only leave a few.
 
 if OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
@@ -503,37 +513,37 @@ config OCRE_VFS_NET_NO_HALF_CLOSE
     default y
 
 config OCRE_VFS_NET_SOCKETS
-    int "Maximum number of sockets for each virtual file for the network"
+    int "Sockets for each virtual file for the network"
     default 5
     range 1 1024
     help
       How many connections, servers and sockets for UDP of the same option -D
-      can be open at the same time. If there are more, open() and accept()
-      fail with EMFILE.
-      Each one needs a socket of NET_MAX_CONTEXTS and NET_MAX_CONN, which all
-      the containers and the rest of the firmware share.
+      can be open at the same time. If there are more, open() and accept() fail
+      with EMFILE. Each one needs a socket of the device, which all the
+      containers and the rest of the firmware share.
+
+      On Zephyr, it is one of NET_MAX_CONTEXTS and NET_MAX_CONN.
 
 config OCRE_VFS_NET_LOOKUPS
     int "Names that each virtual file for the network looks up at once"
     default 2
     range 1 16
     help
-      How many names of servers the same option -D can look up at the same
-      time. With one, a name that no DNS server answers stops the others for
-      some seconds.
+      How many names of servers the same option -D can look up at the same time.
+      With one, a name that no DNS server answers stops the others for some
+      seconds. Each of them needs a thread, but only until the address is known.
 
-      Each of them needs one thread of POSIX_THREAD_THREADS_MAX, with its
-      stack, and one of DNS_NUM_CONCUR_QUERIES, but only until the address is
-      known.
+      On Zephyr, this thread is one of POSIX_THREAD_THREADS_MAX, with its stack.
+      Each of them also needs one of DNS_NUM_CONCUR_QUERIES.
 
 config OCRE_VFS_TCP_QUEUE
-    int "Number of clients that can wait for each server"
+    int "Clients that can wait for each server"
     default 2
     range 1 128
     help
       Clients that are connected before the container calls accept(). Each one
-      already needs a socket, which does not count for OCRE_VFS_NET_SOCKETS.
-      If there are more, the system of the client tries again.
+      already needs a socket, which does not count for OCRE_VFS_NET_SOCKETS. If
+      there are more, the system of the client tries again.
 
 endif # OCRE_VFS_TCP_CLIENT || OCRE_VFS_TCP_SERVER || OCRE_VFS_NET
 
@@ -542,7 +552,7 @@ config OCRE_VFS_BIND
     default y
     depends on OCRE_FILESYSTEM
     help
-      A file or a directory of Zephyr, which can be read-only.
+      A file or a directory of the device, which can be read-only.
 
 config OCRE_VFS_MESSAGES
     bool "Driver 'messages'"
@@ -557,8 +567,8 @@ config OCRE_VFS_MESSAGES_SIZE
     default 1024
     range 1 65535
     help
-      In bytes. The messages are in the heap until all the readers have
-      them. With the default, this is the same as on Linux.
+      In bytes. The messages are in the heap until all the readers have them.
+      With the default, this is the same as on Linux.
 
 config OCRE_VFS_MESSAGES_QUEUE
     int "Number of messages that can wait for each reader"
@@ -590,10 +600,10 @@ config OCRE_VFS_STREAM_SIZE
     default 1024
     range 1 65535
     help
-      For 'stream' and 'pipe', in bytes. Each connection has two of them in
-      the heap, one for each direction. This is also the maximum size of a packet,
-      with the option "packet". With the default, packets are the same as
-      on Linux.
+      For 'stream' and 'pipe', in bytes. Each connection has two of them in the
+      heap, one for each direction. This is also the maximum size of a packet,
+      with the option "packet". With the default, packets are the same as on
+      Linux.
 
 # It has a value also without the driver, because both drivers are in the same files
 
@@ -613,8 +623,10 @@ config OCRE_VFS_GPIO
     depends on GPIO
     select DEVICE_DT_METADATA
     help
-      A directory which is a pin of a GPIO port. Its files are the level
-      and the changes.
+      A directory which is a pin of the board. Its files are the level and the
+      changes.
+
+      On Zephyr, it is a pin of a GPIO port.
 
 config OCRE_VFS_MMIO
     bool "Driver 'mmio'"
@@ -634,6 +646,9 @@ config OCRE_VFS_MMIO_START
     hex "First address that can be used"
     default 0x40000000 if CPU_CORTEX_M
     default 0x0
+    help
+      The containers can only use the registers between this address and
+      OCRE_VFS_MMIO_END.
 
 config OCRE_VFS_MMIO_END
     hex "Last address that can be used"
@@ -666,8 +681,10 @@ config OCRE_MAX_COMMANDS
     default 4
     range 2 32
     help
-        Including the ones that wait for a container, in all the shells. Each one uses 9 file descriptors, and a thread
-        with CONFIG_DYNAMIC_THREAD_STACK_SIZE bytes of stack from the system heap. The thread stays for the next command.
+        Including the ones that wait for a container.
+
+        On Zephyr, this is for all the shells together. Each one uses 9 file descriptors, and a thread with
+        CONFIG_DYNAMIC_THREAD_STACK_SIZE bytes of stack from the system heap. The thread stays for the next command.
 
 # The server waits for all the commands together. The thread for the network waits for its clients in the same way, and
 # each one can need 6 of these.
@@ -697,9 +714,8 @@ config OCRE_REMOTE
     imply NET_TCP_KEEPALIVE
     help
         The firmware also listens on a TCP port, so that the "ocre" command of a computer can control the containers of
-        this device, with the options -H and -K. The connection is encrypted, and needs a key.
-
-        It only listens if the file with the keys is there when the device starts.
+        this device, with the options -H and -K. The connection is encrypted, and needs a key. It only listens if the
+        file with the keys is there when the device starts.
 
 if OCRE_REMOTE
 
@@ -728,7 +744,8 @@ config OCRE_REMOTE_ADDRESS
     string "Address"
     default "tcp://0.0.0.0:7376"
     help
-        Where the firmware listens. 0.0.0.0 is for all the networks of the device.
+        Where the firmware listens. 0.0.0.0 is for all the networks of the
+        device.
 
 config OCRE_REMOTE_KEY_FILE
     string "File with the keys"
@@ -742,11 +759,14 @@ config OCRE_REMOTE_MAX_CLIENTS
     default 2
     range 1 16
     help
-        Including the ones that wait for a container. The others wait until one of them has finished. Each one is also
-        a command of OCRE_MAX_COMMANDS, so with less than this, the shell of the device can always run commands.
+        Including the ones that wait for a container. The others wait until one of them has finished. Each one is also a
+        command of OCRE_MAX_COMMANDS, so with less than this, the shell of the device can always run commands.
 
-        Each one needs up to MBEDTLS_SSL_IN_CONTENT_LEN + MBEDTLS_SSL_OUT_CONTENT_LEN + 20 KB of the C library heap
-        while it is connected, 10 file descriptors, and a socket of NET_MAX_CONTEXTS and NET_MAX_CONN.
+        Each one needs up to MBEDTLS_SSL_IN_CONTENT_LEN + MBEDTLS_SSL_OUT_CONTENT_LEN + 20 KB of memory while it is
+        connected.
+
+        On Zephyr, this memory is the C library heap. Each one also needs 10 file descriptors, and a socket of
+        NET_MAX_CONTEXTS and NET_MAX_CONN.
 
 # Each client has 5 keys in Mbed TLS while it is connected. The others are for a download with https at the same time.
 # Without a free one, the client gets the error "decrypt error".
@@ -774,7 +794,7 @@ endif # OCRE_REMOTE
 endif # OCRE_SHELL
 
 config OCRE_DOWNLOAD_HTTPS
-    bool "Enable https for downloading images"
+    bool "Downloads with https"
     depends on OCRE_DOWNLOAD
     depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
     select NET_SOCKETS
@@ -807,10 +827,15 @@ config OCRE_DOWNLOAD_HTTPS
     select ENTROPY_GENERATOR
     default n
     help
-        Enable "ocre load https://...", with TLS 1.3. The certificate of each server is always verified, also after a
+        "ocre pull" and "ocre load" also accept https. The certificate of each server is always verified, also after a
         redirection, so it needs the certificates of the authorities that you trust. Set OCRE_HTTPS_CA_FILES in the
-        build, or add them in the application. This needs about 115 KB of flash, and up to 46 KB of the C library heap
-        during a download.
+        build.
+
+        TLS is not secure if somebody can predict the random numbers. So this needs a source of them in the hardware.
+
+        On Zephyr, this is TLS 1.3. For a server that only has TLS 1.2, also enable MBEDTLS_SSL_PROTO_TLS1_2 and its
+        algorithms. An application can also add the certificates itself. This needs about 115 KB of flash, and between
+        30 and 60 KB of the C library heap during a download.
 
 if OCRE_DOWNLOAD_HTTPS
 
@@ -858,8 +883,10 @@ config OCRE_TLS_TEST_RANDOM
     depends on FAKE_ENTROPY_NATIVE_SIM || (TEST_RANDOM_GENERATOR && !CSPRNG_ENABLED)
     default n
     help
-        TLS is not secure without a source of random numbers in the hardware, so the build fails if there is none.
-        This allows it for native_sim and QEMU, which have none. It does not exist for the other boards.
+        TLS is not secure without a source of random numbers in the hardware. This allows it for a simulator, which has
+        none. It does not exist for a device.
+
+        On Zephyr, this is for native_sim and QEMU. In the other builds, no source is an error.
 
 comment "Logging"
 
@@ -869,15 +896,16 @@ config OCRE_CONTAINER_LOG_SIZE
     default 0
     range 0 1048576
     help
-        How many bytes of the output of each container to keep in RAM, for "ocre logs" and
-        ocre_container_logs(). When it is full, the oldest output is dropped. The memory comes from the
-        external RAM if there is any, otherwise from the heap. It is taken when the container is started
-        for the first time, and is freed when it is removed.
+        How many bytes of the output of each container to keep in RAM, for "ocre logs", ocre_container_logs() and
+        ocre_container_attach(). When it is full, the oldest output is dropped.
 
         A detached container then only writes to its log. The others also write to the console.
 
-        With 0, there are no logs, and all the containers write directly to the console. They also cannot read
-        what the user types.
+        With 0, there are no logs, and all the containers write directly to the console.
+
+        On Zephyr, the memory comes from the external RAM if there is any, otherwise from the heap. It is taken when the
+        container is started for the first time, and is freed when it is removed. With 0, the containers also cannot
+        read what the user types.
 
 config OCRE_CONTAINER_LOG_IN_RAM
     def_bool OCRE_CONTAINER_LOG_SIZE > 0
@@ -887,15 +915,10 @@ module-str = OCRE
 source "subsys/logging/Kconfig.template.log_config"
 
 config OCRE_WAMR_LOG_LEVEL
-    int "Log level for WAMR"
+    int "Messages of the runtime engine"
     default 2
     range 0 4
     help
-        Set the log level for the WAMR runtime:
-        0: Fatal
-        1: Error
-        2: Warning
-        3: Debug
-        4: Verbose
+        0: fatal errors, 1: errors, 2: warnings, 3: debug, 4: everything
 
 endif # OCRE
