@@ -784,7 +784,12 @@ static void release_addresses(struct addresses *addresses)
 	pthread_mutex_unlock(&shared_lock);
 
 	if (last) {
-		freeaddrinfo(addresses->list);
+		/* Some systems do not accept an empty list here */
+
+		if (addresses->list) {
+			freeaddrinfo(addresses->list);
+		}
+
 		free(addresses);
 	}
 }
