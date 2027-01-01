@@ -20,6 +20,7 @@
 #include <netdb.h>
 #include <unistd.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/net/http/parser_url.h>
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/net/http/client.h>
@@ -27,7 +28,6 @@
 #include <zephyr/sys/util.h>
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
-#include <zephyr/kernel.h>
 #include <zephyr/net/socket.h>
 #include <zephyr/sys/fdtable.h>
 #include <zephyr/net/tls_credentials.h>
@@ -59,6 +59,10 @@
 
 /* The ones of GitHub releases have about 950 characters. Other storage services also have a signature there. */
 #define LOCATION_MAX_LEN		   2048
+
+/* A connection that has ended keeps its place for CONFIG_NET_TCP_TIME_WAIT_DELAY, or longer if the server is slow */
+#define PLACE_TIMEOUT_MS		   5000
+#define PLACE_RETRY_MS			   50
 
 /* No header that is important for us has a longer name */
 #define HEADER_NAME_MAX_LEN		   31
@@ -438,8 +442,11 @@ static int configure_tls(int sock, const char *hostname, uint32_t *problems)
 }
 #endif
 
-/* Returns the socket, or -1 on error */
-static int connect_server(const struct addrinfo *address, const char *hostname, bool https)
+/* What Zephyr returns if CONFIG_NET_MAX_CONTEXTS or CONFIG_NET_MAX_CONN is too small for one more connection */
+#define NO_PLACE ENOENT
+
+/* Returns the socket, or -1 on error. If errno is NO_PLACE then, there is no reason yet. */
+static int try_to_connect(const struct addrinfo *address, const char *hostname, bool https)
 {
 	int protocol = address->ai_protocol;
 
@@ -459,13 +466,20 @@ static int connect_server(const struct addrinfo *address, const char *hostname, 
 
 	int sock = socket(address->ai_family, address->ai_socktype, protocol);
 	if (sock < 0) {
-		fail("Failed to create a socket: %s", strerror(errno));
+		const int error = errno;
+
+		if (error != NO_PLACE) {
+			fail("Failed to create a socket: %s", strerror(error));
+		}
+
+		errno = error;
 		return -1;
 	}
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 	if (https && configure_tls(sock, hostname, &problems)) {
 		close(sock);
+		errno = EINVAL;
 		return -1;
 	}
 #endif
@@ -479,27 +493,52 @@ static int connect_server(const struct addrinfo *address, const char *hostname, 
 
 #ifdef CONFIG_OCRE_DOWNLOAD_HTTPS
 		if (explain_certificate(problems, hostname)) {
+			errno = ECONNABORTED;
 			return -1;
 		}
 
 		if (https && error == ECONNABORTED) {
 			fail(ERROR_TLS, hostname);
+			errno = error;
 			return -1;
 		}
 #endif
 
 		if (error == ETIMEDOUT) {
 			fail(ERROR_TOO_SLOW);
-		} else {
+		} else if (error != NO_PLACE) {
 			fail(ERROR_CONNECT, hostname, strerror(error));
 		}
 
+		errno = error;
 		return -1;
 	}
 
 	/* It does not matter if another address of the server has failed before */
 
 	reason[0] = '\0';
+
+	return sock;
+}
+
+/* Returns the socket, or -1 on error. Each request of a registry has its own connection, so several images one after
+ * the other can need all the places. They are free again after a moment. remaining_ms is how long this can wait, and is
+ * less afterwards.
+ */
+static int connect_server(const struct addrinfo *address, const char *hostname, bool https, int *remaining_ms)
+{
+	int sock;
+
+	while ((sock = try_to_connect(address, hostname, https)) < 0 && errno == NO_PLACE) {
+		if (*remaining_ms <= 0) {
+			fail("All the connections of this firmware are in use. Try again later, or increase "
+			     "CONFIG_NET_MAX_CONTEXTS and CONFIG_NET_MAX_CONN");
+			break;
+		}
+
+		k_msleep(PLACE_RETRY_MS);
+		*remaining_ms -= PLACE_RETRY_MS;
+	}
 
 	return sock;
 }
@@ -584,7 +623,10 @@ static int start_tls(int sock, const char *hostname)
 	tunnel.thread = k_current_get();
 	tunnel.sock = sock;
 
-	const int ret = connect_server(&address, hostname, true);
+	/* The connection to the proxy has a place already, and is gone after the first attempt */
+
+	int remaining_ms = 0;
+	const int ret = connect_server(&address, hostname, true, &remaining_ms);
 
 	if (tunnel.sock >= 0) {
 		/* There was a problem before it was used */
@@ -605,6 +647,7 @@ static int start_tls(int sock, const char *hostname)
 static int connect_name(const char *hostname, const char *port, bool https)
 {
 	static const int families[] = {AF_INET, AF_INET6};
+	int remaining_ms = PLACE_TIMEOUT_MS;
 	int sock = -1;
 	bool found = false;
 
@@ -619,7 +662,7 @@ static int connect_name(const char *hostname, const char *port, bool https)
 		found = true;
 
 		for (const struct addrinfo *address = res; address && sock < 0; address = address->ai_next) {
-			sock = connect_server(address, hostname, https);
+			sock = connect_server(address, hostname, https, &remaining_ms);
 		}
 
 		freeaddrinfo(res);

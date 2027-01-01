@@ -50,6 +50,15 @@ extern int fake_silent_after;
 /** How long each of these waits takes, in seconds */
 extern int fake_delay;
 
+/** How many more sockets cannot be created, because Zephyr has no place for another connection */
+extern int fake_no_place;
+
+/** The name of the server also has an address of the other family */
+extern bool fake_second_address;
+
+/** How long the download has waited for a place, in milliseconds */
+extern int fake_slept;
+
 /** poll() of the download for a server without TLS. The fake HTTP client does not use the socket. */
 int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout);
 

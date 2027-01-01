@@ -135,6 +135,9 @@ class Target:
     #: one that we publish does not have them.
     has_test_options = True
 
+    #: The firmware has the command take_connections, and a fixed number of connections
+    can_take_connections = False
+
     #: It trusts the authorities of a release, and has a network. The test uses a server in the internet for this.
     has_public_server = False
 
@@ -1280,6 +1283,7 @@ class Firmware(Zephyr):
         elif self.part:
             self.ssh_address = address_of_part(self.part)
         self.can_change_name_server = qemu and not published
+        self.can_take_connections = qemu and not published
         self.has_used_memory = not published
         # Check the options of the board in the sample
         self.ssh_port = 2223 if qemu else int(
@@ -1380,6 +1384,7 @@ class Board(Zephyr):
         # Check build.sh
         self.has_udp = not published and address is not None
         self.can_change_name_server = not published and address is not None
+        self.can_take_connections = self.has_udp
         self.has_used_memory = not published
         if self.has_udp:
             self.examples += ("udp",)
@@ -2147,6 +2152,8 @@ class ZephyrBoardRemote(RemoteBoard, Board):
     def __init__(self, serial, address, server, certs, connect, published, ocre, clients):
         Board.__init__(self, serial, address, server,
                        certs, connect, published)
+        # Each command needs one itself
+        self.can_take_connections = False
         self.prepare_board(ocre, clients)
 
     type_keys = ZephyrRemote.type_keys

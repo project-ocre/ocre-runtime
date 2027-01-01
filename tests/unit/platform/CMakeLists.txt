@@ -50,7 +50,9 @@ ocre_add_unit_test(download_zephyr
         OcreCommon
     WRAP
         clock_gettime
+        getaddrinfo
         poll
+        socket
 )
 
 # The same, and also https
@@ -64,6 +66,8 @@ ocre_add_unit_test(download_zephyr_https
         OcreCommon
     WRAP
         clock_gettime
+        getaddrinfo
+        socket
 )
 
 target_compile_definitions(test_download_zephyr_https PRIVATE

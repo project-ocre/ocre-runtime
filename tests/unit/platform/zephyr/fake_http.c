@@ -7,12 +7,15 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <netdb.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/net/http/client.h>
 #include <zephyr/net/http/parser_url.h>
 
@@ -27,6 +30,9 @@ int fake_requests;
 int fake_waits;
 int fake_silent_after;
 int fake_delay;
+int fake_no_place;
+bool fake_second_address;
+int fake_slept;
 
 int __real_clock_gettime(clockid_t clock, struct timespec *now);
 
@@ -54,6 +60,41 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 	fds->revents = silent ? 0 : fds->events;
 
 	return !silent;
+}
+
+int32_t k_msleep(int32_t ms)
+{
+	fake_slept += ms;
+
+	return 0;
+}
+
+int __real_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
+int __wrap_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
+
+int __wrap_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res)
+{
+	struct addrinfo changed = *hints;
+
+	if (fake_second_address) {
+		changed.ai_family = AF_INET;
+	}
+
+	return __real_getaddrinfo(node, service, &changed, res);
+}
+
+int __real_socket(int family, int type, int protocol);
+int __wrap_socket(int family, int type, int protocol);
+
+int __wrap_socket(int family, int type, int protocol)
+{
+	if (fake_no_place) {
+		fake_no_place--;
+		errno = ENOENT;
+		return -1;
+	}
+
+	return __real_socket(family, type, protocol);
 }
 
 void http_parser_url_init(struct http_parser_url *u)
