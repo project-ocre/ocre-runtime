@@ -3313,6 +3313,8 @@ class NuttxDaemon(TestCase):
             "ocre run --rm cli out hello"))
         self.assertEqual("busy\n", self.ok("ocre kill busy"))
         self.assertEqual("137\n", self.ok("ocre wait busy"))
+        # Otherwise, it keeps its place until ocred does not wait for the rest of it anymore
+        self.ok("pkill -9 request")
 
     @needs("has_two_terminals")
     def test_input_after_a_restart(self):
@@ -3495,6 +3497,9 @@ class NuttxDaemon(TestCase):
         # CONFIG_OCRE_START_DELAY
         first.wait(5)
         self.assertEqual({"boot": ("RUNNING", "cli")}, self.containers())
+        self.ok("pkill -9 request")
+        first.wait(0.5)
+        first.synchronize()
 
     @needs("has_test_options")
     def test_client_leaves(self):
