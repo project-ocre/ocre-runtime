@@ -22,6 +22,9 @@
 
 #include "rm_rf.h"
 
+/* How many times in a row somebody else can be faster, before this gives up */
+#define MAX_FASTER 100
+
 /* A container can create a tree that is deeper than the longest path of the system. And some systems can only read a
  * few directories at the same time. So only the root and one directory in it are open, and only one of them is read:
  * what is in this one is moved to the root first.
@@ -32,6 +35,7 @@
 struct removal {
 	int root;
 	unsigned int number; /* For the next name in the root */
+	unsigned int faster; /* How many times in a row somebody else has removed everything first */
 	int error;	     /* The first one, as in errno */
 
 	/* The names of what has to stay in the root, because it could not be removed. Usually, there is nothing. */
@@ -48,6 +52,29 @@ static void set_error(struct removal *removal, int error)
 	if (!removal->error && error != ENOENT) {
 		removal->error = error;
 	}
+}
+
+static bool is_not_empty(int error)
+{
+	return error == ENOTEMPTY || error == EEXIST;
+}
+
+/* Call this after a directory was not empty, and then this number of its entries was removed. Returns true if it makes
+ * sense to try to remove the directory again. The error is the one of the last time. With ENOENT, the directory was
+ * gone, but there is another one with the same name.
+ */
+static bool is_progress(struct removal *removal, size_t count, int error)
+{
+	if (count) {
+		removal->faster = 0;
+		return true;
+	}
+
+	/* Somebody else can remove the same tree at the same time. Then there was something, but it is gone without an
+	 * error. A damaged file system could say this forever.
+	 */
+
+	return (is_not_empty(error) || error == ENOENT) && !removal->error && ++removal->faster < MAX_FASTER;
 }
 
 static bool is_directory(int dir, const char *name)
@@ -104,19 +131,31 @@ static bool move_to_root(struct removal *removal, int dir, const char *name)
 {
 	char new_name[2 * sizeof(removal->number) + 1];
 	struct stat st;
+	int error = 0;
 
-	/* The container can have used the same names */
+	for (int i = 0; i < MAX_FASTER; i++) {
+		/* The container can have used the same names */
 
-	do {
-		snprintf(new_name, sizeof(new_name), "%x", removal->number++);
-	} while (!fstatat(removal->root, new_name, &st, AT_SYMLINK_NOFOLLOW));
+		do {
+			snprintf(new_name, sizeof(new_name), "%x", removal->number++);
+		} while (!fstatat(removal->root, new_name, &st, AT_SYMLINK_NOFOLLOW));
 
-	if (renameat(dir, name, removal->root, new_name)) {
-		set_error(removal, errno);
-		return false;
+		if (!renameat(dir, name, removal->root, new_name)) {
+			return true;
+		}
+
+		error = errno;
+
+		/* Somebody else who removes the same tree uses the same names, and can have taken this one just now */
+
+		if (!is_not_empty(error)) {
+			break;
+		}
 	}
 
-	return true;
+	set_error(removal, error);
+
+	return false;
 }
 
 /* Remove the files of a directory in the root, and move its directories out of it. Returns how many entries are gone.
@@ -159,7 +198,7 @@ static size_t empty_directory(struct removal *removal, const char *name)
 	return count;
 }
 
-/* Returns false if it stays */
+/* Returns false if it stays. If somebody else has removed it, it does not. */
 static bool remove_directory(struct removal *removal, const char *name)
 {
 	/* Some file systems leave out entries while others are removed, so there can be more */
@@ -167,11 +206,19 @@ static bool remove_directory(struct removal *removal, const char *name)
 	while (unlinkat(removal->root, name, AT_REMOVEDIR)) {
 		const int error = errno;
 
-		if (!empty_directory(removal, name)) {
+		/* The name can come back, for another directory. So it must not be one of those that stay. */
+
+		if (error == ENOENT && !is_directory(removal->root, name)) {
+			break;
+		}
+
+		if (!is_progress(removal, empty_directory(removal, name), error)) {
 			set_error(removal, error);
 			return false;
 		}
 	}
+
+	removal->faster = 0;
 
 	return true;
 }
@@ -205,7 +252,13 @@ static char *find_directory(struct removal *removal, size_t *count)
 		} else if (!unlinkat(removal->root, entry, 0)) {
 			(*count)++;
 		} else {
-			set_error(removal, errno);
+			const int error = errno;
+
+			/* If it was gone, a directory can have its name now. Then the next call finds it. */
+
+			if (error != EISDIR && !is_directory(removal->root, entry)) {
+				set_error(removal, error);
+			}
 		}
 
 		free(entry);
@@ -281,7 +334,14 @@ int ocre_util_rm_rf(const char *path)
 	while ((rc = rmdir(path))) {
 		const int error = errno;
 
-		if (!empty_root(&removal, path)) {
+		/* Another process has done it at the same time. Something else can have this name now. */
+
+		if (error == ENOENT) {
+			rc = 0;
+			break;
+		}
+
+		if (!is_progress(&removal, empty_root(&removal, path), error)) {
 			set_error(&removal, error);
 			break;
 		}
@@ -293,7 +353,7 @@ int ocre_util_rm_rf(const char *path)
 
 	free(removal.kept);
 
-	/* Another process can have done it at the same time */
+	/* Or just now */
 
 	if (rc && ocre_platform_lstat(path, &st) && errno == ENOENT) {
 		return 0;

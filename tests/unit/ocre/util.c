@@ -230,6 +230,20 @@ static enum {
 	SWAP_ROOT
 } swap;
 
+/* When somebody else removes "tree/back" first, and then has another directory with this name */
+static enum {
+	BACK_NEVER,
+	BACK_AT_REMOVE,
+	BACK_AT_OPEN,
+	BACK_AT_LOOK,
+	BACK_AS_FILE,
+	BACK_AT_ONCE
+} comes_back;
+
+static bool root_comes_back; /* Somebody else removes the root first, and then has another directory with this name */
+
+static int taken_names; /* How many times somebody else takes the new name of the directory "moved" */
+
 int __real_rmdir(const char *path);
 DIR *__real_fdopendir(int fd);
 int __real_closedir(DIR *dir);
@@ -260,11 +274,26 @@ int __wrap_rmdir(const char *path)
 		TEST_ASSERT_EQUAL_INT(0, symlink("outside", path));
 	}
 
+	if (root_comes_back) {
+		root_comes_back = false;
+		TEST_ASSERT_EQUAL_INT(0, rc);
+		tmp_mkdir("tree");
+		tmp_write("tree/new", "x", 1);
+		errno = ENOENT;
+		return -1;
+	}
+
 	return rc;
 }
 
 DIR *__wrap_fdopendir(int fd)
 {
+	if (comes_back == BACK_AT_OPEN) {
+		comes_back = BACK_NEVER;
+		tmp_mkdir("tree/back");
+		tmp_write("tree/back/file", "x", 1);
+	}
+
 	DIR *dir = __real_fdopendir(fd);
 
 	if (dir && ++open_directories > max_open_directories) {
@@ -287,6 +316,14 @@ int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags)
 
 	if (swap == SWAP_BEFORE_OPEN && !strcmp(name, "a")) {
 		swap_directory();
+	}
+
+	/* It is not there when somebody looks */
+
+	if (comes_back == BACK_AT_LOOK && !strcmp(name, "back")) {
+		comes_back = BACK_AS_FILE;
+		errno = ENOENT;
+		return -1;
 	}
 
 	return rc;
@@ -323,6 +360,42 @@ int __wrap_unlinkat(int dir, const char *name, int flags)
 		return -1;
 	}
 
+	/* The file system is damaged: the name is there, but not the file */
+
+	if (!strcmp(name, "ghost")) {
+		errno = ENOENT;
+		return -1;
+	}
+
+	/* But now it is */
+
+	if (!strcmp(name, "back") && comes_back == BACK_AS_FILE) {
+		TEST_ASSERT_EQUAL_INT(0, flags);
+		comes_back = BACK_NEVER;
+	}
+
+	/* This one was gone, but there is another one that is already empty */
+
+	if (!strcmp(name, "back") && comes_back == BACK_AT_ONCE) {
+		comes_back = BACK_NEVER;
+		errno = ENOENT;
+		return -1;
+	}
+
+	/* Somebody else removes this directory first. Later, its name is there again. */
+
+	if (!strcmp(name, "back") && comes_back == BACK_AT_REMOVE) {
+		const int rc = __real_unlinkat(dir, name, flags);
+
+		if (!rc) {
+			comes_back = BACK_AT_OPEN;
+			errno = ENOENT;
+			return -1;
+		}
+
+		return rc;
+	}
+
 	return __real_unlinkat(dir, name, flags);
 }
 
@@ -331,6 +404,18 @@ int __wrap_renameat(int dir, const char *name, int new_dir, const char *new_name
 	if (fail_remove && !strcmp(name, fail_remove)) {
 		errno = EACCES;
 		return -1;
+	}
+
+	/* Somebody else takes the same name just before */
+
+	if (taken_names && !strcmp(name, "moved")) {
+		char path[64];
+
+		taken_names--;
+		snprintf(path, sizeof(path), "tree/%s", new_name);
+		tmp_mkdir(path);
+		snprintf(path, sizeof(path), "tree/%s/file", new_name);
+		tmp_write(path, "x", 1);
 	}
 
 	return __real_renameat(dir, name, new_dir, new_name);
@@ -343,6 +428,8 @@ static void reset_wrappers(void)
 	open_directories = 0;
 	max_open_directories = 0;
 	swap = SWAP_NEVER;
+	comes_back = BACK_NEVER;
+	taken_names = 0;
 }
 
 static void create_tree(void)
@@ -597,6 +684,103 @@ static void test_rm_rf_with_somebody_else(void)
 	TEST_ASSERT_TRUE(tmp_exists("tree/a"));
 }
 
+/* It removes each file first, but not the directory yet. Everything will be gone, so this is not an error. */
+static void test_rm_rf_with_somebody_faster(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/a");
+	tmp_write("tree/a/gone", "x", 1);
+	tmp_write("tree/gone", "x", 1);
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+/* Both move directories to the root, and give them the same names. So a name that was removed can be there again. */
+static void test_rm_rf_with_name_that_comes_back(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/back");
+	tmp_write("tree/back/file", "x", 1);
+	comes_back = BACK_AT_REMOVE;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(BACK_NEVER, comes_back);
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+static void test_rm_rf_with_name_that_is_a_directory_now(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/back");
+	tmp_write("tree/back/file", "x", 1);
+	comes_back = BACK_AT_LOOK;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(BACK_NEVER, comes_back);
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+static void test_rm_rf_with_name_of_another_directory(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/back");
+	comes_back = BACK_AT_ONCE;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(BACK_NEVER, comes_back);
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+static void test_rm_rf_with_root_that_comes_back(void)
+{
+	tmp_mkdir("tree");
+	root_comes_back = true;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_FALSE(root_comes_back);
+	TEST_ASSERT_TRUE(tmp_exists("tree/new"));
+}
+
+static void test_rm_rf_with_names_that_are_taken(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/a");
+	tmp_mkdir("tree/a/moved");
+	tmp_write("tree/a/moved/file", "x", 1);
+	taken_names = 3;
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(0, taken_names);
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+/* The limit is for one directory, and not for all of them together */
+static void test_rm_rf_with_somebody_faster_in_many_directories(void)
+{
+	char path[64];
+
+	tmp_mkdir("tree");
+
+	for (int i = 0; i < 250; i++) {
+		snprintf(path, sizeof(path), "tree/%d", i);
+		tmp_mkdir(path);
+		snprintf(path, sizeof(path), "tree/%d/gone", i);
+		tmp_write(path, "x", 1);
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+
+static void test_rm_rf_does_not_try_forever(void)
+{
+	tmp_mkdir("tree");
+	tmp_mkdir("tree/a");
+	tmp_write("tree/a/ghost", "x", 1);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_EQUAL_INT(ENOTEMPTY, errno);
+
+	tmp_mkdir("tree2");
+	tmp_write("tree2/ghost", "x", 1);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(tmp_path("tree2")));
+	TEST_ASSERT_EQUAL_INT(ENOTEMPTY, errno);
+}
+
 static void test_rm_rf_without_memory(void)
 {
 	int failures = 0;
@@ -712,6 +896,14 @@ int main(void)
 	RUN_TEST(test_rm_rf_directory_becomes_link);
 	RUN_TEST(test_rm_rf_root_becomes_link);
 	RUN_TEST(test_rm_rf_with_somebody_else);
+	RUN_TEST(test_rm_rf_with_somebody_faster);
+	RUN_TEST(test_rm_rf_with_name_that_comes_back);
+	RUN_TEST(test_rm_rf_with_name_that_is_a_directory_now);
+	RUN_TEST(test_rm_rf_with_name_of_another_directory);
+	RUN_TEST(test_rm_rf_with_root_that_comes_back);
+	RUN_TEST(test_rm_rf_with_names_that_are_taken);
+	RUN_TEST(test_rm_rf_with_somebody_faster_in_many_directories);
+	RUN_TEST(test_rm_rf_does_not_try_forever);
 	RUN_TEST(test_rm_rf_without_memory);
 	RUN_TEST(test_remove_container_directory);
 	RUN_TEST(test_remove_container_directory_with_leftovers);
