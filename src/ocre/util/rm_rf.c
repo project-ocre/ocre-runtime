@@ -176,9 +176,13 @@ static size_t empty_directory(struct removal *removal, const char *name)
 	DIR *stream = open_stream(removal, dir);
 
 	while (stream && (entry = read_entry(removal, stream))) {
+		struct stat st;
+
 		/* An empty directory does not have to be moved */
 
-		if (is_directory(dir, entry)) {
+		if (fstatat(dir, entry, &st, AT_SYMLINK_NOFOLLOW)) {
+			set_error(removal, errno);
+		} else if (S_ISDIR(st.st_mode)) {
 			count += !unlinkat(dir, entry, AT_REMOVEDIR) || move_to_root(removal, dir, entry);
 		} else if (!unlinkat(dir, entry, 0)) {
 			count++;
@@ -245,7 +249,11 @@ static char *find_directory(struct removal *removal, size_t *count)
 	}
 
 	while ((entry = read_entry(removal, stream))) {
-		if (is_directory(removal->root, entry)) {
+		struct stat st;
+
+		if (fstatat(removal->root, entry, &st, AT_SYMLINK_NOFOLLOW)) {
+			set_error(removal, errno);
+		} else if (S_ISDIR(st.st_mode)) {
 			if (!is_kept(removal, entry)) {
 				break;
 			}

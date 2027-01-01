@@ -219,6 +219,7 @@ static void test_create_directory(void)
 
 static int removed_while_open;
 static const char *fail_remove; /* The name of a directory that cannot be removed, or NULL */
+static const char *fail_look;	/* The same, but nobody knows if it is a directory, because there is no memory */
 static int open_directories;
 static int max_open_directories;
 
@@ -235,7 +236,8 @@ static enum {
 	BACK_NEVER,
 	BACK_AT_REMOVE,
 	BACK_AT_OPEN,
-	BACK_AT_LOOK,
+	BACK_AFTER_LOOK,
+	BACK_AFTER_FILE,
 	BACK_AS_FILE,
 	BACK_AT_ONCE
 } comes_back;
@@ -312,6 +314,11 @@ int __wrap_closedir(DIR *dir)
 
 int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags)
 {
+	if (fail_look && !strcmp(name, fail_look)) {
+		errno = ENOMEM;
+		return -1;
+	}
+
 	const int rc = __real_fstatat(dir, name, st, flags);
 
 	if (swap == SWAP_BEFORE_OPEN && !strcmp(name, "a")) {
@@ -320,10 +327,17 @@ int __wrap_fstatat(int dir, const char *name, struct stat *st, int flags)
 
 	/* It is not there when somebody looks */
 
-	if (comes_back == BACK_AT_LOOK && !strcmp(name, "back")) {
-		comes_back = BACK_AS_FILE;
+	if (comes_back == BACK_AFTER_LOOK && !strcmp(name, "back")) {
+		comes_back = BACK_NEVER;
 		errno = ENOENT;
 		return -1;
+	}
+
+	/* Or it is still a file */
+
+	if (comes_back == BACK_AFTER_FILE && !strcmp(name, "back")) {
+		comes_back = BACK_AS_FILE;
+		st->st_mode = S_IFREG | 0644;
 	}
 
 	return rc;
@@ -367,7 +381,7 @@ int __wrap_unlinkat(int dir, const char *name, int flags)
 		return -1;
 	}
 
-	/* But now it is */
+	/* But now it is a directory */
 
 	if (!strcmp(name, "back") && comes_back == BACK_AS_FILE) {
 		TEST_ASSERT_EQUAL_INT(0, flags);
@@ -425,6 +439,7 @@ static void reset_wrappers(void)
 {
 	removed_while_open = 0;
 	fail_remove = NULL;
+	fail_look = NULL;
 	open_directories = 0;
 	max_open_directories = 0;
 	swap = SWAP_NEVER;
@@ -709,13 +724,15 @@ static void test_rm_rf_with_name_that_comes_back(void)
 
 static void test_rm_rf_with_name_that_is_a_directory_now(void)
 {
-	tmp_mkdir("tree");
-	tmp_mkdir("tree/back");
-	tmp_write("tree/back/file", "x", 1);
-	comes_back = BACK_AT_LOOK;
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
-	TEST_ASSERT_EQUAL_INT(BACK_NEVER, comes_back);
-	TEST_ASSERT_FALSE(tmp_exists("tree"));
+	for (int when = BACK_AFTER_LOOK; when <= BACK_AFTER_FILE; when++) {
+		tmp_mkdir("tree");
+		tmp_mkdir("tree/back");
+		tmp_write("tree/back/file", "x", 1);
+		comes_back = when;
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+		TEST_ASSERT_EQUAL_INT(BACK_NEVER, comes_back);
+		TEST_ASSERT_FALSE(tmp_exists("tree"));
+	}
 }
 
 static void test_rm_rf_with_name_of_another_directory(void)
@@ -779,6 +796,28 @@ static void test_rm_rf_does_not_try_forever(void)
 	tmp_write("tree2/ghost", "x", 1);
 	TEST_ASSERT_EQUAL_INT(-1, ocre_util_rm_rf(tmp_path("tree2")));
 	TEST_ASSERT_EQUAL_INT(ENOTEMPTY, errno);
+}
+
+/* On the boards, this function needs memory. Then the reason is not that the directory is not empty. */
+static void test_rm_rf_without_memory_to_look(void)
+{
+	/* In the directory itself, and in one of its directories */
+
+	static const char *const names[] = {"a", "b"};
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		create_tree();
+		fail_look = names[i];
+
+		const int rc = ocre_util_rm_rf(tmp_path("tree"));
+		const int error = errno;
+
+		fail_look = NULL;
+		TEST_ASSERT_EQUAL_INT(-1, rc);
+		TEST_ASSERT_EQUAL_INT_MESSAGE(ENOMEM, error, names[i]);
+		TEST_ASSERT_TRUE(tmp_exists("tree"));
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	}
 }
 
 static void test_rm_rf_without_memory(void)
@@ -904,6 +943,7 @@ int main(void)
 	RUN_TEST(test_rm_rf_with_names_that_are_taken);
 	RUN_TEST(test_rm_rf_with_somebody_faster_in_many_directories);
 	RUN_TEST(test_rm_rf_does_not_try_forever);
+	RUN_TEST(test_rm_rf_without_memory_to_look);
 	RUN_TEST(test_rm_rf_without_memory);
 	RUN_TEST(test_remove_container_directory);
 	RUN_TEST(test_remove_container_directory_with_leftovers);
