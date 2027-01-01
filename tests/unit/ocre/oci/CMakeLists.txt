@@ -14,10 +14,6 @@ target_include_directories(OcreTestOci PUBLIC
     ../../../../src/ocre
 )
 
-target_compile_definitions(OcreTestOci PUBLIC
-    OCRE_TEST_OCI_DATA="${CMAKE_CURRENT_LIST_DIR}/data"
-)
-
 target_link_libraries(OcreTestOci PUBLIC
     OcreOci
     OcreTestLibrary

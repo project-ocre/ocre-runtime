@@ -89,6 +89,14 @@ else
         OCRE_TEST_EXAMPLES="$(cd "$BUILD_DIR/libc_apps/docs_examples" && pwd)"
         export OCRE_TEST_EXAMPLES
     fi
+
+    # The unit tests replace some functions. The makefiles of NuttX only give this variable to the linker.
+    if [ "$SUITE" = unit ]; then
+        IMAGES=
+        OCRE_TEST_ROOT="$(cd "$HERE/../../.." && pwd)"
+        EXTRA_LIBS="$(sed -n 's/^UNIT_TEST_WRAP(\(.*\))$/--wrap=\1/p' "$HERE/../../unit/boards.inc" | tr '\n' ' ')"
+        export OCRE_TEST_ROOT EXTRA_LIBS
+    fi
 fi
 
 [ -z "$OCRE_TEST_COVERAGE" ] || set -- "$@" -c "$HERE/configs/coverage.conf"

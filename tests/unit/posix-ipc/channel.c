@@ -100,14 +100,25 @@ static void send_text(const char *text)
 	TEST_ASSERT_EQUAL_INT(strlen(text), send(peer, text, strlen(text), 0));
 }
 
-/* What the channel has sent */
-static void assert_sent(const char *expected)
+/* There is exactly this text, and nothing after it */
+static void assert_text(int fd, const char *expected)
 {
-	static char text[4 * WINDOW];
-	ssize_t n = recv(peer, text, sizeof(text) - 1, 0);
+	const size_t size = strlen(expected) + 1;
+	char *text = malloc(size + 1);
+
+	TEST_ASSERT_NOT_NULL(text);
+
+	const ssize_t n = read(fd, text, size);
 
 	text[n > 0 ? n : 0] = '\0';
 	TEST_ASSERT_EQUAL_STRING(expected, text);
+	free(text);
+}
+
+/* What the channel has sent */
+static void assert_sent(const char *expected)
+{
+	assert_text(peer, expected);
 }
 
 static void start(bool is_client)
@@ -135,11 +146,7 @@ static void start_after_message(bool is_client)
 
 static void assert_read(int i, const char *expected)
 {
-	static char text[4 * WINDOW];
-	ssize_t n = read(ends[i], text, sizeof(text) - 1);
-
-	text[n > 0 ? n : 0] = '\0';
-	TEST_ASSERT_EQUAL_STRING(expected, text);
+	assert_text(ends[i], expected);
 }
 
 static void assert_error(int error)
@@ -310,12 +317,21 @@ static void test_client_writes_everything(void)
 	size_t len = 0;
 
 	start_after_message(true);
-	TEST_ASSERT_GREATER_THAN_INT(0, fcntl(files[1], F_SETPIPE_SZ, 4096));
+	TEST_ASSERT_NOT_EQUAL_INT(-1, fcntl(files[1], F_SETPIPE_SZ, 4096));
 	memset(block, 'x', sizeof(block));
 
 	for (int i = 0; i < 4; i++) {
 		send_text("data 1 4000\n");
-		TEST_ASSERT_EQUAL_INT(sizeof(block), send(peer, block, sizeof(block), 0));
+
+		/* Not every system has space for all of it in the connection */
+
+		for (size_t sent = 0; sent < sizeof(block);) {
+			const ssize_t n = send(peer, block + sent, sizeof(block) - sent, 0);
+
+			TEST_ASSERT_GREATER_THAN_INT(0, n);
+			sent += n;
+			TEST_ASSERT_EQUAL_INT(0, handle(&channel));
+		}
 	}
 
 	send_text("ocre 1 ok\n\n");
@@ -384,14 +400,17 @@ static void test_daemon_input_closed(void)
 static void test_large_streams(void)
 {
 	static struct ocre_ipc_channel client;
-	static char expected[3 * WINDOW];
-	static char received[sizeof(expected) + 1];
+	const size_t size = 3 * WINDOW;
+	char *expected = malloc(size);
+	char *received = malloc(size + 1);
 	size_t written = 0;
 	size_t read_len = 0;
 	int client_files[OCRE_IPC_STDIO_COUNT];
 	int client_ends[OCRE_IPC_STDIO_COUNT];
 
-	for (size_t i = 0; i < sizeof(expected); i++) {
+	TEST_ASSERT_TRUE(expected && received);
+
+	for (size_t i = 0; i < size; i++) {
 		expected[i] = (char)(i * 7 + i / 251);
 	}
 
@@ -401,7 +420,7 @@ static void test_large_streams(void)
 		int fds[2];
 
 		TEST_ASSERT_EQUAL_INT(0, pipe2(fds, O_NONBLOCK));
-		TEST_ASSERT_GREATER_THAN_INT(0, fcntl(fds[0], F_SETPIPE_SZ, 4096));
+		TEST_ASSERT_NOT_EQUAL_INT(-1, fcntl(fds[0], F_SETPIPE_SZ, 4096));
 		client_files[i] = fds[i == 0 ? 0 : 1];
 		client_ends[i] = fds[i == 0 ? 1 : 0];
 	}
@@ -414,35 +433,35 @@ static void test_large_streams(void)
 	while (write(ends[2], expected, 1000) > 0) {
 	}
 
-	while (read_len < sizeof(expected)) {
-		ssize_t n = write(ends[1], expected + written, sizeof(expected) - written);
+	while (read_len < size) {
+		ssize_t n = write(ends[1], expected + written, size - written);
 
 		written += n > 0 ? n : 0;
 		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
 		TEST_ASSERT_EQUAL_INT(0, handle(&client));
-		n = read(client_ends[1], received + read_len, sizeof(received) - read_len);
+		n = read(client_ends[1], received + read_len, size + 1 - read_len);
 		TEST_ASSERT_TRUE(n > 0 || client.streams[1].len < WINDOW);
 		read_len += n > 0 ? n : 0;
 	}
 
-	TEST_ASSERT_EQUAL_MEMORY(expected, received, sizeof(expected));
+	TEST_ASSERT_EQUAL_MEMORY(expected, received, size);
 
 	/* The other direction */
 
 	written = 0;
 	read_len = 0;
 
-	while (read_len < sizeof(expected)) {
-		ssize_t n = write(client_ends[0], expected + written, sizeof(expected) - written);
+	while (read_len < size) {
+		ssize_t n = write(client_ends[0], expected + written, size - written);
 
 		written += n > 0 ? n : 0;
 		TEST_ASSERT_EQUAL_INT(0, handle(&client));
 		TEST_ASSERT_EQUAL_INT(0, handle(&channel));
-		n = read(ends[0], received + read_len, sizeof(received) - read_len);
+		n = read(ends[0], received + read_len, size + 1 - read_len);
 		read_len += n > 0 ? n : 0;
 	}
 
-	TEST_ASSERT_EQUAL_MEMORY(expected, received, sizeof(expected));
+	TEST_ASSERT_EQUAL_MEMORY(expected, received, size);
 
 	ocre_ipc_channel_close(&client);
 
@@ -450,6 +469,9 @@ static void test_large_streams(void)
 		close(client_files[i]);
 		close(client_ends[i]);
 	}
+
+	free(received);
+	free(expected);
 }
 
 /* The streams have ended, and the client has only seen it after it has sent more. The next request comes after that. */

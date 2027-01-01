@@ -1,0 +1,181 @@
+/**
+ * @copyright Copyright (c) contributors to Project Ocre,
+ * which has been established as Project Ocre a Series of LF Projects, LLC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* clang-format off */
+
+/*
+ * Where each unit test runs. All of them run on Linux. tests/system/unit.c has the ones that also run on NuttX and
+ * Zephyr, in one program. Each test of ocre_add_unit_test() has to be here, or CMake fails.
+ *
+ * The build files read these lines too, so each one has to be complete. Check docs/contributing/tests/UnitTests.md.
+ */
+
+/* On all the systems: the name of the test, and its file */
+
+UNIT_TEST(address, "posix-ipc/address.c")
+UNIT_TEST(container_config, "ocre/container_config.c")
+UNIT_TEST(detach_keys, "ocre/detach_keys.c")
+UNIT_TEST(key, "posix-ipc/key.c")
+UNIT_TEST(line, "ocre/line.c")
+UNIT_TEST(log_buffer, "ocre/log_buffer.c")
+UNIT_TEST(oci_documents, "ocre/oci/documents.c")
+UNIT_TEST(oci_files, "ocre/oci/files.c")
+UNIT_TEST(oci_images, "ocre/oci/images.c")
+UNIT_TEST(oci_info, "ocre/oci/info.c")
+UNIT_TEST(oci_json, "ocre/oci/json.c")
+UNIT_TEST(oci_layers, "ocre/oci/layers.c")
+UNIT_TEST(oci_names, "ocre/oci/names.c")
+UNIT_TEST(oci_requirements, "ocre/oci/requirements.c")
+UNIT_TEST(oci_settings, "ocre/oci/settings.c")
+UNIT_TEST(oci_signatures, "ocre/oci/signatures.c")
+UNIT_TEST(oci_store, "ocre/oci/store.c")
+UNIT_TEST(oci_tar, "ocre/oci/tar.c")
+UNIT_TEST(protocol, "posix-ipc/protocol.c")
+UNIT_TEST(proxy, "platform/proxy.c")
+UNIT_TEST(remote_none, "posix-ipc/remote_none.c")
+UNIT_TEST(restart, "ocre/restart.c")
+UNIT_TEST(tls_none, "platform/tls_none.c")
+UNIT_TEST(vfs_image, "vfs/image.c")
+UNIT_TEST(vfs_null, "vfs/null.c")
+UNIT_TEST(vfs_protocols, "vfs/protocols.c")
+
+/* Files that these tests read, with read_repository_file(). The firmware has them. */
+
+UNIT_TEST_DATA("docs/how-it-works/ControlProtocol.md")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/buildx-gzip.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/buildx-zstd.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/buildx.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/docker.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/needs.txt")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/ocre-image-artifact.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/ocre-image-gzip.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/ocre-image-platforms.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/ocre-image.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/other.pem")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/podman-gzip.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/podman.tar.gz")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/references.txt")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/signatures.txt")
+UNIT_TEST_DATA("tests/unit/ocre/oci/data/trusted.pem")
+
+/* Functions that the linker replaces in the whole firmware, and not only for one test. So only one test can have a
+ * function. The first four are for all the tests: check fail_alloc.h. */
+
+UNIT_TEST_WRAP(malloc)
+UNIT_TEST_WRAP(calloc)
+UNIT_TEST_WRAP(realloc)
+UNIT_TEST_WRAP(strdup)
+UNIT_TEST_WRAP(ocre_platform_sha256_create)
+UNIT_TEST_WRAP(ocre_platform_sha256_update)
+UNIT_TEST_WRAP(ocre_platform_sha256_finish)
+UNIT_TEST_WRAP(readdir)
+
+/* The lock of Zephyr, which is not in the other firmware */
+
+UNIT_TEST_ZEPHYR(lock_zephyr, "platform/lock_zephyr.c")
+
+/* This needs pipe2(), and Zephyr has no pipes */
+
+UNIT_TEST_NUTTX(channel, "posix-ipc/channel.c")
+
+/* Only on Linux. The system tests check the same code on the boards, together with the rest of the firmware. */
+
+/* They need worker.h, which looks at the threads of the process in /proc/self/task to know that one of them waits.
+ * NuttX and Zephyr do not have it. Most of them also replace a function, or start a process. */
+
+UNIT_TEST_ONLY_LINUX(container)
+UNIT_TEST_ONLY_LINUX(container_input)
+UNIT_TEST_ONLY_LINUX(container_log)
+UNIT_TEST_ONLY_LINUX(container_restart)
+UNIT_TEST_ONLY_LINUX(context)
+UNIT_TEST_ONLY_LINUX(download)
+UNIT_TEST_ONLY_LINUX(execute)
+UNIT_TEST_ONLY_LINUX(images)
+UNIT_TEST_ONLY_LINUX(keep_containers)
+UNIT_TEST_ONLY_LINUX(library)
+UNIT_TEST_ONLY_LINUX(output)
+UNIT_TEST_ONLY_LINUX(remote)
+UNIT_TEST_ONLY_LINUX(transport)
+UNIT_TEST_ONLY_LINUX(vfs)
+UNIT_TEST_ONLY_LINUX(vfs_bind)
+UNIT_TEST_ONLY_LINUX(vfs_gpio)
+UNIT_TEST_ONLY_LINUX(vfs_gpio_descriptor)
+UNIT_TEST_ONLY_LINUX(vfs_gpio_linux)
+UNIT_TEST_ONLY_LINUX(vfs_messages)
+UNIT_TEST_ONLY_LINUX(vfs_messages_memory)
+UNIT_TEST_ONLY_LINUX(vfs_net)
+UNIT_TEST_ONLY_LINUX(vfs_pipe)
+UNIT_TEST_ONLY_LINUX(vfs_pipe_memory)
+UNIT_TEST_ONLY_LINUX(vfs_random)
+UNIT_TEST_ONLY_LINUX(vfs_stream)
+UNIT_TEST_ONLY_LINUX(vfs_stream_memory)
+UNIT_TEST_ONLY_LINUX(vfs_timer)
+UNIT_TEST_ONLY_LINUX(vfs_timerfd)
+UNIT_TEST_ONLY_LINUX(vfs_timerfd_without_date)
+UNIT_TEST_ONLY_LINUX(vfs_watch)
+UNIT_TEST_ONLY_LINUX(worker)
+
+/* They replace a function that another test also replaces, such as readdir(), or one that NuttX already replaces to
+ * handle its signals: it has its own __wrap_write(), and the same for the other system calls */
+
+UNIT_TEST_ONLY_LINUX(container_files)
+UNIT_TEST_ONLY_LINUX(container_store)
+UNIT_TEST_ONLY_LINUX(file_alloc_fread)
+UNIT_TEST_ONLY_LINUX(file_alloc_read)
+UNIT_TEST_ONLY_LINUX(file_mmap)
+UNIT_TEST_ONLY_LINUX(oci_image_names)
+UNIT_TEST_ONLY_LINUX(oci_load)
+UNIT_TEST_ONLY_LINUX(oci_save)
+UNIT_TEST_ONLY_LINUX(registry)
+UNIT_TEST_ONLY_LINUX(store)
+UNIT_TEST_ONLY_LINUX(util)
+
+/* They have a fake for the other side: the runtime engine, the Ocre Library, or a function of the system. The
+ * firmware has the real one, with the same name. */
+
+UNIT_TEST_ONLY_LINUX(client_error)
+UNIT_TEST_ONLY_LINUX(download_zephyr)
+UNIT_TEST_ONLY_LINUX(download_zephyr_https)
+UNIT_TEST_ONLY_LINUX(error)
+UNIT_TEST_ONLY_LINUX(process)
+UNIT_TEST_ONLY_LINUX(pull)
+UNIT_TEST_ONLY_LINUX(random_try)
+UNIT_TEST_ONLY_LINUX(random_try_nuttx_arch)
+UNIT_TEST_ONLY_LINUX(random_try_nuttx_calculated)
+UNIT_TEST_ONLY_LINUX(random_try_nuttx_pool)
+UNIT_TEST_ONLY_LINUX(random_try_nuttx_random)
+UNIT_TEST_ONLY_LINUX(random_try_nuttx_seed)
+UNIT_TEST_ONLY_LINUX(random_try_nuttx_test)
+UNIT_TEST_ONLY_LINUX(random_try_zephyr_hardware)
+UNIT_TEST_ONLY_LINUX(random_try_zephyr_simulator)
+UNIT_TEST_ONLY_LINUX(random_try_zephyr_test)
+UNIT_TEST_ONLY_LINUX(random_try_zephyr_timer)
+UNIT_TEST_ONLY_LINUX(shell)
+UNIT_TEST_ONLY_LINUX(storage)
+
+/* They build a part of Ocre again with other options. The firmware already has it with its own ones, and the linker
+ * would take one of the two for all the tests. */
+
+UNIT_TEST_ONLY_LINUX(oci_firmware_keys)
+UNIT_TEST_ONLY_LINUX(oci_only_signed_images)
+UNIT_TEST_ONLY_LINUX(oci_without_gzip)
+UNIT_TEST_ONLY_LINUX(vfs_mmio)
+
+/* They need other processes, the signals, the users or the connections of Linux. Most of this code is only there. */
+
+UNIT_TEST_ONLY_LINUX(bridge)
+UNIT_TEST_ONLY_LINUX(pid_file)
+UNIT_TEST_ONLY_LINUX(server)
+UNIT_TEST_ONLY_LINUX(shared_heap)
+UNIT_TEST_ONLY_LINUX(system_socket)
+UNIT_TEST_ONLY_LINUX(terminal_signals)
+UNIT_TEST_ONLY_LINUX(tls)
+UNIT_TEST_ONLY_LINUX(user_directory)
+
+/* The code under test is only for Linux */
+
+UNIT_TEST_ONLY_LINUX(vfs_mmio_linux)

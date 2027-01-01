@@ -154,10 +154,20 @@ static void test_version(void)
 	ASSERT_MISSING(MORE "  ocre   9.0.0   ocre", "ocre=ocre=9.0.0");
 }
 
-/* On Linux, there is always enough */
 static void test_memory(void)
 {
+#ifdef __linux__
+	/* There is always enough */
+
 	ASSERT_FINE("memory=memory=4000G");
+#else
+	ASSERT_FINE("memory=memory=4K");
+	ASSERT_MISSING(MORE "  memory   4000G   memory", "memory=memory=4000G");
+
+	/* One that fits in a size_t */
+
+	ASSERT_MISSING(MORE "  memory   3G   memory", "memory=memory=3G");
+#endif
 }
 
 static void test_paths(void)

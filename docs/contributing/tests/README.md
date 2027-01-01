@@ -27,7 +27,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 
 | Tests | Directory | What they test | More information |
 |-------|-----------|----------------|------------------|
-| Unit | `tests/unit` | One component at a time, with fakes around it | [Unit tests](UnitTests.md) |
+| Unit | `tests/unit` | One component at a time, with fakes around it. On Linux, and [some of them also on NuttX and Zephyr](UnitTests.md#nuttx-and-zephyr) | [Unit tests](UnitTests.md) |
 | System, Linux | `tests/system/posix` | The Ocre Library with real containers | [System tests](SystemTests.md#linux) |
 | System, daemon | `tests/system/posix-ipc` | The daemon, its client library and command line | [System tests](SystemTests.md#daemon-and-client) |
 | System, daemonless | `tests/system/posix-daemonless` | The command line that runs the containers without a daemon | [System tests](SystemTests.md#daemonless) |
@@ -47,7 +47,7 @@ Start with the quickest one that covers your change:
 
 | Changed files | Run at least |
 |---------------|--------------|
-| `src/ocre`, `src/common` | Unit, system on Linux, leaks |
+| `src/ocre`, `src/common` | Unit, and the suite `unit` on NuttX or Zephyr, system on Linux, leaks |
 | `src/runtime`, `wasm-micro-runtime` | System on Linux, NuttX and Zephyr, leaks |
 | `src/platform/posix` | Unit, system on Linux |
 | `src/platform/nuttx`, `nuttx`, or a file of `src/platform/posix` that NuttX uses | System on NuttX, for both `sim` and QEMU |

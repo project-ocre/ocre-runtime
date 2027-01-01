@@ -121,7 +121,7 @@ The tests for the [daemonless](../../using/modes/daemonless.md) program are in `
 
 ### Build and run
 
-Use the `nuttx` [Devcontainer](../../building/Devcontainers.md), or a Linux host with the packages of its Dockerfile. Build one test for the simulator, and run it:
+Use the `nuttx` [Devcontainer](../../building/Devcontainers.md), or a Linux host with the packages of its Dockerfile. From the root of the repository, build one test for the simulator, and run it:
 
 ```sh
 tests/system/nuttx/build.sh sim context
@@ -143,6 +143,7 @@ These are the tests:
 - `vfs`: the virtual files and the POSIX timers of the Ocre SDK. `build.sh` also builds the programs of its containers, with the WASI SDK. In QEMU, there are fewer [random calls](#random-calls), as on Zephyr
 - `programs`: programs that use Ocre one after the other
 - `download`: the download of images, from a server in the same device
+- `unit`: the [unit tests that only need plain C](UnitTests.md#nuttx-and-zephyr)
 
 And these are the boards:
 
@@ -177,7 +178,7 @@ To build the Zephyr system tests for the `native_sim/native/64` board:
 west build -p always -b native_sim/native/64 tests/system/zephyr/context
 ```
 
-Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell` or `vfs` to build different tests:
+Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell`, `unit` or `vfs` to build different tests:
 
 - `tests/system/zephyr/lib` - Tests the general library initialization functions
 - `tests/system/zephyr/ocre` - Tests the Ocre library and management of contexts
@@ -186,6 +187,7 @@ Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell` or `v
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
 - `tests/system/zephyr/shell` - Tests the `ocre` command of the monolithic mode, with several shells at the same time
 - `tests/system/zephyr/vfs` - Tests the [virtual files](../../using/vfs/README.md) and the POSIX timers of the Ocre SDK
+- `tests/system/zephyr/unit` - The [unit tests that only need plain C](UnitTests.md#nuttx-and-zephyr)
 
 To run the test:
 
@@ -227,7 +229,7 @@ tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre context
 
 This also fails if the tests that ran are not the ones of the suite, or if there was no test.
 
-They can also be built for the `b_u585i_iot02a` and `esp32s3_devkitc/esp32s3/procpu` boards. `vfs` is only prepared for the first one. As with the demo sample, flash
+They can also be built for the `b_u585i_iot02a` and `esp32s3_devkitc/esp32s3/procpu` boards. `vfs` is only prepared for the first one, and `unit` also for `pico_plus2/rp2350b/m33_0/w`. As with the demo sample, flash
 `build/zephyr/merged.hex` or `merged.bin`, which has the program and the images, and read the result on the serial port.
 
 ### Details

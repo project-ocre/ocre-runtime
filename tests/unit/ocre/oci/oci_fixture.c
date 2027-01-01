@@ -12,6 +12,7 @@
 
 #include "oci/layer.h"
 
+#include "files.h"
 #include "oci_fixture.h"
 
 char error_text[1024];
@@ -47,22 +48,11 @@ void bytes_free(struct bytes *bytes)
 
 struct bytes read_data(const char *name)
 {
-	struct bytes bytes = {0};
-	char path[512];
-	char buffer[4096];
-	size_t n;
+	struct bytes bytes;
+	char path[128];
 
-	snprintf(path, sizeof(path), "%s/%s", OCRE_TEST_OCI_DATA, name);
-
-	FILE *file = fopen(path, "rb");
-
-	TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
-
-	while ((n = fread(buffer, 1, sizeof(buffer), file))) {
-		bytes_add(&bytes, buffer, n);
-	}
-
-	fclose(file);
+	snprintf(path, sizeof(path), "tests/unit/ocre/oci/data/%s", name);
+	bytes.data = (uint8_t *)read_repository_file(path, &bytes.size);
 
 	return bytes;
 }

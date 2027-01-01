@@ -34,7 +34,7 @@ jobs:
           - mps2/an521/cpu0 # QEMU
         # Most of the time of a job is for starting it, so each one has several suites
         suites:
-          - container lib ocre
+          - container lib ocre unit
           - context input_output shell vfs
     steps:
       - name: Clean other workspace

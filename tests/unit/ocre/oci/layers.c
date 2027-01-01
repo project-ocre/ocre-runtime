@@ -619,11 +619,11 @@ static void set_bits(uint8_t *data, size_t *bit, unsigned int value, int count)
 	}
 }
 
-/* 13 bits become 258 bytes: a file of 80 KB would unpack to 13 MB */
+/* 13 bits become 258 bytes: a file of 800 bytes unpacks to 129 KB. A board has the memory for this. */
 
 static void test_gzip_bomb(void)
 {
-	const int codes = 50000;
+	const int codes = 500; /* Each one is 258 bytes */
 	size_t bit = 80;
 
 	/* All of the memory at once, because the address sanitizer also keeps what was freed */
@@ -642,7 +642,7 @@ static void test_gzip_bomb(void)
 		set_bits(gzip.data, &bit, 0, 5);
 	}
 
-	test.max_size = 1 << 20;
+	test.max_size = 1 << 16;
 
 	/* As a tar file, it stops at the first header already. Empty blocks reach the limit. */
 
@@ -650,9 +650,9 @@ static void test_gzip_bomb(void)
 	ASSERT_FAILS("it is not a tar file, or it is damaged", read_again(&gzip));
 	gzip.data[10] = 0x63;
 	gzip.data[11] &= 0xf8;
-	ASSERT_FAILS("The image is not valid: layer 1 is larger than 1048576 bytes", read_again(&gzip));
-	TEST_ASSERT_LESS_OR_EQUAL_size_t(1 << 20, test.tar.size);
-	TEST_ASSERT_GREATER_THAN_size_t((1 << 20) - 32768, test.tar.size);
+	ASSERT_FAILS("The image is not valid: layer 1 is larger than 65536 bytes", read_again(&gzip));
+	TEST_ASSERT_LESS_OR_EQUAL_size_t(1 << 16, test.tar.size);
+	TEST_ASSERT_GREATER_THAN_size_t((1 << 16) - 32768, test.tar.size);
 }
 
 /* It points to data before the start of the file. Nothing of the memory comes out. */

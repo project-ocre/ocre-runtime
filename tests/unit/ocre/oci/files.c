@@ -356,6 +356,7 @@ static void test_long_paths(void)
 static void test_limit(void)
 {
 	char name[16];
+	char message[96];
 
 	for (int i = 0; i < CONFIG_OCRE_IMAGE_MAX_FILES; i++) {
 		snprintf(name, sizeof(name), "%d", i % 2 ? i : 0);
@@ -363,7 +364,9 @@ static void test_limit(void)
 	}
 
 	TEST_ASSERT_EQUAL_size_t(CONFIG_OCRE_IMAGE_MAX_FILES / 2 + 1, files.count);
-	ASSERT_FAILS("The image has too many files. This Ocre can use 4096", add_file(0, "x", 1));
+	snprintf(message, sizeof(message), "The image has too many files. This Ocre can use %d",
+		 CONFIG_OCRE_IMAGE_MAX_FILES);
+	ASSERT_FAILS(message, add_file(0, "x", 1));
 }
 
 static void test_without_memory(void)

@@ -31,6 +31,10 @@ target_compile_definitions(Unity PUBLIC UNITY_INCLUDE_CONFIG_H)
 
 target_compile_definitions(Unity PUBLIC UNITY_USE_FLUSH_STDOUT)
 
+# Unity only does this by itself if a long has 64 bits
+
+target_compile_definitions(Unity PUBLIC UNITY_SUPPORT_64)
+
 target_include_directories(Unity PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/../../Unity/src
     ${CMAKE_CURRENT_LIST_DIR}

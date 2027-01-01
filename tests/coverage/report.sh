@@ -52,9 +52,10 @@ trap 'rm -rf "$TEMPORARY"' EXIT
 collect_one() {
     # NuttX is built in a tree of links to the sources, with the data next to them. The names of the sources are relative
     # to the application. The tool follows the links and then does not find the data, so give it a copy with real files.
-    # Ocre also includes some sources of the runtime engine.
+    # Ocre also includes some sources of the runtime engine. The path is the same as in NuttX, because the unit tests
+    # compile some of the files again, and their names are relative to the directory of the tests.
     if [ -d "$2/apps/system/ocre" ]; then
-        SOURCES="$TEMPORARY/sources"
+        SOURCES="$TEMPORARY/apps/system/ocre"
         OBJECTS="$SOURCES"
         PREFIX="ocre/"
         rm -rf "$SOURCES"
@@ -82,8 +83,11 @@ collect_one() {
         --merge-mode-functions separate -j "$(nproc)" --json "$TEMPORARY/one.json" "$OBJECTS")
 
     # A file has the same name on all the systems, which is also the one in the repository. A function has the one in the
-    # source: src/programs/common/CMakeLists.txt and nuttx/ocre/Makefile build some of them again with other names.
-    sed -E -e "s|\"file\": *\"${PREFIX}src/|\"file\": \"src/|g" \
+    # source: src/programs/common/CMakeLists.txt and nuttx/ocre/Makefile build some of them again with other names. Some
+    # unit tests do the same with #define, before they include a source file.
+    grep -rhE '^#define ocre_[a-z0-9_]+[[:space:]]+[a-z0-9_]+$' --include='*.c' "$ROOT/tests/unit" |
+        sed -E 's/^#define ([a-z0-9_]+)[[:space:]]+([a-z0-9_]+)$/s|"\2"|"\1"|g/' > "$TEMPORARY/names.sed"
+    sed -E -f "$TEMPORARY/names.sed" -e "s|\"file\": *\"${PREFIX}src/|\"file\": \"src/|g" \
         -e 's/"ocre_(process|client)_((container|context)_|(create|destroy)_context"|(de)?initialize")/"ocre_\2/g' "$TEMPORARY/one.json" > "$1"
 
     if ! grep -q '"file": "src/' "$1"; then

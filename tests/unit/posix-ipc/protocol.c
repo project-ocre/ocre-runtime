@@ -17,7 +17,9 @@
 #include <ocre/ipc/protocol.h>
 
 #include "fail_alloc.h"
+#include "files.h"
 
+static char *page; /* Once a test has read it */
 static char *data;
 static size_t data_len;
 static struct ocre_ipc_message message;
@@ -35,6 +37,8 @@ void tearDown(void)
 {
 	fail_alloc_stop();
 	free(data);
+	free(page);
+	page = NULL;
 	ocre_ipc_clear(&message);
 	ocre_ipc_clear(&decoded);
 }
@@ -43,8 +47,11 @@ void tearDown(void)
 static enum ocre_ipc_error decode(const char *bytes, size_t len, bool answer)
 {
 	char *copy = malloc(len);
-	TEST_ASSERT_NOT_NULL(copy);
-	memcpy(copy, bytes, len);
+
+	if (len) {
+		TEST_ASSERT_NOT_NULL(copy);
+		memcpy(copy, bytes, len);
+	}
 
 	ocre_ipc_clear(&decoded);
 	enum ocre_ipc_error error = ocre_ipc_decode(copy, len, answer, &decoded);
@@ -141,21 +148,24 @@ static void test_every_byte_comes_back(void)
 {
 	/* All of them, and each one after each other one */
 
-	static char value[2 * 255 * 255 + 1];
-	size_t len = 0;
-
 	for (int a = 1; a < 256; a++) {
+		char value[2 * 255 + 1] = "";
+		size_t len = 0;
+
 		for (int b = 1; b < 256; b++) {
 			value[len++] = (char)a;
 			value[len++] = (char)b;
 		}
-	}
 
-	ocre_ipc_add(&message, "message", value);
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, true, &data, &data_len));
-	TEST_ASSERT_EQUAL_size_t(data_len, ocre_ipc_find_end(data, data_len));
-	TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode(data, data_len, true));
-	TEST_ASSERT_EQUAL_INT(0, strcmp(value, ocre_ipc_get(&decoded, "message")));
+		ocre_ipc_clear(&message);
+		free(data);
+		data = NULL;
+		ocre_ipc_add(&message, "message", value);
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&message, true, &data, &data_len));
+		TEST_ASSERT_EQUAL_size_t(data_len, ocre_ipc_find_end(data, data_len));
+		TEST_ASSERT_EQUAL(OCRE_IPC_OK, decode(data, data_len, true));
+		TEST_ASSERT_EQUAL_INT(0, strcmp(value, ocre_ipc_get(&decoded, "message")));
+	}
 }
 
 static void test_escapes(void)
@@ -551,15 +561,11 @@ static void test_random_messages(void)
 
 /* The page and the code have to say the same */
 
-static char *read_page(void)
+static const char *read_page(void)
 {
-	FILE *f = fopen(OCRE_PROTOCOL_PAGE, "r");
-	TEST_ASSERT_NOT_NULL(f);
-
-	static char page[65536];
-
-	page[fread(page, 1, sizeof(page) - 1, f)] = '\0';
-	fclose(f);
+	if (!page) {
+		page = read_repository_file("docs/how-it-works/ControlProtocol.md", NULL);
+	}
 
 	return page;
 }

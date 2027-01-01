@@ -21,7 +21,7 @@ CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/platform/include
 CFLAGS += ${INCDIR_PREFIX}../../system/ocre/ocre/src/ocre
 endif
 
-# build.sh sets OCRE_TEST_SOURCE and OCRE_TEST_CLIENT. The suite is not in Kconfig, because NuttX builds everything again if its
+# build.sh sets OCRE_TEST_SOURCE, OCRE_TEST_CLIENT and OCRE_TEST_ROOT. The suite is not in Kconfig, because NuttX builds everything again if its
 # configuration changes.
 
 ifeq ($(CONFIG_OCRE_TESTS),y)
@@ -41,7 +41,7 @@ CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/system ${INCDIR_PREFIX}$(OCRE)/tests/uni
 
 # Do not lose the results of the previous tests if one of them crashes or hangs
 
-CFLAGS += -DUNITY_USE_FLUSH_STDOUT
+CFLAGS += -DUNITY_USE_FLUSH_STDOUT -DUNITY_SUPPORT_64
 
 CFLAGS += -DOCRE_TEST_SOURCE='"$(OCRE_TEST_SOURCE)"'
 
@@ -58,6 +58,30 @@ ifneq ($(OCRE_TEST_EXAMPLES),)
 CSRCS += temperature.c
 VPATH += $(OCRE_TEST_EXAMPLES)
 CFLAGS += ${INCDIR_PREFIX}$(OCRE_TEST_EXAMPLES)
+endif
+
+# Only for the unit tests: the ones in the list, and what they need
+
+ifeq ($(OCRE_TEST_SOURCE),unit.c)
+UNIT = $(OCRE)/tests/unit
+
+# Lines such as: UNIT_TEST(restart, "ocre/restart.c")
+UNIT_TESTS := $(shell sed -n 's/^UNIT_TEST\(_NUTTX\)*(\(.*\), "\(.*\)")$$/\2=\3/p' $(UNIT)/boards.inc)
+unit_name = $(word 1,$(subst =, ,$1))
+unit_file = $(UNIT)/$(word 2,$(subst =, ,$1))
+
+CSRCS += $(foreach test,$(UNIT_TESTS),$(call unit_file,$(test)))
+$(foreach test,$(UNIT_TESTS),$(eval $(call unit_file,$(test))_CFLAGS = -include board_test.h -DBOARD_TEST=$(call unit_name,$(test))))
+
+CSRCS += $(UNIT)/common/fail_alloc.c $(UNIT)/common/files.c $(UNIT)/ocre/oci/oci_fixture.c $(UNIT)/vfs/mounted.c
+
+# The firmware has no remote control, so it also does not have these
+
+CSRCS += $(OCRE)/src/ipc/channel.c $(OCRE)/src/ipc/key.c $(OCRE)/src/platform/common/tls_none.c
+
+CFLAGS += $(foreach dir,src/ocre src/ipc/include src/vfs/include tests/unit/ocre/oci tests/unit/vfs,${INCDIR_PREFIX}$(OCRE)/$(dir))
+CFLAGS += -DOCRE_IPC_REQUEST_MAX=4096 -DOCRE_TEST_BOARD_DIRECTORY='"/tmp/unit"'
+CFLAGS += -DOCRE_TEST_ROOT='"$(OCRE_TEST_ROOT)"'
 endif
 endif
 

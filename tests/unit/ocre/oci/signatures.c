@@ -11,10 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include <unity.h>
-#include <unistd.h>
 
 #include "oci/digest.h"
 #include "oci/ecdsa.h"
@@ -24,11 +22,11 @@
 #include "util/rm_rf.h"
 
 #include "fail_alloc.h"
+#include "files.h"
 #include "oci_fixture.h"
 
 #define IMAGE "sha256:383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"
 
-static char dir[] = "/tmp/ocre-sign-XXXXXX";
 static struct bytes lines;
 static struct ocre_oci_keys keys;
 static struct ocre_oci_signatures signatures;
@@ -36,12 +34,8 @@ static uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 
 void setUp(void)
 {
-	char path[64];
-
-	strcpy(dir + strlen(dir) - 6, "XXXXXX");
-	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
-	snprintf(path, sizeof(path), "%s/trust", dir);
-	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+	tmp_dir_create();
+	tmp_mkdir("trust");
 	TEST_ASSERT_EQUAL_INT(0, ocre_oci_digest_parse(IMAGE, digest));
 	lines = read_data("signatures.txt");
 }
@@ -52,27 +46,14 @@ void tearDown(void)
 	ocre_oci_keys_free(&keys);
 	ocre_oci_signatures_free(&signatures);
 	bytes_free(&lines);
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
-}
-
-static void write_file(const char *name, const void *data, size_t size)
-{
-	char path[128];
-
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
-
-	FILE *file = fopen(path, "wb");
-
-	TEST_ASSERT_NOT_NULL(file);
-	TEST_ASSERT_EQUAL_size_t(size, fwrite(data, 1, size, file));
-	TEST_ASSERT_EQUAL_INT(0, fclose(file));
+	tmp_dir_remove();
 }
 
 static void copy_key(const char *name, const char *target)
 {
 	struct bytes key = read_data(name);
 
-	write_file(target, key.data, key.size);
+	tmp_write(target, key.data, key.size);
 	bytes_free(&key);
 }
 
@@ -82,14 +63,14 @@ static int read_keys(void)
 
 	ocre_oci_keys_free(&keys);
 
-	return check_error(ocre_oci_keys_read(dir, &keys, &error), &error);
+	return check_error(ocre_oci_keys_read(tmp_dir, &keys, &error), &error);
 }
 
 static bool has_key(const char *name)
 {
 	char path[128];
 
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	snprintf(path, sizeof(path), "%s/%s", tmp_dir, name);
 
 	for (size_t i = 0; i < keys.count; i++) {
 		if (!strcmp(keys.keys[i].name, path)) {
@@ -108,32 +89,35 @@ static void test_no_keys(void)
 
 	ASSERT_WORKS(read_keys());
 	TEST_ASSERT_EQUAL_size_t(0, keys.count);
-	ocre_oci_keys_warn(dir);
+	ocre_oci_keys_warn(tmp_dir);
 	ocre_oci_keys_require(true);
 	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
 
 	/* These are no keys: an editor has left the first one */
 
-	write_file("trust/.a.pem", "x", 1);
-	write_file("trust/.pem", "x", 1);
+	tmp_write("trust/.a.pem", "x", 1);
+	tmp_write("trust/.pem", "x", 1);
 	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
-	ocre_oci_keys_warn(dir);
+	ocre_oci_keys_warn(tmp_dir);
 
-	snprintf(path, sizeof(path), "%s/trust", dir);
+	snprintf(path, sizeof(path), "%s/trust", tmp_dir);
 	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(path));
 	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
 
 	/* A link to nothing */
 
-	TEST_ASSERT_EQUAL_INT(0, symlink("missing", path));
-	ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
+	if (tmp_symlink("missing", "trust")) {
+		ASSERT_FAILS("Only signed images are accepted, but there is no key in '", read_keys());
+		ocre_oci_keys_require(false);
+		ASSERT_WORKS(read_keys());
+		TEST_ASSERT_EQUAL_INT(0, remove(path));
+	}
+
 	ocre_oci_keys_require(false);
-	ASSERT_WORKS(read_keys());
-	TEST_ASSERT_EQUAL_INT(0, remove(path));
 
 	/* If it is not possible to know which keys there are, everything is refused */
 
-	write_file("trust", "x", 1);
+	tmp_write("trust", "x", 1);
 	ASSERT_FAILS("cannot be read: Not a directory", read_keys());
 }
 
@@ -161,7 +145,7 @@ static void test_keys(void)
 
 	bytes_add_text(&all, "And the old one:\n");
 	bytes_add(&all, other.data, other.size);
-	write_file("trust/a.pem", all.data, all.size);
+	tmp_write("trust/a.pem", all.data, all.size);
 	ASSERT_WORKS(read_keys());
 	TEST_ASSERT_EQUAL_size_t(3, keys.count);
 	bytes_free(&all);
@@ -183,10 +167,11 @@ static void test_names_of_keys(void)
 		TEST_ASSERT_EQUAL_size_t_MESSAGE(1, keys.count, names[i]);
 		TEST_ASSERT_TRUE_MESSAGE(has_key(path), names[i]);
 
-		write_file(path, "x", 1);
-		snprintf(message, sizeof(message), "'%s/%s' is not a public key of the type ECDSA P-256", dir, path);
+		tmp_write(path, "x", 1);
+		snprintf(message, sizeof(message), "'%s/%s' is not a public key of the type ECDSA P-256", tmp_dir,
+			 path);
 		ASSERT_FAILS(message, read_keys());
-		snprintf(message, sizeof(message), "%s/%s", dir, path);
+		snprintf(message, sizeof(message), "%s/%s", tmp_dir, path);
 		TEST_ASSERT_EQUAL_INT(0, remove(message));
 	}
 }
@@ -218,15 +203,12 @@ static void test_wrong_keys(void)
 	copy_key("trusted.pem", "trust/a.pem");
 
 	for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
-		write_file("trust/b.pem", texts[i], strlen(texts[i]));
+		tmp_write("trust/b.pem", texts[i], strlen(texts[i]));
 		ASSERT_FAILS("/trust/b.pem' is not a public key of the type ECDSA P-256", read_keys());
 		TEST_ASSERT_EQUAL_size_t(0, keys.count);
 	}
 
-	char path[64];
-
-	snprintf(path, sizeof(path), "%s/trust/c.pem", dir);
-	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+	tmp_mkdir("trust/c.pem");
 	copy_key("other.pem", "trust/b.pem");
 	ASSERT_FAILS("/trust/c.pem' cannot be read: ", read_keys());
 }
@@ -333,19 +315,19 @@ static void test_several(void)
 	add_bundle("other key");
 	TEST_ASSERT_EQUAL_size_t(3, signatures.count);
 	TEST_ASSERT_EQUAL_INT(OCRE_OCI_SIGNED, ocre_oci_signatures_check(&signatures, digest, &keys, &name));
-	TEST_ASSERT_EQUAL_STRING("/trust/b.pem", name + strlen(dir));
+	TEST_ASSERT_EQUAL_STRING("/trust/b.pem", name + strlen(tmp_dir));
 
 	/* Without the second key, the third one is the best that there is, and then another one is */
 
 	char path[64];
 
-	snprintf(path, sizeof(path), "%s/trust/b.pem", dir);
+	snprintf(path, sizeof(path), "%s/trust/b.pem", tmp_dir);
 	TEST_ASSERT_EQUAL_INT(0, remove(path));
 	ASSERT_WORKS(read_keys());
 	TEST_ASSERT_EQUAL_INT(OCRE_OCI_SIGNED_BY_OTHERS, ocre_oci_signatures_check(&signatures, digest, &keys, &name));
 	add_bundle("right");
 	TEST_ASSERT_EQUAL_INT(OCRE_OCI_SIGNED, ocre_oci_signatures_check(&signatures, digest, &keys, &name));
-	TEST_ASSERT_EQUAL_STRING("/trust/a.pem", name + strlen(dir));
+	TEST_ASSERT_EQUAL_STRING("/trust/a.pem", name + strlen(tmp_dir));
 
 	/* The same one again changes nothing, and neither does something that is not text */
 
@@ -365,7 +347,7 @@ static void test_stored(void)
 
 	copy_key("trusted.pem", "trust/a.pem");
 	ASSERT_WORKS(read_keys());
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_read(dir, "trust", &signatures));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_read(tmp_dir, "trust", &signatures));
 	TEST_ASSERT_NULL(signatures.text);
 
 	add_bundle("other key");
@@ -376,17 +358,17 @@ static void test_stored(void)
 	for (int i = 0; i < 2; i++) {
 		struct ocre_oci_signatures stored;
 
-		write_file("trust/signature", signatures.text, signatures.size - i);
-		TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_read(dir, "trust", &stored));
+		tmp_write("trust/signature", signatures.text, signatures.size - i);
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_read(tmp_dir, "trust", &stored));
 		TEST_ASSERT_EQUAL_INT(OCRE_OCI_SIGNED, ocre_oci_signatures_check(&stored, digest, &keys, NULL));
 		ocre_oci_signatures_free(&stored);
 	}
 
 	ocre_oci_signatures_free(&signatures);
-	snprintf(path, sizeof(path), "%s/trust/signature", dir);
+	snprintf(path, sizeof(path), "%s/trust/signature", tmp_dir);
 	TEST_ASSERT_EQUAL_INT(0, remove(path));
-	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_signatures_read(dir, "trust", &signatures));
+	tmp_mkdir("trust/signature");
+	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_signatures_read(tmp_dir, "trust", &signatures));
 }
 
 /* Every bit counts: the signature is in base64, so change what is below it */
