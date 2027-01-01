@@ -254,9 +254,10 @@ By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`
 | `CONFIG_OCRE_DOWNLOAD_HTTPS` | https for `ocre pull` and `ocre load` |
 | `CONFIG_OCRE_HTTPS_CA_FILES` | The [trusted certificates](#trusted-certificates) |
 | `CONFIG_MBEDTLS_HAVE_TIME_DATE` | Refuse [expired certificates](#expired-certificates), if the device knows the date |
+| `CONFIG_MBEDTLS_SSL_PROTO_TLS1_2` | Older [servers](#servers). Without it, only TLS 1.3 |
 | `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` saves memory. A longer request, for example with the token of a registry, is sent in several parts |
 
-This has a cost: on the Pico Plus 2 W, https needs 169 KB of flash and 10 KB of static RAM. During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
+This has a cost: on the Pico Plus 2 W, https needs 151 KB of flash and 10 KB of static RAM, together with the check of [signatures](#signatures). During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
 
 ```text
 # CONFIG_OCRE_DOWNLOAD_HTTPS is not set
@@ -295,7 +296,15 @@ For its tests, there is `CONFIG_OCRE_VFS_RANDOM_TEST`. Never use it in a device.
 
 #### Servers
 
-The server needs TLS 1.2 or TLS 1.3. The default options of Mbed TLS in NuttX have the usual algorithms, with RSA keys and with elliptic curve keys. The URL and the lines of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHTTPLINE`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHOSTNAME`. Their defaults are too small for the redirections of some services, so our firmware sets larger ones.
+Our firmware only has TLS 1.3, as the one for Zephyr. Most servers support it: in January 2027, these were GitHub, Docker Hub, Quay, GitLab, and the registries of Amazon, Google, Microsoft and Red Hat. If yours only has TLS 1.2, or if it sends you to another server that only has this one, the download fails with `The TLS handshake with '...' failed`. Then enable this option, which needs 21 KB of flash more on the Pico Plus 2 W:
+
+```text
+CONFIG_MBEDTLS_SSL_PROTO_TLS1_2=y
+```
+
+In your own application, this is the default of Mbed TLS in NuttX. Disable it if you do not need it.
+
+The default options of Mbed TLS in NuttX have the usual algorithms, with RSA keys and with elliptic curve keys. The URL and the lines of the answer have a maximum length: check `CONFIG_WEBCLIENT_MAXHTTPLINE`, `CONFIG_WEBCLIENT_MAXFILENAME` and `CONFIG_WEBCLIENT_MAXHOSTNAME`. Their defaults are too small for the redirections of some services, so our firmware sets larger ones.
 
 ### AOT
 
@@ -375,9 +384,9 @@ To these numbers, add the static memory of the firmware. At the end of the build
 
 | Sample | Flash | RAM |
 |--------|-------|-----|
-| `mini` | About 684 KB | About 130 KB |
-| `demo` | About 797 KB | About 130 KB |
-| `firmware`, with https and the [certificates of a release](../samples/firmware.md#the-firmware-of-a-release) | About 893 KB | About 141 KB |
+| `mini` | About 757 KB | About 130 KB |
+| `demo` | About 916 KB | About 132 KB |
+| `firmware`, with https and the [certificates of a release](../samples/firmware.md#the-firmware-of-a-release) | About 1006 KB | About 142 KB |
 
 All of them have the shell, the network and Wi-Fi. They were measured without [SSH](#ssh), which adds about 180 KB of flash and 4 KB of RAM. The images of `mini` and `demo` are a part of the flash. The RAM does not include the heap, which uses the rest.
 
@@ -476,7 +485,7 @@ In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mo
 | `ocre pull` and `ocre load` fail with `File name too long` | Increase [`CONFIG_NAME_MAX`](#storage), and the one of the file system |
 | `Failed to pull '...'`, `Failed to load image: ...` | The rest of the message is the reason. Check the [list](../../using/cli/ocre.md#if-a-download-fails) |
 | `The URL, or a line of the answer, is too long` | Increase the [lengths](#servers) |
-| `The TLS handshake with '...' failed` | The [server](#servers) does not support the algorithms, or there is not enough memory |
+| `The TLS handshake with '...' failed` | The [server](#servers) does not support TLS 1.3 or the algorithms, or there is not enough memory |
 | A long command does nothing, or its end is missing | It arrived faster than the shell reads, for example because you pasted it, or it is longer than the shell allows. Check the [options of the shell](#the-ocre-command) |
 
 For more details, set `CONFIG_OCRE_LOG_LEVEL_DEFAULT=4` and `CONFIG_OCRE_WAMR_LOG_LEVEL=4`.

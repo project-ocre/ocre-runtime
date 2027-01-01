@@ -133,6 +133,9 @@ class Target:
     #: It knows the date, so it notices that a certificate has expired
     has_date = True
 
+    #: It can also download from a server that only has TLS 1.2
+    has_old_tls = True
+
     #: It knows if the server has closed a connection with TLS, and not somebody else
     has_clean_end = False
 
@@ -1157,6 +1160,7 @@ class Zephyr(Target):
     log_size = 4096
     has_redirection = False
     has_date = False
+    has_old_tls = False
     has_long_urls = False
     keeps_containers = False
     keeps_results = False
@@ -1487,6 +1491,7 @@ class Nuttx(Target):
     has_terminal_end = False
     has_users = False
     has_date = False
+    has_old_tls = False
     has_clean_end = True
     has_localhost = False
     has_long_urls = False
@@ -1511,6 +1516,7 @@ class Nuttx(Target):
         self.has_public_server = published
         self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
         self.has_mmio = "CONFIG_OCRE_VFS_MMIO=y\n" in config
+        self.has_old_tls = "CONFIG_MBEDTLS_SSL_PROTO_TLS1_2=y\n" in config
         self.can_change_name_server = not published
         if self.has_udp:
             self.examples += ("udp",)
