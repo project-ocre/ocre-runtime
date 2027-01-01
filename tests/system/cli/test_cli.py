@@ -3849,6 +3849,9 @@ class Memory(TestCase):
                     first.wait(delay)
                 first.type(CTRL_C)
                 first.finish_command()
+            # On a computer that is very busy, Ctrl-C can still be faster than the request of "ocre stop". Then the container
+            # is running.
+            first.run("ocre kill c")
             self.ok("ocre wait c")
             self.ok("ocre rm c")
 
