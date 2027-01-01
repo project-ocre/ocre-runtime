@@ -12,7 +12,9 @@
 
 #include <ocre/platform/local.h>
 
-int ocre_platform_local_pipe(int ends[2])
+int ocre_platform_local_pipe(int ends[2], size_t size)
 {
+	(void)size;
+
 	return pipe2(ends, O_CLOEXEC);
 }

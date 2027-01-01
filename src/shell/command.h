@@ -124,8 +124,16 @@ static inline void ocre_shell_use_terminal(const struct ocre_shell_session *sess
 
 	/* On the other systems, it is the input of this program, and the container has it anyway */
 
-	if (session->io->in != STDIN_FILENO) {
-		ocre_container_set_input(container, session->io->in);
+	if (session->io->in != STDIN_FILENO && !ocre_container_set_input(container, session->io->in)) {
+		/* While a command waits, the shell of Zephyr looks for Ctrl-C, and the other keys are lost. This tells
+		 * it that they are for a container, which can still need some time to start. After this, Ocre also
+		 * looks for Ctrl-C there.
+		 */
+
+		char nothing;
+		const ssize_t len = read(session->io->in, &nothing, 0);
+
+		(void)len;
 	}
 }
 

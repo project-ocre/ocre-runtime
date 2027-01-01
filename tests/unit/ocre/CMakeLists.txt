@@ -96,7 +96,7 @@ target_compile_definitions(test_keep_containers PRIVATE
 ocre_add_unit_test(container_log
     SOURCES container_log.c fake_stream.c ../../../src/ocre/container.c
     LIBRARIES OcreTestLibrary OcrePlatform uthash OcreVfs
-    WRAP write pthread_create pthread_cond_wait
+    WRAP write usleep clock_gettime pthread_create pthread_cond_wait ocre_platform_local_pipe
 )
 
 target_include_directories(test_container_log PRIVATE
@@ -113,6 +113,7 @@ target_compile_definitions(test_container_log PRIVATE
 ocre_add_unit_test(container_input
     SOURCES container_input.c fake_stream.c ../../../src/ocre/container.c
     LIBRARIES OcreTestLibrary OcrePlatform uthash OcreVfs
+    WRAP write clock_gettime pthread_cond_timedwait
 )
 
 target_include_directories(test_container_input PRIVATE

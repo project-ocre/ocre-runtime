@@ -135,12 +135,20 @@ With MCUmgr, there is no keyboard. So `ocre attach` and `ocre logs -f` are not p
 ### Input and output
 
 - The output and the errors of a container both go to the shell. Files and pipes as input and output are not possible.
-- A container that is not detached gets what you type, one line at a time. A line can have at most 127 characters, and Backspace deletes the last one. After Ctrl-D at the start of a line, the container finds the end of its input, until it starts again.
+- A container that is not detached gets what you type, one line at a time. A line can have at most 127 characters, and Backspace deletes the last one. After Ctrl-D at the start of a line, the container finds the end of its input, until it starts again. What you type after it is lost.
+- You can also paste a long text, if the container reads it. In a serial console, nothing stops your computer if the device is too slow, and only 256 characters can wait there. So if something is missing, paste less at once, or use SSH.
+- If the container does not read, this is different from Linux. In the first second of its program, what you type stays in the shell. If the container ends, it is the next command, so you can paste several commands at once. After the first second, what you type is for the container. About 1000 characters are kept for it. What you type after them stays in the shell for one more second, and is then lost. If the container ends in this second, the shell still gets it as a command.
 - With MCUmgr, a container that is not detached has no input, so it finds the end of it at once.
 
 ### Ctrl-C
 
 It ends the commands that wait for a container, [as on Linux](daemon.md#ctrl-c). To notice it, such a command reads all the keys after its first second. So the other keys that you type are lost, and do not go to the next command. If the command runs a container that is not detached, the container gets them.
+
+For such a container, Ctrl-C can need more time:
+
+- While the container starts, it waits until the program runs.
+- If the program does not read its input, this can take up to two seconds: one until Ctrl-C is noticed, and one until the program has ended, as with `ocre kill`.
+- If there are more than about 1000 characters before it that the container has not read, it has to wait for them. On Linux, this only happens with more than 4095. If the container reads none of them for one second, they are lost, and Ctrl-C works. To end the container at once, use `ocre kill` in another shell.
 
 A download, with `ocre pull`, `ocre load` or `ocre run`, cannot be interrupted.
 

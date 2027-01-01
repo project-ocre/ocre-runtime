@@ -170,7 +170,7 @@ A board cannot save an image whose layers [were compressed](Images.md#save-an-im
 
 - The paths of `-v` and the devices of `-D` are the ones of the system of the daemon, and not the ones of your computer.
 - `ocre pull` and `ocre load URL` download the image there. The files of `ocre load` and `ocre save` are [on your computer](#images).
-- With NuttX and Zephyr, everything that is [different in the monolithic mode](modes/monolithic.md#differences-to-the-daemon) stays different. For example, only the last 4 KB of the output are in the logs. On Zephyr, a container that is not detached has no input.
+- With NuttX and Zephyr, everything that is [different in the monolithic mode](modes/monolithic.md#differences-to-the-daemon) stays different. For example, only the last 4 KB of the output are in the logs. But the input is the one of the command on your computer, which can also be a file or a pipe.
 - `ocre` reads its input before the container needs it. So in a script, the commands after `ocre run` could miss a part of their input. If the container does not need any, use `ocre run ... < /dev/null`.
 
 ## Different versions

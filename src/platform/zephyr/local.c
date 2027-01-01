@@ -29,6 +29,7 @@
  * pipes for the streams of a client in the network.
  */
 
+/* How much can wait in each direction of a connection */
 #define BUFFER_SIZE	 256
 
 /* How often to look if there is something to read where this is not possible with poll() */
@@ -40,11 +41,13 @@ struct end {
 	struct end *other;
 	bool closed;
 	bool nonblocking;
+	bool wanted; /* Somebody has tried to read from it, or has waited for something to read */
 
-	/* What it can read */
+	/* What it can read. The size is 0 for the end of a pipe that is only for writing. */
+	uint8_t *buffer;
+	size_t size;
 	size_t start;
 	size_t len;
-	uint8_t buffer[BUFFER_SIZE];
 
 	/* These have a signal while this is true: there is something to read, there is room to write, and the other end
 	 * was closed. The first two are also true after this, because then nobody has to wait anymore.
@@ -75,6 +78,8 @@ struct connection {
 	struct end *pipes[OCRE_PLATFORM_LOCAL_FILES];
 
 	atomic_t references; /* The two ends, and the files of the server */
+
+	uint8_t buffers[]; /* Of both ends */
 };
 
 /* What the server uses instead of a file of the client */
@@ -114,6 +119,12 @@ static void set_signal(struct k_poll_signal *signal, bool value)
 	}
 }
 
+/* If nobody can write there, who tries it must not wait */
+static bool is_full(const struct end *end)
+{
+	return end->size && end->len == end->size;
+}
+
 /* The mutex must be locked */
 static void update(struct connection *connection)
 {
@@ -124,7 +135,7 @@ static void update(struct connection *connection)
 
 		if (!end->closed) {
 			set_signal(&end->readable, end->len || end->other->closed);
-			set_signal(&end->writable, end->other->len < BUFFER_SIZE || end->other->closed);
+			set_signal(&end->writable, !is_full(end->other) || end->other->closed);
 			set_signal(&end->hung_up, end->other->closed);
 		}
 	}
@@ -139,6 +150,8 @@ static ssize_t read_end(struct end *end, void *data, size_t size, bool wait)
 
 	k_mutex_lock(&connection->mutex, K_FOREVER);
 
+	end->wanted = true;
+
 	while (size && !end->len && !end->other->closed && wait) {
 		k_condvar_wait(&connection->changed, &connection->mutex, K_FOREVER);
 	}
@@ -146,10 +159,10 @@ static ssize_t read_end(struct end *end, void *data, size_t size, bool wait)
 	if (end->len) {
 		/* If it goes on at the beginning of the buffer, that is for the next time */
 
-		const size_t count = MIN(MIN(size, end->len), BUFFER_SIZE - end->start);
+		const size_t count = MIN(MIN(size, end->len), end->size - end->start);
 
 		memcpy(data, &end->buffer[end->start], count);
-		end->start = (end->start + count) % BUFFER_SIZE;
+		end->start = (end->start + count) % end->size;
 		end->len -= count;
 		ret = count;
 		update(connection);
@@ -173,19 +186,22 @@ static ssize_t write_end(struct end *end, const void *data, size_t size, bool wa
 
 	k_mutex_lock(&connection->mutex, K_FOREVER);
 
-	while (size && other->len == BUFFER_SIZE && !other->closed && wait) {
+	while (size && is_full(other) && !other->closed && wait) {
 		k_condvar_wait(&connection->changed, &connection->mutex, K_FOREVER);
 	}
 
-	if (other->closed) {
+	if (!other->size) {
+		errno = EBADF;
+		ret = -1;
+	} else if (other->closed) {
 		errno = EPIPE;
 		ret = -1;
-	} else if (size && other->len == BUFFER_SIZE) {
+	} else if (size && is_full(other)) {
 		errno = EAGAIN;
 		ret = -1;
 	} else {
-		const size_t first = (other->start + other->len) % BUFFER_SIZE;
-		const size_t count = MIN(MIN(size, BUFFER_SIZE - other->len), BUFFER_SIZE - first);
+		const size_t first = (other->start + other->len) % other->size;
+		const size_t count = MIN(MIN(size, other->size - other->len), other->size - first);
 
 		memcpy(&other->buffer[first], data, count);
 		other->len += count;
@@ -282,6 +298,10 @@ static int connection_poll_prepare(struct end *end, const struct zsock_pollfd *p
 	int rc = 0;
 
 	if (pfd->events & ZSOCK_POLLIN) {
+		k_mutex_lock(&end->connection->mutex, K_FOREVER);
+		end->wanted = true;
+		k_mutex_unlock(&end->connection->mutex);
+
 		rc = add_event(&end->readable, event, last);
 	}
 
@@ -305,7 +325,7 @@ static int connection_poll_update(struct end *end, struct zsock_pollfd *pfd, str
 		pfd->revents |= ZSOCK_POLLIN;
 	}
 
-	if (out && end->other->len < BUFFER_SIZE && !end->other->closed) {
+	if (out && !is_full(end->other) && !end->other->closed) {
 		pfd->revents |= ZSOCK_POLLOUT;
 	}
 
@@ -488,9 +508,10 @@ int ocre_platform_local_accept(int listener)
 	return fd;
 }
 
-static struct connection *create_connection(void)
+/* The sizes are for what each of them can read */
+static struct connection *create_connection(size_t client_size, size_t server_size)
 {
-	struct connection *connection = calloc(1, sizeof(*connection));
+	struct connection *connection = calloc(1, sizeof(*connection) + client_size + server_size);
 	if (!connection) {
 		errno = ENOMEM;
 		return NULL;
@@ -507,6 +528,11 @@ static struct connection *create_connection(void)
 		k_poll_signal_init(&ends[i]->hung_up);
 	}
 
+	connection->client.buffer = connection->buffers;
+	connection->client.size = client_size;
+	connection->server.buffer = connection->buffers + client_size;
+	connection->server.size = server_size;
+
 	k_mutex_init(&connection->mutex);
 	k_mutex_init(&connection->files_mutex);
 	k_condvar_init(&connection->changed);
@@ -516,9 +542,9 @@ static struct connection *create_connection(void)
 	return connection;
 }
 
-int ocre_platform_local_pipe(int ends[2])
+int ocre_platform_local_pipe(int ends[2], size_t size)
 {
-	struct connection *connection = create_connection();
+	struct connection *connection = create_connection(size, 0);
 	if (!connection) {
 		return -1;
 	}
@@ -548,11 +574,28 @@ int ocre_platform_local_pipe(int ends[2])
 	return 0;
 }
 
+bool ocre_platform_local_is_wanted(int end)
+{
+	struct end *writer = zvfs_get_fd_obj(end, &connection_vtable.fd_vtable, EBADF);
+
+	if (!writer) {
+		return false;
+	}
+
+	k_mutex_lock(&writer->connection->mutex, K_FOREVER);
+
+	const bool wanted = writer->other->wanted;
+
+	k_mutex_unlock(&writer->connection->mutex);
+
+	return wanted;
+}
+
 int ocre_platform_local_connect(const char *path)
 {
 	ARG_UNUSED(path);
 
-	struct connection *connection = create_connection();
+	struct connection *connection = create_connection(BUFFER_SIZE, BUFFER_SIZE);
 	if (!connection) {
 		return -1;
 	}
@@ -860,7 +903,9 @@ static ssize_t read_nothing(void *arg, void *data, size_t size)
 	ARG_UNUSED(data);
 	ARG_UNUSED(size);
 
-	return 0;
+	/* With 0, there would be nothing yet, and a container would wait forever */
+
+	return OCRE_PLATFORM_STREAM_END;
 }
 
 static bool ignore(void *arg, const void *data, size_t len)

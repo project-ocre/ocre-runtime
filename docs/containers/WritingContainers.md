@@ -95,7 +95,7 @@ Where the input and the output go depends on how the container is started:
 | | Output and error | Input |
 |---|---|---|
 | Not detached, on Linux and NuttX | The ones of the `ocre` command, and the log | The one of the `ocre` command |
-| Not detached, on Zephyr | The shell where the command was typed, and the log | None: it is always at the end |
+| Not detached, on Zephyr | The shell where the command was typed, and the log | [What is typed there](../using/modes/monolithic.md#input-and-output), one line at a time |
 | Detached (`-d`) | Only the log. [`ocre logs`](../using/cli/ocre.md#ocre-container-logs) and [`ocre attach`](../using/cli/ocre.md#ocre-container-attach) show it | None. With `-i`, what is typed in `ocre attach` |
 
 An application that uses the [Ocre Library](../building/application/OcreLibrary.md) takes the place of the command. It can also give its own file descriptors to a container. Without them, a detached container never reads the standard input of the application.
@@ -319,7 +319,7 @@ The same image runs on Linux, NuttX and Zephyr. Linux has everything on this pag
 | Time of a file, `utimensat()`, `futimens()` | As on Linux | Not supported |
 | `rename()` and `unlink()` of a file that is open | As on Linux with littlefs | Fail with `EBUSY` |
 | `posix_fallocate()`, `posix_fadvise()` | As on Linux | Not supported |
-| Standard input | As on Linux | Always at the end, except for a detached container that was created with `-i` |
+| Standard input | As on Linux | What is typed in the shell, with at most 127 characters in a line. Files and pipes are [not possible](../using/modes/monolithic.md#input-and-output), except with the remote control |
 | Threads | As on Linux, but all of them have the same priority | A fixed number for all the containers together, and all of them have the same priority. Check the [threads on Zephyr](../building/application/ZephyrConfiguration.md#threads) |
 | `SO_LINGER` | As on Linux | Not supported |
 | `TCP_QUICKACK`, `TCP_FASTOPEN_CONNECT` | Not supported | Not supported |

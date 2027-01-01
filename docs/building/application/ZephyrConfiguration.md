@@ -283,7 +283,7 @@ The Zephyr shell also has the lowest priority by default. Then a busy container 
 
 With this, `ocre logs` and `ocre_container_logs()` show the last output of a container, and `ocre attach` the new one. When the log is full, the oldest output is dropped. Nothing is written to the flash, so the logs are lost when the device restarts.
 
-A detached container then only writes to its log, and not to the console. The other containers write to both. With 0, there are no logs, and all of them write to the console.
+A detached container then only writes to its log, and not to the console. The other containers write to both. With 0, there are no logs, and all of them write to the console. Then `ocre attach` is not possible, and a container that is not detached cannot read what is typed.
 
 The memory is in the external RAM with `CONFIG_SHARED_MULTI_HEAP`, otherwise in the C library heap. It is allocated when the container starts for the first time, and freed when the container is removed.
 

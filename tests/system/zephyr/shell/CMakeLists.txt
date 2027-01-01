@@ -33,6 +33,7 @@ target_link_libraries(app
     PUBLIC
     OcreCore
     OcrePlatform
+    OcreRuntimeWamr
     OcreShell
     Unity
 )

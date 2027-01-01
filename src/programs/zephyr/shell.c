@@ -124,7 +124,9 @@ static ssize_t read_input(void *arg, void *data, size_t size)
 {
 	struct terminal *terminal = arg;
 
-	atomic_set(&terminal->in_use, true);
+	/* Without logs, a container cannot read it, and then nobody else looks for Ctrl-C */
+
+	atomic_set(&terminal->in_use, CONFIG_OCRE_CONTAINER_LOG_SIZE > 0);
 
 	const ssize_t len = read_from_shell(terminal, data, size);
 
