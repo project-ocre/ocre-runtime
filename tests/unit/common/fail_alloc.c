@@ -6,8 +6,14 @@
  */
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#ifdef __ZEPHYR__
+#include <zephyr/kernel.h>
+#endif
 
 #include "fail_alloc.h"
 
@@ -18,18 +24,53 @@ void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *p, size_t size);
 char *__real_strdup(const char *s);
 
-static __thread int remaining = 0;
-static __thread bool failed = false;
-static __thread size_t max_size = 0; /* 0 if there is none */
+static OCRE_TEST_THREAD_LOCAL int remaining = 0;
+static OCRE_TEST_THREAD_LOCAL bool failed = false;
+static OCRE_TEST_THREAD_LOCAL size_t max_size = 0; /* 0 if there is none */
+
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+static intptr_t test_thread;
+
+static intptr_t get_thread(void)
+{
+#ifdef __ZEPHYR__
+	return (intptr_t)k_current_get();
+#else
+	return gettid();
+#endif
+}
+
+/* The system and the other programs use the same functions */
+static bool is_test_thread(void)
+{
+	return get_thread() == test_thread;
+}
+
+static void set_test_thread(void)
+{
+	test_thread = get_thread();
+}
+#else
+static bool is_test_thread(void)
+{
+	return true;
+}
+
+static void set_test_thread(void)
+{
+}
+#endif
 
 void fail_alloc_start(int n)
 {
+	set_test_thread();
 	remaining = n;
 	failed = false;
 }
 
 void fail_alloc_above(size_t size)
 {
+	set_test_thread();
 	max_size = size;
 	failed = false;
 }
@@ -40,6 +81,16 @@ bool fail_alloc_stop(void)
 	max_size = 0;
 
 	return failed;
+}
+
+/* On the boards, the C library is a part of the firmware, so the linker has also replaced the calls between its
+ * functions. For the code under test, they are only one allocation.
+ */
+static OCRE_TEST_THREAD_LOCAL bool inside = false;
+
+static bool is_active(void)
+{
+	return (remaining || max_size) && !inside && is_test_thread();
 }
 
 static bool should_fail(size_t size)
@@ -58,20 +109,56 @@ static bool should_fail(size_t size)
 
 void *__wrap_malloc(size_t size)
 {
-	return should_fail(size) ? NULL : __real_malloc(size);
+	return is_active() && should_fail(size) ? NULL : __real_malloc(size);
 }
 
 void *__wrap_calloc(size_t count, size_t size)
 {
-	return should_fail(count * size) ? NULL : __real_calloc(count, size);
+	if (!is_active()) {
+		return __real_calloc(count, size);
+	}
+
+	if (should_fail(count * size)) {
+		return NULL;
+	}
+
+	inside = true;
+	void *p = __real_calloc(count, size);
+	inside = false;
+
+	return p;
 }
 
 void *__wrap_realloc(void *p, size_t size)
 {
-	return should_fail(size) ? NULL : __real_realloc(p, size);
+	if (!is_active()) {
+		return __real_realloc(p, size);
+	}
+
+	if (should_fail(size)) {
+		return NULL;
+	}
+
+	inside = true;
+	p = __real_realloc(p, size);
+	inside = false;
+
+	return p;
 }
 
 char *__wrap_strdup(const char *s)
 {
-	return should_fail(strlen(s) + 1) ? NULL : __real_strdup(s);
+	if (!is_active()) {
+		return __real_strdup(s);
+	}
+
+	if (should_fail(strlen(s) + 1)) {
+		return NULL;
+	}
+
+	inside = true;
+	char *copy = __real_strdup(s);
+	inside = false;
+
+	return copy;
 }

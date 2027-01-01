@@ -9,7 +9,7 @@ This page is for everybody who changes Ocre. It shows how to build and run the u
 
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-Currently, these only run on Linux, also [with 32 bits](#32-bits). Some of them test code for NuttX and Zephyr: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. They are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
+All of them run on Linux, also [with 32 bits](#32-bits). The ones that only need plain C also run [on NuttX and Zephyr](#nuttx-and-zephyr). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
 
 To test Ocre as a whole, check the [System tests](SystemTests.md).
 
@@ -42,6 +42,26 @@ make -j run-unittests
 
 Use another build directory than for the normal tests. Without `-O1`, it also works, but the signatures of the images take several minutes. This needs the Linux [Devcontainer](../../building/Devcontainers.md), or the packages and the two links of its Dockerfile. On a computer with Arm, including a Mac, the Devcontainer does not have them, and an emulator does not work well: the sanitizer hangs, and the tests that look at the threads in the kernel see the ones of the emulator. CI runs them for each pull request.
 
+## NuttX and Zephyr
+
+The list of the tests is `tests/unit/boards.inc`. It says which ones also run on the boards, and why the others do not. The ones for the boards are together in one program, `tests/system/unit.c`, which is the suite `unit` of the [system tests](SystemTests.md). Build it and run it as the other suites there, from the root of the repository:
+
+```sh
+# NuttX
+tests/system/nuttx/run_suites.sh sim unit
+tests/system/nuttx/run_suites.sh mps2-an521 unit
+
+# Zephyr
+tests/system/zephyr/run_suites.sh native_sim/native/64 unit
+tests/system/zephyr/run_suites.sh mps2/an521/cpu0 unit
+```
+
+They use the same Ocre Library as the rest of the firmware, with the configuration and the C library of the board. So they find what is different there: 32 bits, the alignment, the size of the stack, or a limit.
+
+- The compiler includes `tests/unit/common/board_test.h` before each test. It gives other names to `main()`, `setUp()` and `tearDown()`, so the tests do not change.
+- The firmware has the files that the tests read, such as the ones in `data`.
+- The linker replaces `malloc()` and the functions of `UNIT_TEST_WRAP()` in the whole firmware.
+
 ## Details
 
 | Directory | Component | Replaced by a fake |
@@ -61,9 +81,21 @@ The fake runtime engine is in `tests/unit/ocre/fake_runtime.c`. It runs no code:
 
 Test what the headers and the documentation define, and not how it is implemented. Use `ocre_add_unit_test()` to add a new test program in the `CMakeLists.txt` of the component.
 
+Then add a line to `tests/unit/boards.inc`. Without it, CMake fails.
+
+- Does the test only need C, files and memory? Then use `UNIT_TEST()`, with its name and its file. There is nothing else to do: the next build for NuttX and Zephyr has it.
+- If only one of the two systems can run it, use `UNIT_TEST_NUTTX()` or `UNIT_TEST_ZEPHYR()`, with the reason.
+- If it reads a file of the repository, use `read_repository_file()`, and also add a line with `UNIT_TEST_DATA()`.
+- Only if it cannot run on a board, use `UNIT_TEST_ONLY_LINUX()`, below the reason that it has. That it fails there is no reason: find out why.
+- For temporary files, use the functions of `common/files.h`, and not `/tmp`. A board has another directory, and no symbolic links. On Zephyr, `fopen()` also does not work for a file.
+- For a variable of a thread, use `OCRE_TEST_THREAD_LOCAL`, and not `__thread`. On the boards, only one thread runs the tests.
+- Use `malloc()` for a large buffer, and not `static`. All the tests are in one firmware, so their static variables are in the RAM of the board at the same time.
+
+These helpers are for all the tests, or only for the ones on Linux:
+
 - To test the lack of memory, use `fail_alloc_start()`.
-- To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test.
-- To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this.
+- To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test. On the boards, this is only possible for a function that nothing else there needs, with `UNIT_TEST_WRAP()`.
+- To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this. Only on Linux.
 
 ### Random data
 

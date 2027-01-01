@@ -5,6 +5,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+
 #include <ocre/platform/config.h>
 
 #include <preload.h>
@@ -40,9 +46,15 @@ static void start_daemon(void)
 }
 #endif
 
-/* The first program that NuttX starts. Everything is in a tmpfs, that the board mounts at /tmp. */
+/* The first program that NuttX starts. Everything is in a tmpfs at /tmp. Most boards mount it, but not the Pico. */
 int main(void)
 {
+	struct stat st;
+
+	if (stat(CONFIG_LIBC_TMPDIR, &st) && mount(NULL, CONFIG_LIBC_TMPDIR, "tmpfs", 0, NULL)) {
+		printf("Failed to mount '%s': %s\n", CONFIG_LIBC_TMPDIR, strerror(errno));
+	}
+
 	if (ocre_firmware_create_directories(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY)) {
 		return 1;
 	}

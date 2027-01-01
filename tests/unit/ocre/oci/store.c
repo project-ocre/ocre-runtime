@@ -12,16 +12,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <unity.h>
 
 #include "oci/names.h"
 #include "oci/store.h"
-#include "util/rm_rf.h"
 
 #include "fail_alloc.h"
+#include "files.h"
 #include "oci_fixture.h"
 
 /* The first 14 digits of A and B are the same */
@@ -32,7 +30,6 @@
 	"0000000000000000000000000000000000000000000000000"
 #define HEX_C "cccccccccccccc" ZEROS
 
-static char dir[] = "/tmp/ocre-store-XXXXXX";
 static char listed[512];
 static int fail_list; /* The callback stops at this image. 0 is never */
 
@@ -40,28 +37,12 @@ static void make_file(const char *directory, const char *name, const char *conte
 {
 	char path[256];
 
-	snprintf(path, sizeof(path), "%s/%s", dir, directory);
-
-	if (mkdir(path, 0755)) {
-		TEST_ASSERT_EQUAL_INT(EEXIST, errno);
+	if (!tmp_exists(directory)) {
+		tmp_mkdir(directory);
 	}
 
-	snprintf(path, sizeof(path), "%s/%s/%s", dir, directory, name);
-
-	FILE *file = fopen(path, "w");
-
-	TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
-	fwrite(content, 1, size, file);
-	fclose(file);
-}
-
-static bool is_there(const char *path)
-{
-	char text[256];
-
-	snprintf(text, sizeof(text), "%s/%s", dir, path);
-
-	return !access(text, F_OK);
+	snprintf(path, sizeof(path), "%s/%s", directory, name);
+	tmp_write(path, content, size);
 }
 
 static void get_digest(const char *hex, uint8_t *digest)
@@ -93,20 +74,19 @@ static void set_name(const char *name, const char *hex)
 	uint8_t digest[OCRE_OCI_DIGEST_SIZE];
 
 	get_digest(hex, digest);
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_names_set(dir, name, digest));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_names_set(tmp_dir, name, digest));
 }
 
 void setUp(void)
 {
-	strcpy(dir + strlen(dir) - 6, "XXXXXX");
-	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
+	tmp_dir_create();
 	listed[0] = '\0';
 	fail_list = 0;
 }
 
 void tearDown(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+	tmp_dir_remove();
 }
 
 /* 0 is never. Otherwise, the n-th call fails. */
@@ -129,7 +109,7 @@ static int add_listed(void *arg, const struct ocre_oci_image *image)
 {
 	char text[128];
 
-	TEST_ASSERT_EQUAL_PTR(dir, arg);
+	TEST_ASSERT_EQUAL_PTR(tmp_dir, arg);
 
 	if (image->info) {
 		TEST_ASSERT_EQUAL_STRING("wasip1/wasm", image->info->platform);
@@ -147,7 +127,7 @@ static int add_listed(void *arg, const struct ocre_oci_image *image)
 
 static void test_list(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(dir, add_listed, dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(tmp_dir, add_listed, tmp_dir));
 	TEST_ASSERT_EQUAL_STRING("", listed);
 
 	make_image(HEX_A);
@@ -163,12 +143,12 @@ static void test_list(void)
 	make_file("sha256-1234", "info", "x", 1);
 	make_file(".load-1234567", "info", "x", 1);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(dir, add_listed, dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(tmp_dir, add_listed, tmp_dir));
 	TEST_ASSERT_EQUAL_STRING("b:1=aab0 a:1=aa00 b:2=aab0 none=cc00 ", listed);
 
 	for (int i = 1; i <= 4; i++) {
 		fail_list = i;
-		TEST_ASSERT_EQUAL_INT(5, ocre_oci_store_list(dir, add_listed, dir));
+		TEST_ASSERT_EQUAL_INT(5, ocre_oci_store_list(tmp_dir, add_listed, tmp_dir));
 	}
 }
 
@@ -184,19 +164,19 @@ static void test_list_damaged(void)
 	set_name("a:1", HEX_A);
 	set_name("b:1", HEX_B);
 	make_file("sha256-" HEX_A, "info", "x", 1);
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(dir, add_listed, dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(tmp_dir, add_listed, tmp_dir));
 	TEST_ASSERT_EQUAL_STRING("damaged:a:1=aa00 b:1=aab0 none=cc00 ", listed);
 
 	/* The others can be removed, but the damaged one could need any layer. After it, everything goes away. */
 
 	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_B, NULL));
-	TEST_ASSERT_FALSE(is_there("sha256-" HEX_B));
-	TEST_ASSERT_TRUE(is_there("layers/" HEX_A));
-	TEST_ASSERT_TRUE(is_there("layers/" HEX_B));
+	TEST_ASSERT_FALSE(tmp_exists("sha256-" HEX_B));
+	TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_A));
+	TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_B));
 	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_A, NULL));
-	TEST_ASSERT_FALSE(is_there("layers/" HEX_A));
-	TEST_ASSERT_FALSE(is_there("layers/" HEX_B));
-	TEST_ASSERT_TRUE(is_there("layers/" HEX_C));
+	TEST_ASSERT_FALSE(tmp_exists("layers/" HEX_A));
+	TEST_ASSERT_FALSE(tmp_exists("layers/" HEX_B));
+	TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_C));
 }
 
 /* If a directory can only be read in part, the other images must not lose their layers */
@@ -210,14 +190,14 @@ static void test_directory_error(void)
 		make_image(HEX_B);
 		fail_readdir = n;
 
-		const int rc = ocre_oci_store_clean(dir, false);
+		const int rc = ocre_oci_store_clean(tmp_dir, false);
 
 		failed = !fail_readdir;
 		fail_readdir = 0;
 		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, rc);
-		TEST_ASSERT_TRUE(is_there("layers/" HEX_A));
-		TEST_ASSERT_TRUE(is_there("layers/" HEX_B));
-		TEST_ASSERT_TRUE(is_there("layers/" HEX_C));
+		TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_A));
+		TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_B));
+		TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_C));
 	}
 }
 
@@ -229,7 +209,7 @@ static const char *find(const char *text)
 	uint8_t digest[OCRE_OCI_DIGEST_SIZE] = {0};
 	struct ocre_error error = {0};
 	char *name;
-	const int rc = check_error(ocre_oci_store_find(dir, text, digest, &name, &error), &error);
+	const int rc = check_error(ocre_oci_store_find(tmp_dir, text, digest, &name, &error), &error);
 
 	if (rc) {
 		TEST_ASSERT_NULL(name);
@@ -320,10 +300,7 @@ static void test_find_digest(void)
 
 static void test_find_not_readable(void)
 {
-	char path[64];
-
-	snprintf(path, sizeof(path), "%s/names", dir);
-	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+	tmp_mkdir("names");
 	TEST_ASSERT_NOT_NULL(strstr(find("hello"), "The images cannot be read: "));
 }
 
@@ -333,7 +310,7 @@ static int remove_image(const char *hex, const char *name)
 
 	get_digest(hex, digest);
 
-	return ocre_oci_store_remove(dir, digest, name);
+	return ocre_oci_store_remove(tmp_dir, digest, name);
 }
 
 /* The last name removes the image. A layer that another image has stays. */
@@ -348,23 +325,23 @@ static void test_remove_name(void)
 	set_name("a:2", HEX_A);
 	set_name("b:1", HEX_B);
 	get_digest(HEX_A, digest);
-	TEST_ASSERT_EQUAL_INT(1, ocre_oci_store_has_name(dir, digest, NULL));
-	TEST_ASSERT_EQUAL_INT(1, ocre_oci_store_has_name(dir, digest, "a:1"));
+	TEST_ASSERT_EQUAL_INT(1, ocre_oci_store_has_name(tmp_dir, digest, NULL));
+	TEST_ASSERT_EQUAL_INT(1, ocre_oci_store_has_name(tmp_dir, digest, "a:1"));
 
 	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_A, "a:1"));
 	ASSERT_FIND("Image 'a:1' does not exist", "a:1");
 	ASSERT_FIND("a:2=aa00", "a:2");
-	TEST_ASSERT_TRUE(is_there("layers/" HEX_A));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_has_name(dir, digest, "a:2"));
+	TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_A));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_has_name(tmp_dir, digest, "a:2"));
 
 	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_A, "a:2"));
 	ASSERT_FIND("Image 'sha256:" HEX_A "' does not exist", "sha256:" HEX_A);
-	TEST_ASSERT_FALSE(is_there("sha256-" HEX_A));
-	TEST_ASSERT_FALSE(is_there("layers/" HEX_A));
-	TEST_ASSERT_TRUE(is_there("layers/" HEX_C));
-	TEST_ASSERT_TRUE(is_there("layers/" HEX_B));
+	TEST_ASSERT_FALSE(tmp_exists("sha256-" HEX_A));
+	TEST_ASSERT_FALSE(tmp_exists("layers/" HEX_A));
+	TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_C));
+	TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_B));
 	ASSERT_FIND("b:1=aab0", "b:1");
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_has_name(dir, digest, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_has_name(tmp_dir, digest, NULL));
 }
 
 static void test_remove_digest(void)
@@ -375,15 +352,15 @@ static void test_remove_digest(void)
 	set_name("b:1", HEX_B);
 	set_name("a:2", HEX_A);
 	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_A, NULL));
-	TEST_ASSERT_FALSE(is_there("sha256-" HEX_A));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(dir, add_listed, dir));
+	TEST_ASSERT_FALSE(tmp_exists("sha256-" HEX_A));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_list(tmp_dir, add_listed, tmp_dir));
 	TEST_ASSERT_EQUAL_STRING("b:1=aab0 ", listed);
 
 	/* Without a name */
 
 	make_image(HEX_A);
 	TEST_ASSERT_EQUAL_INT(0, remove_image(HEX_A, NULL));
-	TEST_ASSERT_FALSE(is_there("layers/" HEX_A));
+	TEST_ASSERT_FALSE(tmp_exists("layers/" HEX_A));
 }
 
 static void test_no_memory(void)
@@ -405,7 +382,7 @@ static void test_no_memory(void)
 
 			fail_alloc_start(n);
 
-			const int rc = ocre_oci_store_find(dir, texts[i], digest, &name, &error);
+			const int rc = ocre_oci_store_find(tmp_dir, texts[i], digest, &name, &error);
 
 			failed = fail_alloc_stop();
 			TEST_ASSERT_EQUAL_INT_MESSAGE(failed ? -1 : 0, check_error(rc, &error), texts[i]);
@@ -425,14 +402,21 @@ static void test_no_memory(void)
 		get_digest(HEX_A, digest);
 		fail_alloc_start(n);
 
-		const int rc = ocre_oci_store_remove(dir, digest, NULL);
+		const int rc = ocre_oci_store_remove(tmp_dir, digest, NULL);
 
 		failed = fail_alloc_stop();
+#ifdef __ZEPHYR__
+		/* There, functions such as unlinkat() need memory too, and ocre_util_rm_rf() calls them again */
+
+		TEST_ASSERT_TRUE(!rc || (rc == -1 && failed));
+		TEST_ASSERT_TRUE(rc || !tmp_exists("sha256-" HEX_A));
+#else
 		TEST_ASSERT_EQUAL_INT(failed ? -1 : 0, rc);
-		TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_remove(dir, digest, NULL));
-		TEST_ASSERT_FALSE(is_there("sha256-" HEX_A));
-		TEST_ASSERT_FALSE(is_there("layers/" HEX_A));
-		TEST_ASSERT_TRUE(is_there("layers/" HEX_B));
+#endif
+		TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_remove(tmp_dir, digest, NULL));
+		TEST_ASSERT_FALSE(tmp_exists("sha256-" HEX_A));
+		TEST_ASSERT_FALSE(tmp_exists("layers/" HEX_A));
+		TEST_ASSERT_TRUE(tmp_exists("layers/" HEX_B));
 	}
 }
 

@@ -18,7 +18,11 @@
 
 #include "../common/fail_alloc.h"
 
-#define PATH  "./test.key"
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define PATH OCRE_TEST_BOARD_DIRECTORY "/test.key"
+#else
+#define PATH "./test.key"
+#endif
 
 /* These are only examples. No device has them. */
 #define ZEROS "0000000000000000000000000000000000000000000000000000000000000000"
@@ -186,7 +190,7 @@ static void test_invalid_files(void)
 	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_read(PATH, NULL, &key, &error));
 	TEST_ASSERT_EQUAL_STRING("Failed to open the key file '" PATH "': No such file or directory", error.text);
 	ocre_error_clear(&error);
-	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_read("/tmp", NULL, &key, &error));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_read("/", NULL, &key, &error));
 
 	write_file("a:" ONES, 66);
 	fail_alloc_start(1);
@@ -194,6 +198,8 @@ static void test_invalid_files(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
+/* The boards have only one user */
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 static void test_permissions(void)
 {
 	static const mode_t modes[] = {0640, 0604, 0620, 0602, 0610, 0601, 0644};
@@ -220,6 +226,7 @@ static void test_permissions(void)
 		TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_read(PATH, NULL, &key, NULL));
 	}
 }
+#endif
 
 int main(void)
 {
@@ -229,6 +236,8 @@ int main(void)
 	RUN_TEST(test_check);
 	RUN_TEST(test_invalid);
 	RUN_TEST(test_invalid_files);
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 	RUN_TEST(test_permissions);
+#endif
 	return UNITY_END();
 }

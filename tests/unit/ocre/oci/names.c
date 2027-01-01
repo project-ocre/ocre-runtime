@@ -20,6 +20,7 @@
 #include "oci/text.h"
 
 #include "fail_alloc.h"
+#include "files.h"
 #include "oci_fixture.h"
 
 #define LINE_SIZE 1024
@@ -35,18 +36,24 @@ void tearDown(void)
 
 /* Reads a line of a list, and cuts it into its fields. %XX is one byte. Returns how many fields, or 0 at the end. */
 
-static int next_case(FILE *file, char line[LINE_SIZE], char *fields[4])
+static int next_case(const char **text, char line[LINE_SIZE], char *fields[4])
 {
 	do {
-		if (!fgets(line, LINE_SIZE, file)) {
+		const size_t len = strcspn(*text, "\n");
+
+		if (!**text) {
 			return 0;
 		}
-	} while (line[0] == '#' || line[0] == '\n');
+
+		TEST_ASSERT_LESS_THAN_size_t(LINE_SIZE, len);
+		memcpy(line, *text, len);
+		line[len] = '\0';
+		*text += len + ((*text)[len] == '\n');
+	} while (line[0] == '#' || line[0] == '\0');
 
 	char *out = line;
 	int count = 0;
 
-	line[strcspn(line, "\n")] = '\0';
 	fields[count++] = out;
 
 	for (const char *in = line; *in; in++) {
@@ -67,19 +74,6 @@ static int next_case(FILE *file, char line[LINE_SIZE], char *fields[4])
 	*out = '\0';
 
 	return count;
-}
-
-static FILE *open_cases(const char *name)
-{
-	char path[512];
-
-	snprintf(path, sizeof(path), "%s/%s", OCRE_TEST_OCI_DATA, name);
-
-	FILE *file = fopen(path, "r");
-
-	TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
-
-	return file;
 }
 
 static int parse_need(const char *name, const char *value, struct ocre_oci_need *need)
@@ -131,12 +125,13 @@ static void check_need(int rc, const char *const *fields, struct ocre_oci_need *
 
 static void test_needs(void)
 {
-	FILE *file = open_cases("needs.txt");
+	char *cases = read_repository_file("tests/unit/ocre/oci/data/needs.txt", NULL);
+	const char *next = cases;
 	char line[LINE_SIZE];
 	char *fields[4];
 	int count = 0;
 
-	for (int n = next_case(file, line, fields); n; n = next_case(file, line, fields)) {
+	for (int n = next_case(&next, line, fields); n; n = next_case(&next, line, fields)) {
 		const bool parsed = !strcmp(fields[0], "ok") || !strcmp(fields[0], "newer");
 		struct ocre_oci_need need;
 
@@ -145,7 +140,7 @@ static void test_needs(void)
 		count++;
 	}
 
-	fclose(file);
+	free(cases);
 	TEST_ASSERT_GREATER_THAN_INT(140, count);
 }
 
@@ -195,12 +190,13 @@ static int parse_reference(const char *text, struct ocre_oci_reference *referenc
 
 static void test_references(void)
 {
-	FILE *file = open_cases("references.txt");
+	char *cases = read_repository_file("tests/unit/ocre/oci/data/references.txt", NULL);
+	const char *next = cases;
 	char line[LINE_SIZE];
 	char *fields[4];
 	int count = 0;
 
-	for (int n = next_case(file, line, fields); n; n = next_case(file, line, fields)) {
+	for (int n = next_case(&next, line, fields); n; n = next_case(&next, line, fields)) {
 		struct ocre_oci_reference reference;
 		char text[LINE_SIZE];
 
@@ -219,24 +215,27 @@ static void test_references(void)
 		ocre_oci_reference_free(&reference);
 	}
 
-	fclose(file);
+	free(cases);
 	TEST_ASSERT_GREATER_THAN_INT(70, count);
 }
 
 static void test_reference_messages(void)
 {
+	const size_t len = 10000;
+	char *text = malloc(len + 1);
 	struct ocre_oci_reference reference;
-	char text[10000];
 
+	TEST_ASSERT_NOT_NULL(text);
 	TEST_ASSERT_EQUAL_INT(-1, parse_reference("docker.io/hello", &reference));
 	TEST_ASSERT_EQUAL_STRING("There is no 'docker.io/hello'. Its name is 'docker.io/library/hello'", error_text);
 	ASSERT_FAILS("the tag is not valid", parse_reference("hello:-", &reference));
 
 	/* Refused before it is copied */
 
-	memset(text, 'a', sizeof(text) - 1);
-	text[sizeof(text) - 1] = '\0';
+	memset(text, 'a', len);
+	text[len] = '\0';
 	ASSERT_FAILS("at most 456 characters", parse_reference(text, &reference));
+	free(text);
 }
 
 /* What the file with the settings of the registries can have, and "ocre login" */

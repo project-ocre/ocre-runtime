@@ -14,6 +14,11 @@
 
 #include "fail_alloc.h"
 
+/* The next file has these two functions too. The firmware of the boards already has the ones of the platform. */
+
+#define ocre_platform_downloads_open  proxy_downloads_open
+#define ocre_platform_downloads_close proxy_downloads_close
+
 #include "../../../src/platform/common/download.h"
 #include "../../../src/platform/common/proxy.h"
 

@@ -120,10 +120,17 @@ static void check_examples(const struct example *examples, size_t count)
 static void test_connections(void)
 {
 	static const struct example examples[] = {
+#ifdef CONFIG_OCRE_VFS_NET_NO_HALF_CLOSE
+		{"tcp_client,dst=127.0.0.1,port=1",
+		 {"connection", "connection,ro", "connection,wo"},
+		 {"server", "packets", "network", "connect", "connection,other", "connection,half-close"}},
+		{"tcp_server,port=1", {"server"}, {"connection", "packet-server", "server,half-close"}},
+#else
 		{"tcp_client,dst=127.0.0.1,port=1",
 		 {"connection", "connection,ro", "connection,wo", "connection,half-close"},
 		 {"server", "packets", "network", "connect", "connection,other"}},
 		{"tcp_server,port=1", {"server", "server,half-close"}, {"connection", "packet-server"}},
+#endif
 		{"stream,name=a",
 		 {"connection", "connection,ro", "connection,wo", "connection,half-close"},
 		 {"server", "packets"}},
@@ -205,8 +212,10 @@ static void test_files(void)
 		{file_ro, {"file,ro"}, {"file", "device,ro"}},
 		{directory, {"directory", "directory,ro"}, {"file", "device", "connection", "timer"}},
 		{directory_ro, {"directory,ro"}, {"directory"}},
+#ifndef __ZEPHYR__ /* Its devices are not files */
 		{"bind,src=/dev/null", {"device", "device,ro"}, {"file", "directory"}},
 		{"bind,src=/dev/null,ro", {"device,ro"}, {"device"}},
+#endif
 	};
 
 	CHECK_EXAMPLES(examples);

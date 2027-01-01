@@ -222,9 +222,17 @@ static void test_damaged_layer(void)
 	remove(layer);
 	TEST_ASSERT_EQUAL_INT(-ENOENT, open_file("/lost", OCRE_VFS_READ, &file));
 	mkdir(layer, 0755);
-	TEST_ASSERT_EQUAL_INT(0, open_file("/lost", OCRE_VFS_READ, &file));
-	TEST_ASSERT_EQUAL_INT(-EISDIR, ocre_vfs_read(file, buffer, sizeof(buffer), 0, false, NULL));
-	ocre_vfs_close(file);
+
+	/* Zephyr does not open a directory, and NuttX has no position in it */
+
+	ssize_t rc = open_file("/lost", OCRE_VFS_READ, &file);
+
+	if (!rc) {
+		rc = ocre_vfs_read(file, buffer, sizeof(buffer), 0, false, NULL);
+		ocre_vfs_close(file);
+	}
+
+	TEST_ASSERT_TRUE(rc == -EISDIR || rc == -EINVAL);
 }
 
 static bool fits(const char *path, const char *protocol, const char *word)

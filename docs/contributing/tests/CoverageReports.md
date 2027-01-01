@@ -45,7 +45,7 @@ You can run `make` again in the same directory. It only uses the data of the las
 
 ## NuttX and Zephyr
 
-Set `OCRE_TEST_COVERAGE=1` to build the tests for the simulator. They then need more time and more memory. For NuttX:
+Set `OCRE_TEST_COVERAGE=1` to build the tests for the simulator. They then need more time and more memory. For NuttX, from the root of the repository:
 
 ```sh
 export OCRE_TEST_COVERAGE=1

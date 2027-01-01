@@ -11,6 +11,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* For the variables of the tests. On the boards, only one thread runs them. NuttX can get the memory for a variable of
+ * a thread with malloc(), which could be the one that has to fail, and Zephyr takes it from the stack of every thread.
+ */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define OCRE_TEST_THREAD_LOCAL
+#else
+#define OCRE_TEST_THREAD_LOCAL __thread
+#endif
+
 /**
  * @brief Make one of the next memory allocations fail
  *

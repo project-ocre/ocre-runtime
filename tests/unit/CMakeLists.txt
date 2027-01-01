@@ -52,10 +52,20 @@ target_include_directories(OcreTestCommon PUBLIC
     common
 )
 
+# Some tests read files of the repository
+target_compile_definitions(OcreTestCommon PRIVATE
+    OCRE_TEST_ROOT="${CMAKE_CURRENT_LIST_DIR}/../.."
+)
+
 target_link_libraries(OcreTestCommon PUBLIC
     Unity
     Threads::Threads
 )
+
+# Which tests also run on the boards, and why the others do not
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS boards.inc)
+file(STRINGS boards.inc OCRE_UNIT_TESTS_LISTED REGEX "^UNIT_TEST(_NUTTX|_ZEPHYR|_ONLY_LINUX)?\\(")
+list(TRANSFORM OCRE_UNIT_TESTS_LISTED REPLACE "^[A-Z_]+\\(([a-z0-9_]+).*" "\\1")
 
 # Add a test program, and run it as a part of run-unittests
 #
@@ -64,6 +74,10 @@ target_link_libraries(OcreTestCommon PUBLIC
 # WRAP replaces functions of the C library by __wrap_function(), including in the code under test
 function(ocre_add_unit_test name)
     cmake_parse_arguments(TEST "" "" "SOURCES;LIBRARIES;WRAP" ${ARGN})
+
+    if(NOT name IN_LIST OCRE_UNIT_TESTS_LISTED)
+        message(FATAL_ERROR "Add the unit test '${name}' to tests/unit/boards.inc, so that it also runs on the boards")
+    endif()
 
     add_executable(test_${name}
         ${TEST_SOURCES}
