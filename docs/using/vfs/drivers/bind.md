@@ -119,13 +119,21 @@ If `src` is something else, such as a socket or a pipe, the container is not cre
 | [Devices](#devices) | Yes | Yes, such as `/dev/gpio2`. With `O_NONBLOCK`, the driver of the device decides if `read()` waits. The one for pseudo terminals needs [our correction](../../../contributing/ChangesInNuttx.md) for this, otherwise it always waits | No, there are none |
 | [Symbolic links](#symbolic-links) in `src` | Yes | Yes, if the file system has them | No, there are none |
 | When `src` is looked up | When the container is created. The [daemon](../../modes/daemon.md) and [daemonless](../../modes/daemonless.md) programs do it again each time that it starts. If it does not exist then, the container does not start, or [ends immediately](#only-directories) | When the container is created | The same |
-| What was written, but not saved with `fsync()` or `close()` | The other programs and containers see it at once. The system saves it after some time | With some file systems, such as littlefs, nobody else sees it. `stat()` with the path also shows the old size, but `fstat()` the new one. It is lost if the power fails | The same |
+| What was written, but not saved with `fsync()` or `close()` | The other programs and containers see it at once. The system saves it after some time | With some file systems, such as littlefs, nobody else sees it. `stat()` with the path also shows the old size, but `fstat()` the new one. It is lost if the power fails. With littlefs, also if a `write()` of this file fails because [the flash is full](#a-full-flash) | The same |
 | Time of the last change | Yes | Depends on the file system | Always 0 |
 | In a directory: `rename()` and `unlink()` of a file that is open | Yes | Yes, with littlefs | Fail with `EBUSY` |
 | How many files can be open | The limit of the system | The [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs together | The [limit](../../../building/application/ZephyrConfiguration.md#limits) of all the containers together. After it, `open()` fails |
 | Option of the build | None, it is always there | `CONFIG_OCRE_VFS_BIND`. Enabled by default with `CONFIG_OCRE_FILESYSTEM` | The same <!-- only: nuttx, zephyr --> |
 
 A program that keeps a file open for a long time, such as one that writes a log, has to call `fsync()`. On Linux, this is easy to forget, because everything seems to work without it.
+
+<!-- only: nuttx, zephyr -->
+### A full flash
+
+If there is no space anymore, `write()` fails with `ENOSPC`, and littlefs forgets everything that the program has written to this file since the last `fsync()`. A new file is then empty. So a program that collects data has to call `fsync()` after each part that it does not want to lose. Everything else in the flash stays as it was.
+
+The images, the containers and the [volumes](../../cli/ocre.md#volumes) of Ocre are in the same flash, so there is no space for new ones either. The containers that exist can still run. To get space back, remove [images that nobody uses](../../Images.md#remove-an-image), containers or volumes.
+<!-- end -->
 
 ## Examples
 
