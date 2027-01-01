@@ -83,13 +83,11 @@ These are its own options:
 | `CONFIG_OCRE_REMOTE_MAX_CLIENTS` | 2 | How many remote commands can run at the same time, from 1 to 16. They also count for `CONFIG_OCRE_MAX_COMMANDS`. For each one, `CONFIG_ZVFS_POLL_MAX` has to be 6 larger, and there are 2 more for all of them together. It also needs memory for the encryption: `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` and about 20 KB more |
 | `CONFIG_OCRE_REMOTE_WITHOUT_KEY` | `n` | **Everybody who can reach the device controls it.** Only for tests. Then it does not need the encryption |
 
-While somebody uses the remote control, do not log in with SSH, and do not download an image with https or with a signature. One of them [could fail](#ssh).
-
 ### SSH
 
 The [shell over the network](../../using/RemoteShell.md#zephyr) uses the SSH server of Zephyr, which is still experimental there. Our firmware has it, and can be built [without it](../samples/firmware.md#shells-of-zephyr).
 
-**Only use one of these at the same time: SSH, a download with https, an image with a [signature](#signatures), and the remote control.** The version of Zephyr that we use does not protect the keys in the memory of its crypto library when two threads use it at the same moment, so one of the two could fail. With SSH, this is when somebody logs in, and once in each hour of a connection, when it changes its keys.
+SSH, a download with https, an image with a [signature](#signatures) and the remote control all use the same crypto library, and they can do this at the same time. For this, `CONFIG_MBEDTLS_THREADING_C` has to be `y`, which is the default in [our version of Zephyr](../../contributing/ChangesInZephyr.md). The release 4.5.1 of Zephyr does not have this option. If you use that release, only use one of them at a time. Otherwise, one of them can fail.
 
 In your own system, SSH needs a network, and these options:
 

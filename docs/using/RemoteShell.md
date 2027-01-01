@@ -97,7 +97,6 @@ ssh USER@ADDRESS
 - **Always give a password.** It has at most 31 characters, and the device does not save it. Everybody who can use the console can start the server with another one.
 - Only one user can be connected at a time. If a connection was lost, it can [still have this place](#if-nobody-can-log-in-with-zephyr).
 - The key of the server must be an RSA key.
-- **Do not log in while the device downloads something with https,** such as with `ocre pull`. One of the two [could fail](../building/application/ZephyrConfiguration.md#ssh).
 - **On the ESP32-S3, connect the Wi-Fi before you create the key,** because the chip only has good random numbers while its radio is on.
 - It has a [cost](../building/application/ZephyrConfiguration.md#ssh): flash and memory, also if nobody starts it.
 - The key is in the flash, and it is not encrypted there.
