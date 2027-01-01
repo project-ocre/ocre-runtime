@@ -556,6 +556,57 @@ static void test_end(void)
 	ocre_vfs_destroy(vfs);
 }
 
+static void fill(struct ocre_vfs_file *file)
+{
+	static char data[SIZE];
+
+	while (write_now(file, data, sizeof(data)) > 0) {
+	}
+}
+
+/* Without room in the buffer. A write fails at once, so poll() must not wait for the other side. */
+
+static void test_shutdown_full(void)
+{
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+
+	for (int packet = 0; packet < 2; packet++) {
+		struct pair pair = connect_pair(vfs, packet);
+
+		fill(pair.client);
+		TEST_ASSERT_EQUAL_INT(0, poll_now(pair.client));
+		TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(pair.client, OCRE_VFS_WRITE));
+		TEST_ASSERT_EQUAL_INT(-EPIPE, write_now(pair.client, "x", 1));
+		TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, poll_now(pair.client));
+		ocre_vfs_close(pair.client);
+		ocre_vfs_close(pair.accepted);
+		ocre_vfs_close(pair.server);
+
+		/* Now it is the other side that does not want to read more */
+
+		int expected = OCRE_VFS_WRITE;
+		int64_t timeout = OCRE_VFS_FOREVER;
+
+		pair = connect_pair(vfs, packet);
+		fill(pair.client);
+		TEST_ASSERT_EQUAL_INT(0, ocre_vfs_poll(pair.client, &timeout));
+#ifndef STREAM_IN_MEMORY
+		/* The kernel does not wake it up, so it has to look again. With packets, it does not even tell it. */
+
+		TEST_ASSERT_TRUE(timeout <= 1000000000);
+		expected = packet ? 0 : expected;
+#endif
+		TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(pair.accepted, OCRE_VFS_READ));
+		TEST_ASSERT_EQUAL_INT(-EPIPE, write_now(pair.client, "x", 1));
+		TEST_ASSERT_EQUAL_INT(expected, poll_now(pair.client));
+		ocre_vfs_close(pair.client);
+		ocre_vfs_close(pair.accepted);
+		ocre_vfs_close(pair.server);
+	}
+
+	ocre_vfs_destroy(vfs);
+}
+
 static void test_shutdown(void)
 {
 	struct ocre_vfs *vfs = create_files(tmp_dir);
@@ -1367,6 +1418,7 @@ int main(int argc, char **argv)
 	RUN_TEST(test_queue);
 	RUN_TEST(test_end);
 	RUN_TEST(test_shutdown);
+	RUN_TEST(test_shutdown_full);
 	RUN_TEST(test_packets);
 	RUN_TEST(test_nothing_is_lost);
 	RUN_TEST(test_wake_up);

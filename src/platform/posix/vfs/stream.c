@@ -78,6 +78,7 @@ struct ocre_vfs_stream {
 	/* Not for a pipe: the other side did not read everything, and the container does not know it yet */
 
 	bool reset;
+	bool write_ended; /* This side has ended writing with shutdown() */
 
 	/* Only while it waits */
 
@@ -953,6 +954,16 @@ ssize_t ocre_vfs_stream_write(struct ocre_vfs_stream *stream, const void *buffer
 	return -errno;
 }
 
+/* After the end of this direction, a write fails at once. But poll() of the kernel only looks at the buffer. Writing
+ * nothing tells it. With packets, this would be an empty packet, so there it is not known if the other side ended it.
+ */
+
+static bool is_write_ended(const struct ocre_vfs_stream *stream)
+{
+	return stream->write_ended ||
+	       (!stream->packet && send(stream->fd, "", 0, MSG_DONTWAIT | MSG_NOSIGNAL) < 0 && errno == EPIPE);
+}
+
 int ocre_vfs_stream_poll(struct ocre_vfs_stream *stream, int64_t *timeout)
 {
 	const bool listening = stream->role == OCRE_VFS_STREAM_SERVER;
@@ -975,11 +986,18 @@ int ocre_vfs_stream_poll(struct ocre_vfs_stream *stream, int64_t *timeout)
 		return OCRE_VFS_READ | OCRE_VFS_WRITE | OCRE_VFS_HANGUP;
 	}
 
-	const int result = ((events & POLLIN) ? OCRE_VFS_READ : 0) | ((events & POLLOUT) ? OCRE_VFS_WRITE : 0);
+	const bool can_write = !listening && ((events & POLLOUT) || is_write_ended(stream));
+	const int result = ((events & POLLIN) ? OCRE_VFS_READ : 0) | (can_write ? OCRE_VFS_WRITE : 0);
 	const int missing = (listening ? OCRE_VFS_READ : OCRE_VFS_READ | OCRE_VFS_WRITE) & ~result;
 
 	if (missing) {
 		ocre_vfs_watch(stream->file, stream->fd, missing, timeout);
+	}
+
+	/* The kernel does not tell it if the other side ends this direction now */
+
+	if ((missing & OCRE_VFS_WRITE) && *timeout > LONGEST_WAIT_NS) {
+		*timeout = LONGEST_WAIT_NS;
 	}
 
 	return result;
@@ -993,7 +1011,14 @@ int ocre_vfs_stream_shutdown(struct ocre_vfs_stream *stream, int how)
 
 	int rc = shutdown(stream->fd, how == OCRE_VFS_READ ? SHUT_RD : how == OCRE_VFS_WRITE ? SHUT_WR : SHUT_RDWR);
 
-	return rc ? -errno : 0;
+	if (rc) {
+		return -errno;
+	}
+
+	stream->write_ended = stream->write_ended || (how & OCRE_VFS_WRITE);
+	ocre_vfs_notify(stream->file);
+
+	return 0;
 }
 
 void ocre_vfs_stream_close(struct ocre_vfs_stream *stream)
