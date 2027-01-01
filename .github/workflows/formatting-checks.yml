@@ -66,6 +66,9 @@ jobs:
       - name: Test the script for the documentation
         run: python3 tests/docs/test_guards.py
 
+      - name: Test the script for the pages of the Ocre SDK
+        run: python3 tests/docs/test_sdk.py
+
       - name: Test the script for several tests at the same time
         run: python3 tests/test_parallel.py
 

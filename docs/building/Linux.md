@@ -9,12 +9,7 @@ This page is for those who want to build Ocre for Linux from its source code. It
 
 The same page for the other systems is the one for [NuttX](Nuttx.md) and for [Zephyr](Zephyr.md).
 
-The samples we currently provide for Linux are the following. Check their specific instruction for
-detailed explanation for each sample:
-
-- [`src/samples/mini/posix`](samples/mini.md)
-- [`src/samples/demo/posix`](samples/demo.md)
-- [`src/samples/custom-runtime/posix`](application/CustomRuntime.md#the-sample)
+The [overview of the samples](../containers/samples/README.md#firmware-samples) has the ones for Linux. Each one has a page, which explains how to build and run it. Its files for Linux are in `src/samples/NAME/posix`.
 
 To manage containers from the command line, there are these programs:
 

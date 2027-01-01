@@ -9,12 +9,7 @@ This page is for those who want to build Ocre for [Zephyr](https://zephyrproject
 
 The same page for the other systems is the one for [Linux](Linux.md) and for [NuttX](Nuttx.md).
 
-The samples we currently provide for Zephyr are the following. Check their specific instruction for
-detailed explanation for each sample:
-
-- [`src/samples/mini/zephyr`](samples/mini.md)
-- [`src/samples/demo/zephyr`](samples/demo.md)
-- [`src/samples/firmware/zephyr`](samples/firmware.md)
+The [overview of the samples](../containers/samples/README.md#firmware-samples) has the ones for Zephyr. Each one has a page, which explains how to build and run it. Its files for Zephyr are in `src/samples/NAME/zephyr`.
 
 ## Tools
 

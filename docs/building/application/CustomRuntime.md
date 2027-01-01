@@ -17,31 +17,7 @@ It only works in your own application, with the [Ocre Library](OcreLibrary.md). 
 
 ## The sample
 
-The sample in `src/samples/custom-runtime` is a complete runtime engine, in a little more than 200 lines. Its programs are text files with one command per line, and each one is in an [image](#the-image):
-
-```text
-echo Hello from a script!
-sleep 1
-exit 3
-```
-
-- `script_runtime.c` is the runtime engine.
-- `main.c` registers it, and runs two containers. The first one ends by itself, and the second one is killed.
-
-It is only for Linux, and part of the default [build](../Linux.md). Run it from the `build` directory:
-
-```sh
-./src/samples/custom-runtime/posix/ocre_custom_runtime
-```
-
-Between the messages of Ocre, it prints:
-
-```text
-Hello from a script!
-hello: exit code 3
-Sleeping...
-forever: terminated by signal 9
-```
+The [custom-runtime](../samples/custom-runtime.md) sample is a complete runtime engine, in a little more than 200 lines. This page explains what it does, and uses parts of it as examples.
 
 ## Register and select it
 

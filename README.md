@@ -162,6 +162,7 @@ The [documentation](docs/README.md) has everything else, in these groups:
 
 - **[Using Ocre](docs/README.md#using-ocre)**: install it and run containers, with [all the commands](docs/using/cli/ocre.md)
 - **[Virtual File System](docs/README.md#virtual-file-system)**: [files for timers, connections, pins and messages](docs/using/vfs/README.md), with a page for each driver
+- **[Samples](docs/README.md#samples)**: [all of them in a table](docs/containers/samples/README.md), and a page for each one
 - **[Developing containers](docs/README.md#developing-containers)**: [what a container can do](docs/containers/WritingContainers.md), and its limits
 - **[Building and integrating](docs/README.md#building-and-integrating)**: build Ocre, and use it in your [Linux application](docs/building/application/CustomLinuxApplication.md), or in your firmware with [NuttX](docs/building/application/CustomNuttxApplication.md) or [Zephyr](docs/building/application/CustomZephyrApplication.md)
 - **[How Ocre works](docs/README.md#how-ocre-works)**: its [architecture](docs/how-it-works/Architecture.md) and design

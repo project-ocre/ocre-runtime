@@ -88,11 +88,7 @@ Any network configuration and management is out of scope for Ocre runtime.
 
 ## Board-specific configuration
 
-We aim to provide at least the three samples for each board. Check their documentation for their specific usage and requirements:
-
-- [`src/samples/mini/zephyr`](../samples/mini.md)
-- [`src/samples/demo/zephyr`](../samples/demo.md)
-- [`src/samples/firmware/zephyr`](../samples/firmware.md)
+We aim to provide all the [samples for Zephyr](../../containers/samples/README.md#firmware-samples) for each board. The page of each one explains how to use it.
 
 Some of these samples might require special configuration for your board. These are added to the overlay files in the samples directories.
 

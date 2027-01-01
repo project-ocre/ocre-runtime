@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 This page is the shortest way to a running container on [Linux](#linux), [NuttX](#nuttx) and [Zephyr](#zephyr). You only need a computer: for NuttX and Zephyr, it uses their simulators. If you have a board, start with [On a board](#on-a-board).
 
-The first container is the same everywhere. Its image is one of [our samples](https://github.com/project-ocre/ocre-sdk), in a public registry, so you need no account. `ocre run` downloads it if it is not there.
+The first container is the same everywhere. Its image is one of [our samples](../containers/samples/README.md), in a public registry, so you need no account. `ocre run` downloads it if it is not there.
 
 ## Linux
 
@@ -178,4 +178,4 @@ After a restart, the image and the containers are still on the board. But it doe
 - Read about [all the commands](cli/ocre.md).
 - [Create and run containers](CreateAndRunContainers.md): build an image, bring it to a device or to Linux, and run it.
 - [Images](Images.md): their names, how to get them, and what they need. If you know Docker or Podman, check [what is different](DifferencesFromDocker.md).
-- [Write your own container](../containers/WritingContainers.md).
+- Run the other [samples](../containers/samples/README.md), for example to blink a LED, and then [write your own container](../containers/WritingContainers.md).
