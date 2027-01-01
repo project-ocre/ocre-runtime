@@ -53,6 +53,13 @@ config HEAP_MEM_POOL_ADD_SIZE_OCRE
 	default 57344 if OCRE_SHELL # 56KB
 	default 32768 # 32KB
 
+# The clock of the containers. Zephyr only does this by default if the processor is fast. With 32 bits and 25 MHz, this
+# clock goes back to zero every 172 seconds, and a program that waits for a time then waits much too long, or forever.
+
+config CORTEX_M_SYSTICK_64BIT_CYCLE_COUNTER
+	depends on CORTEX_M_SYSTICK
+	default y
+
 # Use the external RAM of the RP2350 boards for the images and the containers, if this version of Zephyr has the driver
 
 config MEMC
