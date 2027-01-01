@@ -53,12 +53,15 @@ static int compute(void *arg)
 	sem_post(&locked);
 
 	while (computing) {
+		worker_compute();
 	}
 
 	pthread_mutex_unlock(&mutex);
 
 	return 0;
 }
+
+#ifndef __ZEPHYR__ /* It has no pipes, and there, who prints never waits */
 
 static int print(void *arg)
 {
@@ -71,6 +74,8 @@ static int print(void *arg)
 
 	return 0;
 }
+
+#endif
 
 /* The one with the lock continues after a moment. Returns false if the thread did not even have the lock when it was
  * found to be blocked.
@@ -111,6 +116,8 @@ static void test_lock_of_a_thread_that_runs(void)
 	TEST_ASSERT_TRUE(check(compute, stop_computing, NULL));
 }
 
+#ifndef __ZEPHYR__
+
 static int read_output(void *arg)
 {
 	char data[4096];
@@ -145,6 +152,8 @@ static void test_lock_of_a_thread_that_prints(void)
 	TEST_ASSERT_TRUE(correct);
 }
 
+#endif
+
 static int return_at_once(void *arg)
 {
 	(void)arg;
@@ -165,7 +174,9 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_lock_of_a_thread_that_runs);
+#ifndef __ZEPHYR__
 	RUN_TEST(test_lock_of_a_thread_that_prints);
+#endif
 	RUN_TEST(test_function_that_returns);
 	return UNITY_END();
 }

@@ -9,7 +9,7 @@ This page is for everybody who changes Ocre. It shows how to build and run the u
 
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-All of them run on Linux, also [with 32 bits](#32-bits). The ones that only need plain C also run [on NuttX and Zephyr](#nuttx-and-zephyr). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
+All of them run on Linux, also [with 32 bits](#32-bits). Many of them also run [on NuttX and Zephyr](#nuttx-and-zephyr). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
 
 To test Ocre as a whole, check the [System tests](SystemTests.md).
 
@@ -89,13 +89,14 @@ Then add a line to `tests/unit/boards.inc`. Without it, CMake fails.
 - Only if it cannot run on a board, use `UNIT_TEST_ONLY_LINUX()`, below the reason that it has. That it fails there is no reason: find out why.
 - For temporary files, use the functions of `common/files.h`, and not `/tmp`. A board has another directory, and no symbolic links. On Zephyr, `fopen()` also does not work for a file.
 - For a variable of a thread, use `OCRE_TEST_THREAD_LOCAL`, and not `__thread`. On the boards, only one thread runs the tests.
+- A test with threads can use less data and fewer threads on a board, with `#ifdef OCRE_TEST_BOARD_DIRECTORY`. Each thread needs a stack, and some boards only have 230 KB for all of them.
 - Use `malloc()` for a large buffer, and not `static`. All the tests are in one firmware, so their static variables are in the RAM of the board at the same time.
 
-These helpers are for all the tests, or only for the ones on Linux:
+These helpers are for all the tests:
 
 - To test the lack of memory, use `fail_alloc_start()`.
 - To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test. On the boards, this is only possible for a function that nothing else there needs, with `UNIT_TEST_WRAP()`.
-- To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this. Only on Linux.
+- To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this. It also works on the boards: each system has its own file that looks at the state of the threads, such as `worker_zephyr.c`.
 
 ### Random data
 

@@ -12,6 +12,22 @@
 
 #include <unity.h>
 
+#ifndef CONFIG_OCRE_ONLY_SIGNED_IMAGES
+#define CONFIG_OCRE_ONLY_SIGNED_IMAGES 1
+#endif
+
+/* The firmware of the boards already has these, without the option */
+
+#define ocre_oci_keys_read	   only_signed_keys_read
+#define ocre_oci_keys_require	   only_signed_keys_require
+#define ocre_oci_keys_are_required only_signed_keys_are_required
+#define ocre_oci_keys_warn	   only_signed_keys_warn
+#define ocre_oci_keys_free	   only_signed_keys_free
+
+/* And on Zephyr, the name of the messages is a global variable */
+
+#define oci_keys		   only_signed_keys
+
 #include "oci/keys.c"
 
 static struct ocre_oci_keys keys;
@@ -40,8 +56,10 @@ static void test_no_directory(void)
 	ocre_oci_keys_warn("/does/not/exist");
 }
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+
 /* The code only sees the option if it has the same name as in the configuration of the system. With another one, a
- * firmware would accept everything.
+ * firmware would accept everything. This only looks at two files of the repository, so it is not for the boards.
  */
 static void test_name_of_option(void)
 {
@@ -63,10 +81,14 @@ static void test_name_of_option(void)
 	}
 }
 
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_no_directory);
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 	RUN_TEST(test_name_of_option);
+#endif
 	return UNITY_END();
 }

@@ -9,6 +9,18 @@
 
 #include <unity.h>
 
+/* The firmware of the boards already has these, with its own keys */
+
+#define ocre_oci_keys_read	   firmware_keys_read
+#define ocre_oci_keys_require	   firmware_keys_require
+#define ocre_oci_keys_are_required firmware_keys_are_required
+#define ocre_oci_keys_warn	   firmware_keys_warn
+#define ocre_oci_keys_free	   firmware_keys_free
+
+/* And on Zephyr, the name of the messages is a global variable */
+
+#define oci_keys		   firmware_keys
+
 #include "oci/keys.c"
 
 static struct ocre_oci_keys keys;

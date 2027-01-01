@@ -11,6 +11,11 @@
 
 #define _GNU_SOURCE
 
+/* The boards only have this way */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define MESSAGES_IN_MEMORY
+#endif
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -20,9 +25,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+#ifndef MESSAGES_IN_MEMORY
 #include <sys/socket.h>
 #include <sys/wait.h>
-#include <unistd.h>
+#endif
 
 #include <unity.h>
 
@@ -37,7 +45,9 @@
 
 #define NAME_64	  "a123456789012345678901234567890123456789012345678901234567890123"
 
+#ifndef MESSAGES_IN_MEMORY
 static pid_t other_process; /* Of the test that runs now */
+#endif
 
 void setUp(void)
 {
@@ -48,11 +58,13 @@ void tearDown(void)
 {
 	fail_alloc_stop();
 
+#ifndef MESSAGES_IN_MEMORY
 	if (other_process > 0) {
 		kill(other_process, SIGKILL);
 		waitpid(other_process, NULL, 0);
 		other_process = 0;
 	}
+#endif
 
 	tmp_dir_remove();
 }

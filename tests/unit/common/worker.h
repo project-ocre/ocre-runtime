@@ -10,14 +10,20 @@
 
 #include <pthread.h>
 #include <stdbool.h>
-#include <sys/types.h>
+
+/* How long worker_wait_blocked() sleeps before it looks again, in microseconds */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define OCRE_TEST_WORKER_PAUSE 1000
+#else
+#define OCRE_TEST_WORKER_PAUSE 50
+#endif
 
 /** A thread that calls a function which can block */
 struct worker {
 	int (*func)(void *arg);
 	void *arg;
 	pthread_t thread;
-	pid_t tid;
+	bool started;
 	bool finished;
 	int result;
 };
@@ -34,6 +40,21 @@ void worker_start(struct worker *worker, int (*func)(void *arg), void *arg);
  * @return true if it is blocked, false if it returned
  */
 bool worker_wait_blocked(struct worker *worker);
+
+/**
+ * @brief Tell if all the other threads sleep at this moment
+ *
+ * For worker_wait_blocked(). Each system has its own one. A thread does not count as one that sleeps if it only waits
+ * until somebody reads our output.
+ */
+bool worker_others_sleep(void);
+
+/**
+ * @brief Use the processor for a moment, without sleeping
+ *
+ * In a loop, this is a thread that runs. In the simulator of Zephyr, the time would stand still in an empty loop.
+ */
+void worker_compute(void);
 
 /** @brief Wait for the function to finish, and get what it returned */
 int worker_join(struct worker *worker);

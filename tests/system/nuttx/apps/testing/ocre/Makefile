@@ -34,7 +34,7 @@ OCRE = ../../system/ocre/ocre
 
 VPATH += $(OCRE)/tests/Unity/src $(OCRE)/tests/unit/common
 
-CFLAGS += $(foreach dir,platform/nuttx platform,${INCDIR_PREFIX}$(OCRE)/src/$(dir)/include)
+CFLAGS += $(foreach dir,platform/nuttx platform platform/posix,${INCDIR_PREFIX}$(OCRE)/src/$(dir)/include)
 CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/Unity/src
 CFLAGS += ${INCDIR_PREFIX}../../examples/ocre_firmware
 CFLAGS += ${INCDIR_PREFIX}$(OCRE)/tests/system ${INCDIR_PREFIX}$(OCRE)/tests/unit/common
@@ -74,6 +74,16 @@ CSRCS += $(foreach test,$(UNIT_TESTS),$(call unit_file,$(test)))
 $(foreach test,$(UNIT_TESTS),$(eval $(call unit_file,$(test))_CFLAGS = -include board_test.h -DBOARD_TEST=$(call unit_name,$(test))))
 
 CSRCS += $(UNIT)/common/fail_alloc.c $(UNIT)/common/files.c $(UNIT)/ocre/oci/oci_fixture.c $(UNIT)/vfs/mounted.c
+CSRCS += $(UNIT)/common/worker.c $(UNIT)/common/worker_nuttx.c
+
+# The keys that the test oci_firmware_keys has, as with OCRE_TRUST_FILES
+
+$(UNIT)/ocre/oci/firmware_keys.c_CFLAGS += -DOCRE_HAS_FIRMWARE_KEYS ${INCDIR_PREFIX}generated
+KEY_FILES = $(UNIT)/ocre/oci/data/trusted.pem $(UNIT)/ocre/oci/data/other.pem
+
+generated/trusted_keys.inc: $(OCRE)/src/ocre/oci/trusted_keys.py $(KEY_FILES)
+	$(Q) mkdir -p generated
+	$(Q) python3 $< $@ $(KEY_FILES)
 
 # The firmware has no remote control, so it also does not have these
 
@@ -86,3 +96,13 @@ endif
 endif
 
 include $(APPDIR)/Application.mk
+
+# After the names of the objects are known
+
+ifeq ($(OCRE_TEST_SOURCE),unit.c)
+context:: generated/trusted_keys.inc
+$(filter $(UNIT)/ocre/oci/firmware_keys.c%,$(COBJS)): generated/trusted_keys.inc
+endif
+
+distclean::
+	$(call DELDIR, generated)

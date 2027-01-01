@@ -11,6 +11,11 @@
 
 #define _GNU_SOURCE
 
+/* The boards only have this way */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define PIPE_IN_MEMORY
+#endif
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -22,11 +27,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#ifndef PIPE_IN_MEMORY
 #include <sys/file.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
-#include <unistd.h>
+#endif
 
 #include <unity.h>
 
@@ -49,9 +57,9 @@
 #define RW	  (R | W)
 #define ALL	  (RW | OCRE_VFS_HANGUP)
 
+#ifndef PIPE_IN_MEMORY
 static pid_t other_process; /* Of the test that runs now */
 
-#ifndef PIPE_IN_MEMORY
 static bool slow_join; /* Atomic. The second side needs more time for its last step, the mark that it is there */
 
 int __real_fchmod(int fd, mode_t mode);
@@ -104,13 +112,13 @@ void tearDown(void)
 	fail_alloc_stop();
 #ifndef PIPE_IN_MEMORY
 	__atomic_store_n(&slow_join, false, __ATOMIC_SEQ_CST);
-#endif
 
 	if (other_process > 0) {
 		kill(other_process, SIGKILL);
 		waitpid(other_process, NULL, 0);
 		other_process = 0;
 	}
+#endif
 
 	tmp_dir_remove();
 }
@@ -667,7 +675,11 @@ static void test_packets(void)
 
 /* Data that shows if something is missing, there twice, or in another order */
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define TOTAL 30000
+#else
 #define TOTAL 300000
+#endif
 
 static unsigned char get_byte(uint32_t position, uint32_t seed)
 {
@@ -1513,13 +1525,16 @@ static void test_no_descriptors(void)
 
 #endif
 
+#ifdef PIPE_IN_MEMORY
+int main(void)
+{
+#else
 int main(int argc, char **argv)
 {
 	/* As in the threads of the containers */
 
 	signal(SIGPIPE, SIG_IGN);
 
-#ifndef PIPE_IN_MEMORY
 	if (argc > 1) {
 		return run_process(argv);
 	}
