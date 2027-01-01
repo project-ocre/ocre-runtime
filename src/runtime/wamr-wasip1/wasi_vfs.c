@@ -2090,9 +2090,7 @@ static wasi_errno_t put_host_dirents(struct wasi_vfs *wasi, wasm_exec_env_t exec
 {
 	wasi_errno_t err = __WASI_ESUCCESS;
 
-	/* As large as what is asked for, so that this is usually one call. On Zephyr, WAMR cannot continue to read a
-	 * directory in another one.
-	 */
+	/* As large as what is asked for, so that this is usually one call */
 
 	size_t chunk_size = buffer->size < MAX_BOUNCE_SIZE ? buffer->size : MAX_BOUNCE_SIZE;
 
