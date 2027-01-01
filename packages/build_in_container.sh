@@ -60,7 +60,7 @@ CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" cmake --bui
 cd /build
 cpack -G "$GENERATOR" -B /build/packages
 
-# What is in each package, and with which license
+# What is in each package, and with which license. ocre-keys has no program.
 create_sbom() {
     PACKAGE=$(ls "packages/$1"[-_][0-9]*."$FORMAT")
     NAME="$1"

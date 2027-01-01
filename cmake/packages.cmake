@@ -22,7 +22,7 @@ set(CPACK_PACKAGING_INSTALL_PREFIX ${CMAKE_INSTALL_PREFIX})
 set(CPACK_STRIP_FILES TRUE)
 
 # One package for each component
-set(CPACK_COMPONENTS_ALL client server daemonless)
+set(CPACK_COMPONENTS_ALL client server daemonless keys)
 set(CPACK_COMPONENTS_GROUPING IGNORE)
 set(CPACK_DEB_COMPONENT_INSTALL ON)
 set(CPACK_RPM_COMPONENT_INSTALL ON)
@@ -37,7 +37,7 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_RELEASE 1)
 set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
-# CPack has only one for all the packages. ocre-client only needs a part of it.
+# CPack has only one for all the packages. ocre-client only needs a part of it, and ocre-keys only the first one.
 set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-1-Clause AND BSD-2-Clause AND CC0-1.0 AND MIT")
 
 # These belong to other packages
@@ -94,6 +94,16 @@ ocre_add_package(daemonless
     "Ocre runs containers from OCI images, whose programs are WebAssembly. In this package, there is no program that is always running, except for the containers."
 )
 ocre_add_scripts(daemonless)
+
+# No other package needs or recommends it: the user decides to trust the project. The keys are not configuration files for
+# dpkg and rpm, because these would keep a key that a new version does not have anymore. For rpm, CPack could decide this by itself in a
+# newer version, because of the absolute path. The test of the packages would notice it.
+ocre_add_package(keys
+    "Public keys of the Ocre project, for signed images"
+    "With these keys, Ocre can check that an image comes from the Ocre project, such as the samples. They are for ocre-server and ocre-daemonless. The package does not change which images are accepted: for this, there is the option --only-signed-images."
+)
+set(CPACK_DEBIAN_KEYS_PACKAGE_ARCHITECTURE all)
+set(CPACK_RPM_KEYS_PACKAGE_ARCHITECTURE noarch)
 
 # Both have the program /usr/bin/ocre
 set(CPACK_DEBIAN_CLIENT_PACKAGE_CONFLICTS ocre-daemonless)

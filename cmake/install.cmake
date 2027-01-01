@@ -3,8 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# How to install the programs. The components are client, server and daemonless. The first and the last one have a program
-# called ocre, so none of them is a part of "make install". Use for example "cmake --install . --component server".
+# How to install the programs. The components are client, server, daemonless and keys. Both client and daemonless have a
+# program called ocre, so none of them is a part of "make install". Use for example "cmake --install . --component server".
 
 include(GNUInstallDirs)
 
@@ -62,6 +62,12 @@ set(OCRE_ENGINE_DIR ${OCRE_SOURCE_DIR}/wasm-micro-runtime)
 
 ocre_add_license("Ocre" ${OCRE_SOURCE_DIR}/LICENSE)
 ocre_add_license("uthash" ${OCRE_SOURCE_DIR}/src/uthash/LICENSE)
+
+# The keys are only files of Ocre
+file(MAKE_DIRECTORY ${OCRE_INSTALL_DIR}/keys)
+file(WRITE ${OCRE_INSTALL_DIR}/keys/copyright "Ocre: https://github.com/project-ocre/ocre-runtime\n\n")
+file(READ ${OCRE_SOURCE_DIR}/LICENSE text)
+file(APPEND ${OCRE_INSTALL_DIR}/keys/copyright "===== Ocre =====\n\n${text}\n")
 
 # The client only has what is above. It does not run any container.
 configure_file(${OCRE_COPYRIGHT} ${OCRE_INSTALL_DIR}/client/copyright COPYONLY)
@@ -138,4 +144,11 @@ ocre_install_service(daemonless ocre@.service)
 # The user and the group of the daemon. Its service creates /var/lib/ocre.
 install(FILES ${OCRE_PACKAGES_DIR}/sysusers/ocre.conf
     DESTINATION lib/sysusers.d COMPONENT server EXCLUDE_FROM_ALL
+)
+
+# The public keys of the Ocre project. Ocre always looks for them in this directory, also with another prefix.
+file(GLOB OCRE_KEYS CONFIGURE_DEPENDS ${OCRE_PACKAGES_DIR}/keys/*.pem)
+install(FILES ${OCRE_KEYS} DESTINATION /etc/ocre/trust COMPONENT keys EXCLUDE_FROM_ALL)
+install(FILES ${OCRE_INSTALL_DIR}/keys/copyright
+    DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/ocre-keys COMPONENT keys EXCLUDE_FROM_ALL
 )

@@ -12,13 +12,14 @@ There are packages of Ocre for x86-64 and 64-bit Arm:
 | Debian 13 or newer, Ubuntu 24.04 or newer, Raspberry Pi OS (64-bit) based on Debian 13 or newer | `.deb` |
 | Fedora 44 or newer | `.rpm` |
 
-There are three packages:
+There are four packages:
 
 | Package | What it has |
 |---------|-------------|
 | `ocre-daemonless` | The `ocre` command, which runs the containers itself |
 | `ocre-server` | The `ocred` daemon, which runs the containers, and its service |
 | `ocre-client` | The `ocre` command that controls a daemon, on this computer or on another one |
+| `ocre-keys` | The [public keys of the Ocre project](SignedImages.md#the-keys-of-the-ocre-project), for signed images. Nothing installs it automatically |
 
 ## Which packages to install
 
@@ -268,7 +269,7 @@ After `sudo systemctl restart ocred.service`, the daemon refuses all the other i
 | `~/.local/share/ocre` | With `ocre-daemonless`: [images, containers and volumes](../how-it-works/StateInformation.md) of the user, who is the only one who can see them. It is `$XDG_DATA_HOME/ocre` if this variable is set. It is created when it is needed |
 | `/var/lib/ocre` | With `ocre-server`: the same, for the daemon. Only the user `ocre` and root can see it |
 | `/etc/ocre/registries` | [Mirrors, certificates and http](Images.md#certificates-mirrors-and-http) of registries. The packages do not create it |
-| `/etc/ocre/trust` | The [trusted keys](SignedImages.md#trust-a-key) for signed images. The packages do not create it |
+| `/etc/ocre/trust` | The [trusted keys](SignedImages.md#trust-a-key) for signed images. Only `ocre-keys` creates it, with the keys of the Ocre project. Your own keys can be next to them |
 | `/run/ocre/ocre.sock` | With `ocre-server`: control socket, for the group `ocre` |
 
 With `sudo`, some configurations keep the environment of the user who types the command, for example with `sudo -E`. `ocre` notices if the directory belongs to somebody else, and then uses the home directory of root. So it never leaves files of root in your home directory.
@@ -311,7 +312,7 @@ This stops the containers that belong to a service. With `ocre-daemonless`, run 
 
 You can also remove only one of these two. Without `ocre-client`, the daemon and its containers continue. Without `ocre-server`, the command still controls other computers.
 
-The files are never removed, also not with `apt purge`, because the volumes can have your data. If you do not need them anymore, remove `~/.local/share/ocre` or `/var/lib/ocre`. The user and the group `ocre` also stay, so nobody else can get their files by accident.
+The images, containers and volumes are never removed, also not with `apt purge`, because the volumes can have your data. If you do not need them anymore, remove `~/.local/share/ocre` or `/var/lib/ocre`. The user and the group `ocre` also stay, so nobody else can get their files by accident.
 
 ## Build the packages
 
@@ -323,7 +324,7 @@ packages/build.sh deb
 packages/build.sh rpm
 ```
 
-The packages are in `build/packages`, each one with its [SBOM](../contributing/Sbom.md), which lists what is in it. They are for the processor of your computer. For another one, add for example `linux/arm64`.
+The packages are in `build/packages`, each one with its [SBOM](../contributing/Sbom.md), which lists what is in it. Only `ocre-keys` has none, because it has no program, and it is for all the processors. The other ones are for the processor of your computer. For another one, add for example `linux/arm64`.
 
 If the source code is not the one of a release, their version has the time and the commit, such as `0.9.0~git202612301200.1a2b3c4`. It is older than `0.9.0`, so the release replaces them. The changelog decides this: it has a section for the version only since the commit of the release. So if you change the source code of a release, the packages would keep its version. Before you build them, set the next version in `src/common/version.h`.
 
@@ -348,4 +349,4 @@ sudo systemctl enable --now ocred.service
 
 This does not install the manual pages, because the build of Ocre does not need the tools that make them. To have them, [make them first](../contributing/RenderDocs.md#manual-pages), and add `-DOCRE_MAN_DIR=$PWD/build/man` to the first command.
 
-The components have the names of the packages: `server`, `client` and `daemonless`. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcrePlatformEcdsa -lOcreCommon -liwasm -lcrypto -lm -ldl -lpthread`. [Linux application](../building/application/CustomLinuxApplication.md) shows the other way, which builds the library together with the application.
+The components have the names of the packages: `server`, `client`, `daemonless` and `keys`. The last one always writes to `/etc/ocre/trust`, also with another prefix. `make install` does not include any of them, because it is for the Ocre Library: it installs the headers and the static libraries. An application then includes `<ocre/ocre.h>`, and links with `-lOcreCore -lOcreOci -lOcreRuntimeWamr -lOcreVfs -lOcreUtil -lOcrePlatform -lOcrePlatformEcdsa -lOcreCommon -liwasm -lcrypto -lm -ldl -lpthread`. [Linux application](../building/application/CustomLinuxApplication.md) shows the other way, which builds the library together with the application.

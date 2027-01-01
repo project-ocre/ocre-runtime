@@ -54,6 +54,10 @@ for PACKAGE in client server daemonless; do
     done
 done
 
+# Only public keys, so they are the same for all the processors, and have no SBOM
+expect "ocre-keys_$VERSION-1_all.deb"
+expect "ocre-keys-$VERSION-1".*".noarch.rpm"
+
 FOUND=$(find . -type f | wc -l)
 
 if [ "$FOUND" -ne "$EXPECTED" ]; then

@@ -25,6 +25,7 @@ tests/packages/test_packages.py deb --image debian:13 Daemonless
 | `Daemonless` | `ocre-daemonless` |
 | `Daemon` | `ocre-server` and `ocre-client` on the same computer |
 | `Remote` | `ocre-server` on one computer, and `ocre-client` on another one |
+| `Keys` | `ocre-keys`, with daemonless and then with the daemon |
 
 Each container has systemd, so the services are really used, and several users:
 
@@ -52,6 +53,12 @@ With two computers:
 - `ocre-server` works next to `ocre-daemonless`, and each one has its own containers.
 - `ocre-client` and `ocre-daemonless` replace each other, and cannot be installed together. The daemon does not notice it.
 - `ocre-server` and `ocre-client` can be removed in any order.
+
+With the keys:
+
+- No other package needs, recommends or suggests `ocre-keys`. It only has public keys that Ocre accepts, and everybody can read them.
+- With `--only-signed-images`, an image that only another key has signed is refused, until this key is next to the ones of the package.
+- An update of the package removes a key that is not in it anymore. For the `.rpm`, the test only checks that the keys are not configuration files, which an update could keep. The own key of the user stays, also when the package is removed.
 
 They do not test the start of a real computer. A `docker kill` also does not lose what was not written to the disk yet.
 

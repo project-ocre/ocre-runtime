@@ -772,10 +772,12 @@ class FilesTest(Test):
                     for architecture in ("amd64", "arm64")]
         packages += [f"ocre-{package}-{VERSION}-1.fc44.{architecture}.rpm" for package in ("client", "server", "daemonless")
                      for architecture in ("x86_64", "aarch64")]
-        for name in (f"ocre-runtime-{VERSION}.tar.gz", *packages, *(f"{name}.spdx.json" for name in packages)):
+        keys = (f"ocre-keys_{VERSION}-1_all.deb",
+                f"ocre-keys-{VERSION}-1.fc44.noarch.rpm")
+        for name in (f"ocre-runtime-{VERSION}.tar.gz", *keys, *packages, *(f"{name}.spdx.json" for name in packages)):
             self.write(self.files / name, "x")
         self.run_script("check_release_files.sh", self.files,
-                        message="All the 30 files are there", fails=False)
+                        message="All the 32 files are there", fails=False)
 
         for path in sorted(self.files.iterdir()):
             with self.subTest(path.name):
@@ -790,7 +792,7 @@ class FilesTest(Test):
 
         self.write(self.files / "other", "x")
         self.run_script("check_release_files.sh", self.files,
-                        message="there are 31 files, and not 30")
+                        message="there are 33 files, and not 32")
 
 
 if __name__ == "__main__":
