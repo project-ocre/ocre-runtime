@@ -1118,8 +1118,42 @@ static void test_wake_up(void)
 	ocre_vfs_destroy(other);
 }
 
-/* Each allocation fails once. After that, everything works. */
+/* The first side waits, because the pipe is full. The second one comes, but never reads. */
+static void test_full_without_reader(void)
+{
+	static char data[SIZE];
+	struct ocre_vfs *vfs = create_files(tmp_dir);
+	struct ocre_vfs_file *first = open_file(vfs, "/a");
+	struct ocre_vfs_file *second;
 
+	while (write_now(first, data, sizeof(data)) > 0) {
+	}
+
+#ifndef PIPE_IN_MEMORY
+	/* The kernel does not tell it, so the first side has to look again after some time */
+
+	int64_t timeout = OCRE_VFS_FOREVER;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_poll(first, &timeout));
+	TEST_ASSERT_TRUE(timeout <= 1000000000);
+	TEST_ASSERT_EQUAL_INT(0, try_open(vfs, "/wo", W, false, &second));
+#else
+	struct worker writer;
+
+	worker_start(&writer, write_one, first);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&writer));
+	TEST_ASSERT_EQUAL_INT(0, try_open(vfs, "/wo", W, false, &second));
+	TEST_ASSERT_EQUAL_INT(-EPIPE, worker_join(&writer));
+#endif
+
+	TEST_ASSERT_EQUAL_INT(W, poll_now(first));
+	TEST_ASSERT_EQUAL_INT(-EPIPE, write_now(first, "x", 1));
+	ocre_vfs_close(first);
+	ocre_vfs_close(second);
+	ocre_vfs_destroy(vfs);
+}
+
+/* Each allocation fails once. After that, everything works. */
 static void test_no_memory(void)
 {
 	struct ocre_vfs *vfs = create_files(tmp_dir);
@@ -1552,6 +1586,7 @@ int main(int argc, char **argv)
 	RUN_TEST(test_same_moment);
 	RUN_TEST(test_wake_up);
 	RUN_TEST(test_second_side_only_reads);
+	RUN_TEST(test_full_without_reader);
 	RUN_TEST(test_no_memory);
 #ifndef PIPE_IN_MEMORY
 	RUN_TEST(test_second_side_during_poll);

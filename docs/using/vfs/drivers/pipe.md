@@ -44,7 +44,7 @@ A [topic](messages.md) or a [server](stream.md) with the same name is something 
 | `read()`, `recv()` | Waits for data, also if the other side is not there yet, and returns what there is. Returns 0 at the end, when the other side has closed the file and everything was read |
 | `write()`, `send()` | Puts the data into the buffer. If it is full, waits for the other side. It can write only a part, so [write in a loop](stream.md#write-everything) |
 | `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
-| `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffer |
+| `poll()` | It can be read if there is data, or at the end. It can be written if there is room in the buffer, or if `write()` would fail with `EPIPE` |
 | `shutdown()` | Ends only one direction. With `SHUT_WR`, the other side reads the rest and then the end, and can still answer. With `SHUT_RD`, what was not read is lost |
 | `close()` | Ends the connection. If the other side is there, it can still read what is in the buffer |
 | `stat()`, `fstat()` | A socket |
