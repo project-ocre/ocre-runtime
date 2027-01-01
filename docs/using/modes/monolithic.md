@@ -118,7 +118,7 @@ Ctrl-C does the same [as on Linux](daemon.md#ctrl-c), in the serial console and 
 - `ocred` finishes a download, although you get the shell back at once.
 - With SSH, Ctrl-C does not arrive if there are more than about 1000 characters before it that the container has not read. On Linux, this only happens with more than 4095. Use `ocre kill` in another terminal.
 
-Ctrl-D ends the input of a container in `ocre attach`, and with the [remote control](../RemoteControl.md). With `ocre run` and `ocre start`, the container gets it like all the other keys, because the terminals of NuttX do not support it. With SSH, this is also true for Backspace. To end the container, use Ctrl-C, or [a file or a pipe](#files-and-pipes) as the input.
+A container gets what you type one line at a time, in the serial console and with SSH. A line can have at most 255 characters. Until you press Enter, Backspace deletes the last character, and Ctrl-U all of them. Ctrl-D at the start of a line ends the input of the container. In the middle of a line, the container gets what you have typed so far. So a container cannot wait for a single key, such as `q`: it only gets it after Enter. In your own system, this needs our [patches](../../contributing/ChangesInNuttx.md#the-patches) for NuttX.
 
 Ctrl-C needs some [options](../../building/application/NuttxConfiguration.md#the-ocre-command) of NuttX, which our firmware has.
 

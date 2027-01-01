@@ -248,7 +248,7 @@ The options are the same as for [`container create`](#ocre-container-create), wh
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
-A container without `-d` reads what you type. Ctrl-C kills it, and Ctrl-D at the start of a line ends its input. Wait for the prompt before you type the next command: until the container has ended, it can still get the line.<!-- only: nuttx --> On NuttX, [Ctrl-D does not end the input](../modes/monolithic.md#ctrl-c-and-ctrl-d) here.<!-- end --><!-- only: zephyr --> On Zephyr, there are [some differences](../modes/monolithic.md#input-and-output).<!-- end -->
+A container without `-d` reads what you type. Ctrl-C kills it, and Ctrl-D at the start of a line ends its input. Wait for the prompt before you type the next command: until the container has ended, it can still get the line.<!-- only: zephyr --> On Zephyr, there are [some differences](../modes/monolithic.md#input-and-output).<!-- end -->
 
 ### ocre container start
 

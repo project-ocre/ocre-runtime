@@ -104,9 +104,6 @@ class Target:
     #: The input and output of a command can be files or other programs
     has_redirection = True
 
-    #: Ctrl-D in a terminal is also the end of the input for "ocre run"
-    has_terminal_end = True
-
     #: How much can be typed at once in the console before the answer. None if the system tells when it has to wait.
     console_size = None
 
@@ -1487,8 +1484,6 @@ class Nuttx(Target):
     can_signal_processes = False
     reads_files_again = False
     has_engine_messages_in_log = False
-    # Its terminals do not know Ctrl-D
-    has_terminal_end = False
     has_users = False
     has_date = False
     has_old_tls = False
@@ -1773,7 +1768,6 @@ class RemoteDevice:
     has_socket_option = True
     has_background_commands = True
     has_redirection = True
-    has_terminal_end = True
     has_kill_without_terminal = False
     is_nuttx = False
 

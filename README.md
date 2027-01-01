@@ -88,7 +88,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | [Images](docs/using/Images.md) from a registry, a file or a URL | ✅ | ✅ | ✅ |
 | Images can [say what they need](docs/using/Images.md#what-an-image-needs) | ✅ | ✅ | ✅ |
 | Pipes and files as input and output | ✅ | ✅ | No |
-| Ctrl-C and Ctrl-D | ✅ | ✅ [Ctrl-D](docs/using/modes/monolithic.md#ctrl-c-and-ctrl-d) not with `ocre run` | ✅ |
+| Ctrl-C and Ctrl-D | ✅ | ✅ | ✅ |
 | Several terminals at the same time | ✅ | ✅ With [SSH](docs/using/RemoteShell.md#nuttx) | ✅ With [SSH](docs/using/RemoteShell.md#zephyr) |
 | Manual pages (`man ocre`) | ✅ | No | No |
 | **Tested on** | x86-64, Arm | Real boards, simulator, QEMU | Real boards, simulator, QEMU |
