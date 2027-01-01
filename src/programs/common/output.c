@@ -739,12 +739,12 @@ struct reader {
 	bool ended;   /* The last record says that there is no other one */
 	bool invalid; /* The user knows that there is a damaged part */
 	off_t offset;
-	off_t end; /* Only the records before this */
+	int64_t end; /* Only the records before this. It can be more than what an off_t can have. */
 	int targets[STREAM_COUNT];
 };
 
 /* Read a file from its beginning */
-static void set_file(struct reader *reader, int fd, off_t end)
+static void set_file(struct reader *reader, int fd, int64_t end)
 {
 	close_fd(&reader->fd);
 	reader->fd = fd;
