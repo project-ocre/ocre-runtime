@@ -5,17 +5,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "../../../src/ocre/oci/digest.h"
 #include "../../../src/ocre/oci/info.h"
 #include "../../../src/ocre/oci/names.h"
 #include "../../../src/ocre/oci/reference.h"
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 #include "capture.h"
+#endif
 #include "ocre_fixture.h"
 
 struct ocre_context *context;
@@ -52,8 +56,8 @@ static void get_digits(const char *name, char *digits)
 
 const char *store_image(const char *workdir, const char *name, const struct ocre_oci_info *info)
 {
-	static __thread char digest[OCRE_OCI_DIGEST_TEXT_SIZE + 1];
-	char path[512], file[600], digits[65];
+	static OCRE_TEST_THREAD_LOCAL char digest[OCRE_OCI_DIGEST_TEXT_SIZE + 1];
+	char path[128], digits[65];
 	size_t len;
 	uint8_t bytes[OCRE_OCI_DIGEST_SIZE];
 	struct ocre_oci_info all = info ? *info : (struct ocre_oci_info){0};
@@ -72,15 +76,18 @@ const char *store_image(const char *workdir, const char *name, const struct ocre
 	char *data = ocre_oci_info_encode(&all, &len);
 
 	TEST_ASSERT_NOT_NULL(data);
-	snprintf(path, sizeof(path), "%s/images/sha256-%s", workdir, digits);
+	TEST_ASSERT_LESS_THAN_INT(sizeof(path), snprintf(path, sizeof(path), "%s/images/sha256-%s", workdir, digits));
 	mkdir(path, 0755);
-	snprintf(file, sizeof(file), "%s/info", path);
+	TEST_ASSERT_LESS_THAN_INT(sizeof(path),
+				  snprintf(path, sizeof(path), "%s/images/sha256-%s/info", workdir, digits));
 
-	FILE *f = fopen(file, "wb");
+	/* On Zephyr, fopen() does not work for a file */
 
-	TEST_ASSERT_NOT_NULL(f);
-	TEST_ASSERT_EQUAL_size_t(len, fwrite(data, 1, len, f));
-	TEST_ASSERT_EQUAL_INT(0, fclose(f));
+	const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, fd, path);
+	TEST_ASSERT_TRUE(write(fd, data, len) == (ssize_t)len);
+	TEST_ASSERT_EQUAL_INT(0, close(fd));
 	free(data);
 
 	char *complete = ocre_oci_reference_get_name(name, NULL);
@@ -105,18 +112,28 @@ const char *stored_program(const char *name)
 void ocre_fixture_tear_down(void)
 {
 	fail_alloc_stop();
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 	capture_stop();
+#endif
 
+	fake_runtime_let_end();
 	ocre_deinitialize();
+
+	char wrong[FAKE_STRING + 40] = "";
+
+	for (int i = 0; i < fake.count && !wrong[0]; i++) {
+		if (fake.containers[i].destroyed != 1) {
+			snprintf(wrong, sizeof(wrong), "%s: destroyed %d times", fake.containers[i].id,
+				 fake.containers[i].destroyed);
+		}
+	}
 
 	/* After a test that failed or was ignored, Unity stops here at the first assertion. So clean up before. */
 
+	fake_runtime_free();
 	tmp_dir_remove();
 
-	for (int i = 0; i < fake.count; i++) {
-		TEST_ASSERT_EQUAL_INT_MESSAGE(1, fake.containers[i].destroyed, fake.containers[i].id);
-	}
-
+	TEST_ASSERT_EQUAL_STRING("", wrong);
 	TEST_ASSERT_EQUAL_INT(fake.init_count, fake.deinit_count);
 	TEST_ASSERT_NULL_MESSAGE(fake.misuse, fake.misuse);
 }

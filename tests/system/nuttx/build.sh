@@ -95,7 +95,9 @@ else
     if [ "$SUITE" = unit ]; then
         IMAGES=
         OCRE_TEST_ROOT="$(cd "$HERE/../../.." && pwd)"
-        EXTRA_LIBS="$(sed -n 's/^UNIT_TEST_WRAP(\(.*\))$/--wrap=\1/p' "$HERE/../../unit/boards.inc" | tr '\n' ' ')"
+        EXTRA_LIBS="$(sed -n -e 's/^UNIT_TEST_WRAP\(_ALL\)*(\(.*, \)*\(.*\))$/--wrap=\3/p' \
+            -e 's/^UNIT_TEST_WRAP_CALL(.*, \(.*\))$/--wrap=__wrap_\1/p' "$HERE/../../unit/boards.inc" |
+            sort -u | tr '\n' ' ')"
         # A thread that waits for a virtual file looks again by itself after this time. With one hour, a test does not end
         # if nothing wakes it up. Without this, it would only be slower.
         EXTRAFLAGS="-DOCRE_VFS_MAX_WAIT=3600000000000"

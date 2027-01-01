@@ -15,8 +15,13 @@
 
 #include <ocre/runtime/vtable.h>
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define FAKE_CONTAINERS 24
+#define FAKE_STRING	128
+#else
 #define FAKE_CONTAINERS 256
 #define FAKE_STRING	256
+#endif
 
 /**
  * A runtime engine that runs no code. Each container just waits until the test calls fake_exit(), or until it is
@@ -37,7 +42,7 @@ struct fake_container {
 	char context_workdir[FAKE_STRING];
 	const char **argv;
 	const char **envp;
-	char devices[2 * FAKE_STRING];	/**< All the devices, separated by spaces */
+	char devices[512];		/**< All the devices, separated by spaces */
 	char capabilities[FAKE_STRING]; /**< All the capabilities, separated by spaces */
 	void *shared_heap;
 	size_t shared_heap_size;
@@ -82,7 +87,7 @@ struct fake_runtime {
 	int init_count;
 	int deinit_count;
 
-	struct fake_container containers[FAKE_CONTAINERS];
+	struct fake_container *containers; /**< FAKE_CONTAINERS of them. Check fake_runtime_free(). */
 	int count;
 
 	/** The first call that was not allowed by the interface. NULL if everything is fine. */
@@ -94,7 +99,14 @@ extern struct fake_runtime fake;
 /** Same as the default one, which is "wamr/wasip1", but does not support stop, pause and unpause */
 extern const struct ocre_runtime_vtable fake_minimal_vtable;
 
+/** @brief Forget everything. Should be called by setUp(). */
 void fake_runtime_reset(void);
+
+/** @brief From now on, each container can end. A test that failed can leave it so that this is not possible. */
+void fake_runtime_let_end(void);
+
+/** @brief Free the containers. The boards do not have the memory to keep them for the other tests. */
+void fake_runtime_free(void);
 
 /** @brief Last created container */
 struct fake_container *fake_last(void);

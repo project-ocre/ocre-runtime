@@ -41,6 +41,13 @@ void tmp_write(const char *name, const void *data, size_t size);
  */
 char *read_repository_file(const char *path, size_t *size);
 
+/**
+ * @brief Read a file of the temporary directory
+ *
+ * @return How many bytes it has, but at most size
+ */
+size_t tmp_read(const char *name, void *data, size_t size);
+
 /** @brief Create a directory in the temporary directory */
 void tmp_mkdir(const char *name);
 
@@ -54,7 +61,7 @@ bool tmp_exists(const char *name);
  */
 bool tmp_symlink(const char *target, const char *name);
 
-/** @brief Number of open file descriptors of this process. Only on Linux. */
+/** @brief Number of open file descriptors of this process */
 int count_open_fds(void);
 
 #endif /* OCRE_TEST_FILES_H */

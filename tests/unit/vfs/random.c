@@ -12,6 +12,11 @@
 
 #include <unity.h>
 
+/* The firmware of the boards has the real one too. There, board_wrap.c calls this one. */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define ocre_platform_random_try __wrap_ocre_platform_random_try
+#endif
+
 #include <ocre/platform/random.h>
 
 #include "fail_alloc.h"

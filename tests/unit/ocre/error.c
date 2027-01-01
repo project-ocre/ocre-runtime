@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "error_check.h"
@@ -121,7 +122,11 @@ static void test_invalid_code(void)
 
 static void test_long_text(void)
 {
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	const size_t len = 20000;
+#else
 	const size_t len = 1000000;
+#endif
 	struct ocre_error e = {0};
 	char *text = malloc(len + 1);
 
@@ -203,6 +208,12 @@ static struct ocre_container *create(const char *image, const char *id, const st
 
 static void test_create(void)
 {
+	char missing[100], first[80], second[80];
+
+	snprintf(missing, sizeof(missing), "Cannot use '/does/not/exist': %s", strerror(ENOENT));
+	snprintf(first, sizeof(first), "%s:/a", tmp_dir);
+	snprintf(second, sizeof(second), "%s:/b/../a", tmp_dir);
+
 	const struct {
 		struct ocre_container_args args;
 		const char *text;
@@ -214,9 +225,8 @@ static void test_create(void)
 		 "Only a detached container that is not automatically removed can have a restart policy"},
 		{{.mounts = (const char *[]){"/a", NULL}},
 		 "Invalid mount format: '/a': must be <source>:<destination>[:ro]"},
-		{{.mounts = (const char *[]){"/does/not/exist:/a", NULL}},
-		 "Cannot use '/does/not/exist': No such file or directory"},
-		{{.mounts = (const char *[]){"/tmp:/a", "/usr:/b/../a", NULL}}, "Something else is mounted on '/a'"},
+		{{.mounts = (const char *[]){"/does/not/exist:/a", NULL}}, missing},
+		{{.mounts = (const char *[]){first, second, NULL}}, "Something else is mounted on '/a'"},
 		{{.devices = (const char *[]){"a=null", NULL}},
 		 "Invalid device format: 'a=null': path must be absolute"},
 		{{.devices = (const char *[]){"/a/../..=null", NULL}},
@@ -259,12 +269,15 @@ static void test_create_with_the_reason_of_the_runtime(void)
 /* Whatever cannot be allocated, there is a reason, and nothing leaks */
 static void test_create_without_memory(void)
 {
+	char mount[80];
 	bool failed = true;
 	const struct ocre_container_args args = {
-		.mounts = (const char *[]){"/tmp:/a", "data:/b", NULL},
+		.mounts = (const char *[]){mount, "data:/b", NULL},
 		.devices = (const char *[]){"/c=null", NULL},
 		.capabilities = (const char *[]){"filesystem", NULL},
 	};
+
+	snprintf(mount, sizeof(mount), "%s:/a", tmp_dir);
 
 	for (int i = 1; failed; i++) {
 		memset(&error, 0xa5, sizeof(error));
@@ -418,11 +431,12 @@ static void test_life_with_problems_of_the_runtime(void)
 
 static void test_start_failure(void)
 {
-	static const char text[] = "Failed to create the thread of the container, probably there is not enough memory: "
-				   "Resource temporarily unavailable";
+	char text[160];
 	const struct ocre_container_args args = {.auto_remove = true};
 	struct ocre_container *c = create_container("c");
 
+	snprintf(text, sizeof(text), "%s: %s",
+		 "Failed to create the thread of the container, probably there is not enough memory", strerror(EAGAIN));
 	pthread_create_fails = true;
 	ASSERT_FAILS(FAILED, text, ocre_container_start(c, &error));
 
@@ -440,7 +454,11 @@ static void test_cancelled(void)
 	int ends[2];
 	struct ocre_container *c;
 
+#ifdef __ZEPHYR__ /* It has no pipes */
+	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+#else
 	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+#endif
 	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
 	close(ends[1]);
 
@@ -451,13 +469,15 @@ static void test_cancelled(void)
 	close(ends[0]);
 }
 
-/* These need a platform that keeps the log in memory. Check container_log.c. */
+/* On Linux, the logs are not in the library. For a platform that keeps them in memory, check container_log.c. */
 static void test_output(void)
 {
 	struct ocre_container *c = start_container("c");
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 	ASSERT_FAILS(FAILED, "Container 'c' does not have logs", ocre_container_logs(c, false, -1, 1, 2, &error) < 0);
 	ASSERT_FAILS(FAILED, "Container 'c' does not have logs", ocre_container_attach(c, 0, 1, 2, NULL, &error) < 0);
+#endif
 	ASSERT_FAILS(FAILED, "Invalid keys 'x-y'. They are for example 'ctrl-x,d'",
 		     ocre_container_attach(c, 0, 1, 2, "x-y", &error) < 0);
 }
