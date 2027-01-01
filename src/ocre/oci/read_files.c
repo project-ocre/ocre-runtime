@@ -57,7 +57,7 @@ static int read_headers(int fd, struct ocre_oci_tar *tar, struct ocre_error *err
 	char block[READ_SIZE];
 	ssize_t count;
 	struct stat st;
-
+	uint64_t position = 0;
 	int rc = fstat(fd, &st);
 
 	/* Some systems can read a directory too, for example NuttX */
@@ -77,25 +77,30 @@ static int read_headers(int fd, struct ocre_oci_tar *tar, struct ocre_error *err
 			return -1;
 		}
 
+		const uint64_t size = (uint64_t)st.st_size;
 		const uint64_t rest = ocre_oci_tar_skip(tar);
+
+		position += (uint64_t)count;
 
 		if (!rest) {
 			continue;
 		}
 
-		const off_t position = lseek(fd, (off_t)rest, SEEK_CUR);
+		/* It is possible to go behind the end, and then there would be nothing wrong until somebody reads it.
+		 * An off_t can also be too small for the number, for example on NuttX.
+		 */
 
-		if (position < 0) {
+		if (position > size || rest > size - position) {
+			report_invalid(NULL, "a layer is not complete", error);
+			return -1;
+		}
+
+		if (lseek(fd, (off_t)rest, SEEK_CUR) < 0) {
 			count = -1;
 			break;
 		}
 
-		/* It is possible to go behind the end, and then there would be nothing wrong until somebody reads it */
-
-		if (position > st.st_size) {
-			report_invalid(NULL, "a layer is not complete", error);
-			return -1;
-		}
+		position += rest;
 	}
 
 	if (count < 0) {

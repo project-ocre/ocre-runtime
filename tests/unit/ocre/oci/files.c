@@ -505,6 +505,20 @@ static void test_read(void)
 	ASSERT_FAILS("The image is damaged: a layer is not complete", read_file("low", 0));
 	tmp_write("low", tar.data, 100);
 	ASSERT_FAILS("The image is damaged: the tar file is not complete", read_file("low", 0));
+
+	/* With 32 bits, these sizes would be 0, and back to the header */
+
+	const uint64_t large_sizes[] = {(uint64_t)1 << 32, ((uint64_t)1 << 32) - 512};
+
+	for (int i = 0; i < 2; i++) {
+		struct bytes large = {0};
+
+		tar_header(&large, '0', "large", large_sizes[i], "");
+		tar_end(&large);
+		tmp_write("low", large.data, large.size);
+		ASSERT_FAILS("The image is damaged: a layer is not complete", read_file("low", 0));
+		bytes_free(&large);
+	}
 	tmp_write("low", content, sizeof(content));
 	ASSERT_FAILS("The image is damaged: it is not a tar file", read_file("low", 0));
 	ASSERT_FAILS("Failed to read the files of the image", read_file("no", 0));
