@@ -361,8 +361,10 @@ def nest_navigation(app, pagename, templatename, context, doctree):
             if pages.find("li", class_="current"):
                 group["class"].append("current")
             anchor = nodes.make_id(text)
+            # In index itself, its address is only "#"
+            index = context["pathto"]("index").rstrip("#")
             link = soup.new_tag("a", attrs={"class": "reference internal",
-                                            "href": f"{context['pathto']('index')}#{anchor}"})
+                                            "href": f"{index}#{anchor}"})
             link.string = text
 
             caption.find_previous_sibling("ul").append(group)
