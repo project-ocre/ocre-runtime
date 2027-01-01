@@ -14,7 +14,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "docs"))
 
-from sdk import GITHUB, SDK_GITHUB, check_samples, read_sdk_page  # noqa: E402
+from sdk import GITHUB, SDK_GITHUB, check_samples, heading_anchors, read_sdk_page  # noqa: E402
 
 OVERVIEW = """\
 | Sample | Needs | Images |
@@ -60,6 +60,7 @@ class SdkTest(unittest.TestCase):
 
     def read(self, text, page="containers/samples/blink"):
         """What a page becomes if this is its text in the SDK"""
+        self.write("ocre-sdk/samples/blink/a b.c", "int b;\n")
         self.write("ocre-sdk/samples/blink/README.md", text)
         return read_sdk_page(self.docs, self.sdk, page)
 
@@ -84,6 +85,8 @@ class SdkTest(unittest.TestCase):
                  f"[`main.c`]({SDK_GITHUB}/samples/blink/main.c)"),
                 ("[a](../../README.md#on-a-board), [b](main.c)",
                  f"[a]({SDK_GITHUB}/README.md#on-a-board), [b]({SDK_GITHUB}/samples/blink/main.c)"),
+                ("[a](a%20b.c)",
+                 f"[a]({SDK_GITHUB}/samples/blink/a%20b.c)"),
                 ("![A picture](main.c)",
                  "![A picture](../../../ocre-sdk/samples/blink/main.c)"),
         ):
@@ -92,6 +95,7 @@ class SdkTest(unittest.TestCase):
 
     def test_code_is_not_changed(self):
         for text in ("```c\nlist[0](missing.c);\n```\n", "  ```\n  [a](missing.c)\n  ```\n", "`[a](missing.c)`",
+                     "~~~\n[a](missing.c)\n~~~\n", "````\n```\n[a](missing.c)\n````\n", "<!-- [a](missing.c) -->\n",
                      "``a ` [b](missing.c)``", "```html\n<a href='missing.c'>\n```\n"):
             with self.subTest(text):
                 self.assertEqual(text, self.read(text))
@@ -108,11 +112,26 @@ class SdkTest(unittest.TestCase):
                  "there is no file ../../../docs/README.md"),
                 ("[a](../../README.md#missing)",
                  "there is no heading ../../README.md#missing"),
-                ("<img src='page.png'>", "in Markdown"),
+                ("<img src='page.png'>", "and not with <img"),
+                ("<a href='main.c'>a</a>", "and not with <a"),
+                ("[a][r]\n\n[r]: main.c\n", r"and not with \[r\]:"),
+                ("[a](<main.c>)", r"and not with \]\(<"),
                 ("[a](one.c) and [b](two.c)", "one.c, there is no file two.c"),
         ):
             with self.subTest(text), self.assertRaisesRegex(ValueError, message):
                 self.read(text)
+
+    def test_headings(self):
+        text = ("# One\n\n## One\n\n### `run()` and [a link](main.c), with more\n\n```sh\n# Code\n```\n\n~~~\n# Other code\n~~~\n"
+                "\n## One\n\n## Two_words -  ok  \n")
+        self.assertEqual({"one", "one-1", "one-2", "run-and-a-link-with-more", "two_words----ok"},
+                         heading_anchors(text))
+
+    def test_sample_without_text(self):
+        # The submodule is there, so the message must not say how to get it
+        self.write("docs/containers/samples/new.md", "# new\n")
+        with self.assertRaisesRegex(FileNotFoundError, "samples/new/README.md. Each sample needs this file"):
+            read_sdk_page(self.docs, self.sdk, "containers/samples/new")
 
     def test_no_submodule(self):
         empty = self.root / "empty"
@@ -123,7 +142,27 @@ class SdkTest(unittest.TestCase):
             check_samples(self.docs, empty, self.firmware)
 
     def test_samples(self):
+        # A file is not a sample
+        self.write("ocre-sdk/samples/notes.txt", "")
+        self.write("src/samples/notes.txt", "")
         self.assertEqual([], self.check())
+
+    def test_forms_of_cmake(self):
+        # If the images are wrong, this is found with each way to write it. And a sample that is not built is an error.
+        for line in ("  ocre_sample(samples/blink)", "ocre_sample( samples/blink )", "ocre_sample(samples/blink) # LED"):
+            with self.subTest(line):
+                self.write("ocre-sdk/CMakeLists.txt", f"{line}\nocre_sample(samples/messaging/publisher)\n"
+                           "ocre_sample(samples/messaging/subscriber)\n")
+                self.assertEqual([], self.check())
+                self.write("docs/containers/samples/README.md",
+                           OVERVIEW.replace("| `blink` |", "| `led` |"))
+                self.assertEqual(["docs/containers/samples/README.md has other images for containers/samples/blink.md "
+                                  "than blink"], self.check())
+                self.write("docs/containers/samples/README.md", OVERVIEW)
+        self.write("ocre-sdk/CMakeLists.txt", "# ocre_sample(samples/blink)\nocre_sample(samples/messaging/publisher)\n"
+                   "ocre_sample(samples/messaging/subscriber)\n")
+        self.assertEqual([f"{self.sdk}/CMakeLists.txt has no ocre_sample() for containers/samples/blink.md"],
+                         self.check())
 
     def test_sample_without_page(self):
         self.write("ocre-sdk/samples/button/README.md", "# button\n")
@@ -157,6 +196,12 @@ class SdkTest(unittest.TestCase):
         self.write("docs/containers/samples/blink.md",
                    f"[Page]({SDK_GITHUB}/samples/messaging/README.md)\n")
         self.assertEqual([f"docs/containers/samples/blink.md has no link to {SDK_GITHUB}/samples/blink/README.md"],
+                         self.check())
+        self.write("docs/containers/samples/blink.md",
+                   f"[Page]({SDK_GITHUB}/samples/blink/README.md)\n")
+        self.write("docs/using/cli/ocre-image.md", "# ocre-image\n")
+        page = "docs/ocre-image.md"
+        self.assertEqual([f"docs/using/cli/ocre-image.md has no link to {SDK_GITHUB}/{page}"],
                          self.check())
 
 

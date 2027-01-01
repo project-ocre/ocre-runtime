@@ -115,7 +115,7 @@ In `docs`, there is a file with the same name, which only has a link for the rea
 | A relative link to another file, such as `main.c` or `../../README.md#sockets` | The file in GitHub, in the `main` branch of the Ocre SDK |
 | A relative link to a picture, as in `![The page](page.png)` | The picture is a part of the website |
 
-The build fails if the file or the heading does not exist, if a link goes to a directory, or if a link or a picture is written in HTML.
+Only links and pictures of the form `[text](file)` and `![text](file)` work. The build fails if the file or the heading does not exist, if a link goes to a directory, or if a link or a picture has another form, such as HTML or `[text]: file`. Code has to be between two lines with ` ``` `.
 
 ### Samples
 

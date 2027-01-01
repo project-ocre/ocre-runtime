@@ -16,6 +16,8 @@ If Ocre is new for you, begin with [hello-world](hello-world.md), and then [blin
 
 They are in C, and a part of the [Ocre SDK](https://github.com/project-ocre/ocre-sdk). The page of each one explains how to run it, how it works, and how to change it. The command that creates the container says which pin, network or directory it gets, so the same image works on every system and on every board.
 
+The ones with a network need a way to them. In the [Quick start](../../using/QuickStart.md), Ocre runs in Docker, so there you have to start the container of Docker with a port, such as `-p 8000:8000`. The page of each sample says more.
+
 The name of an image is `ghcr.io/project-ocre/samples/NAME:edge`, with the `NAME` of the last column. `edge` is the newest version:
 
 | Sample | What it shows | What it needs | Where it runs | Images |

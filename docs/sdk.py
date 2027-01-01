@@ -12,6 +12,7 @@ name only tells the readers on GitHub where the page is.
 import os
 import re
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 GITHUB = "https://github.com/project-ocre/ocre-runtime/blob/main"
 SDK_GITHUB = "https://github.com/project-ocre/ocre-sdk/blob/main"
@@ -22,18 +23,20 @@ FIRMWARE_SAMPLES = "building/samples"
 # The table with all of them
 OVERVIEW = f"{CONTAINER_SAMPLES}/README"
 
-# The first two are code, where nothing is a link. In the third one, "image" is there if it is a picture.
+# In the first three, code and comments, nothing is a link. In the fourth one, "image" is there if it is a picture. The
+# last one has the forms that GitHub also knows, but this script does not.
 CODE_OR_LINK = re.compile(r"^ *(?P<fence>```+|~~~+).*?^ *(?P=fence) *$"
                           r"|(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
-                          r"|(?P<image>!\[[^\]\n]*)?\]\((?P<target>[^)\s]+)"
-                          r"|(?P<html><(?:a|img)\s)", re.DOTALL | re.MULTILINE)
+                          r"|<!--.*?-->"
+                          r"|(?P<image>!\[[^\]\n]*)?\]\((?P<target>[^)\s<]+)"
+                          r"|(?P<other><(?:a|img)\s|^ *\[[^\]\n]+\]:\s|\]\(\s*<)", re.DOTALL | re.MULTILINE)
 
 
 def heading_anchors(text):
     """The names of the headings of a Markdown file in a link, as on GitHub"""
     anchors = set()
     # A line of a program can also begin with #
-    text = re.sub(r"(?ms)^ *```.*?^ *```", "", text)
+    text = re.sub(r"(?ms)^ *(```+|~~~+).*?^ *\1", "", text)
     for heading in re.findall(r"^#+ (.*?) *$", text, re.MULTILINE):
         heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
         name = anchor = re.sub(
@@ -62,9 +65,12 @@ def find_pages(docs):
 
 def find_in_sdk(sdk, name):
     path = sdk / name
+    if not (sdk / "CMakeLists.txt").exists():
+        raise FileNotFoundError(
+            f"There is no Ocre SDK in {sdk}. Get it with: git submodule update --init ocre-sdk")
     if not path.exists():
         raise FileNotFoundError(
-            f"There is no {path}. Get it with: git submodule update --init ocre-sdk")
+            f"The Ocre SDK has no {path}. Each sample needs this file. Is the submodule ocre-sdk the right version?")
     return path
 
 
@@ -88,12 +94,12 @@ def read_sdk_page(docs, sdk, page):
         if not file or re.match(r"[a-z]+:", file):
             return target
 
-        there = Path(os.path.normpath(path.parent / file))
+        there = Path(os.path.normpath(path.parent / unquote(file)))
         if not there.is_relative_to(sdk) or not there.is_file():
             errors.append(f"there is no file {target}")
             return target
         if is_image:
-            return relative(there)
+            return quote(relative(there))
         name = there.relative_to(sdk).as_posix()
         for other, source in pages.items():
             if source == name:
@@ -101,12 +107,12 @@ def read_sdk_page(docs, sdk, page):
         # Sphinx checks the headings of all the other links, but it does not see this file
         if anchor and there.suffix == ".md" and anchor not in heading_anchors(there.read_text(encoding="utf-8")):
             errors.append(f"there is no heading {target}")
-        return f"{SDK_GITHUB}/{name}{end}"
+        return f"{SDK_GITHUB}/{quote(name)}{end}"
 
     def replace(match):
-        if match["html"]:
+        if match["other"]:
             errors.append(
-                f"write links and pictures in Markdown, and not with {match['html']}")
+                f"write links and pictures as [text](file), and not with {match['other'].strip()}")
         if not match["target"]:
             return match[0]
         return f"{match['image'] or ''}]({convert(match['target'], match['image'] is not None)}"
@@ -153,10 +159,14 @@ def check_samples(docs, sdk, firmware):
 
     # A sample can have several programs, and each one is an image
     images = {}
-    for name, program in re.findall(r"^ocre_sample\(samples/([^/)\s]+)(?:/(\S+))?\)$",
+    for name, program in re.findall(r"^\s*ocre_sample\(\s*samples/([^/)\s]+)(?:/([^)\s]+))?\s*\)",
                                     (sdk / "CMakeLists.txt").read_text(encoding="utf-8"), re.MULTILINE):
         images.setdefault(
             f"{CONTAINER_SAMPLES}/{name}", set()).add(program or name)
+    for page in sorted(f"{CONTAINER_SAMPLES}/{name}" for name in sample_pages(docs, CONTAINER_SAMPLES)):
+        if page in expected and page not in images:
+            errors.append(
+                f"{sdk / 'CMakeLists.txt'} has no ocre_sample() for {page}.md")
     for page, names in sorted(images.items()):
         if page in overview and overview[page] != names:
             errors.append(

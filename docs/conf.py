@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 from docutils import nodes
 from pygments.lexers import get_lexer_by_name
 from pygments.token import Error
+from pygments.util import ClassNotFound
 from sphinx import addnodes
 from sphinx.transforms import SphinxTransform
 from sphinx.util import logging
@@ -264,7 +265,12 @@ def allow_parts_of_files(app, doctree):
         # Sphinx already does the same if there is no language
         if language == "default":
             continue
-        if any(token is Error for token, _ in get_lexer_by_name(language).get_tokens(block.astext())):
+        try:
+            lexer = get_lexer_by_name(language)
+        except ClassNotFound:
+            # Sphinx says it later, with the page and the line
+            continue
+        if any(token is Error for token, _ in lexer.get_tokens(block.astext())):
             block["language"] = "text"
 
 
