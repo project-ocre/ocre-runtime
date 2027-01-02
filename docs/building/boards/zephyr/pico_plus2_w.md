@@ -184,7 +184,7 @@ The board has two kinds of RAM. The external one is much larger, but slower:
 
 So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. This was enough for 13 containers of a small test program, and for 11 while a user of SSH had a second shell. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../application/ZephyrConfiguration.md#limits) before.
 
-About 146 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 13 containers run.
+About 144 KB of the internal RAM are left for everything else. A download with https needs about 60 KB of them, and it also works while 13 containers run.
 
 [Memory](../../application/ZephyrConfiguration.md#memory) explains how much a container needs, and how to measure it.
 
