@@ -28,7 +28,6 @@
 #include <ocre/platform/local_address.h>
 
 #include "files.h"
-#include "known_bug.h"
 #include "worker.h"
 
 /* The kernel can be interrupted by a signal, or handle less than what we asked for */
@@ -199,10 +198,6 @@ static void test_receive_too_many_fds(void)
 /* This process cannot open more files. This is not an error of the peer. */
 static void test_receive_without_free_fds(void)
 {
-#ifdef __NuttX__
-	KNOWN_BUG("NuttX does not tell that a file was not received");
-#endif
-
 	int sent[OCRE_PLATFORM_LOCAL_FILES];
 	int received[OCRE_PLATFORM_LOCAL_FILES];
 	uint8_t buffer[4];

@@ -464,8 +464,7 @@ static void test_links(void)
 	TEST_ASSERT_EQUAL_INT(-ELOOP, mounted_open(OCRE_VFS_WRITE | OCRE_VFS_TRUNC, false, &file));
 	TEST_ASSERT_TRUE(mounted_stat("", &st) < 0);
 
-#ifndef __NuttX__
-	/* And its directory. This is still open for NuttX. */
+	/* And its directory */
 
 	unlink(tmp_path("dir/data"));
 	unlink(tmp_path("dir/link"));
@@ -473,7 +472,6 @@ static void test_links(void)
 	TEST_ASSERT_TRUE(tmp_symlink("secret", "dir"));
 	TEST_ASSERT_TRUE(mounted_open(OCRE_VFS_READ, false, &file) < 0);
 	TEST_ASSERT_TRUE(mounted_stat("", &st) < 0);
-#endif
 
 	/* A link to nothing, and one to itself */
 
