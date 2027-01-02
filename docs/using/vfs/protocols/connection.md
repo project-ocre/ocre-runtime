@@ -42,7 +42,7 @@ So a program that ends its request with `shutdown()` should have the word `half-
 | `read()`, `recv()` | Waits for data, and returns what there is: a part of what the other side wrote, or several writes together. Returns 0 at the end, when the other side has closed and everything was read |
 | `write()`, `send()` | Sends the data, or a part of it. If the other side is slow, it waits. [Write in a loop](../drivers/stream.md#write-everything) |
 | `read()`, `write()` with `O_NONBLOCK` | Fail with `EAGAIN` instead of waiting |
-| `poll()` | Can be read if there is data, or at the end. Can be written if there is room |
+| `poll()` | Can be read if there is data, or at the end. Can be written if there is room. When the other side has closed, it can also say that the file can be written. Then `write()` can fail, for example with `EPIPE` |
 | `shutdown()` with `SHUT_WR` | Only with `half-close`: the other side reads the rest and then the end. It can still answer |
 | `close()` | Ends the connection. It does not wait. [Read everything first](../drivers/tcp_client.md#limits), otherwise the other side can lose the end of what you wrote |
 | `lseek()`, `pread()`, `pwrite()` | Fail with `ESPIPE` |

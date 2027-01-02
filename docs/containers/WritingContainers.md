@@ -149,7 +149,7 @@ To keep files longer, or to share them, use a mount: a directory of the host wit
 | `-v /srv/data:/data:ro` | `-D /data=bind,src=/srv/data,ro` |
 | `-k filesystem` | `bind` with a new directory, which belongs to the container, on `/` |
 
-A container cannot leave these directories, not even with `..` or a symbolic link.
+A container cannot leave these directories, not even with `..` or a symbolic link. In these directories, a symbolic link only works if its target is a relative path that stays inside. With an absolute target, `open()` fails with `ENOTCAPABLE` (error 76), even if the target is in the same directory. The links of an [image](ImageFormat.md#files-of-an-image) do not have this limit.
 
 ### Files on NuttX and Zephyr
 
@@ -224,7 +224,7 @@ Only IPv4 addresses are allowed here. With an IPv6 address, `bind()` and `connec
 
 With `ocre:shared_heap`, the last part of the 32-bit address space of the container is a memory area that is common to all the containers that have this capability in the same context. For the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md) programs, these are the ones in the same working directory. Its size is `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` on NuttX and Zephyr (64 KB by default), and 128 KB on Linux. So it starts at the address `4 GB - size`.
 
-There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize. Atomic operations work, but do not use `memory.atomic.wait`: with the daemon and daemonless programs on Linux, another container cannot wake it up.
+All the threads of a container can use it. There is no allocator: `shared_heap_malloc()` always returns `NULL`. The containers must agree on what is where, and how to synchronize. Atomic operations work, but do not use `memory.atomic.wait`: with the daemon and daemonless programs on Linux, another container cannot wake it up.
 
 The content is not cleared when a container exits. On Linux, with the daemon and daemonless programs, it stays until the system restarts. For daemonless, systemd can also remove it when the user logs out: set `RemoveIPC=no` in `/etc/systemd/logind.conf` if containers that keep running share it with containers that start later. On NuttX and Zephyr, and in your own application, it stays until the program that runs the containers ends.
 
