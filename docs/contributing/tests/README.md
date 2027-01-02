@@ -66,6 +66,7 @@ Start with the quickest one that covers your change:
 | `src/programs/daemonless` | System of daemonless |
 | `packages`, `cmake/install.cmake`, `cmake/packages.cmake` | Packages, and the OCI image |
 | `scripts/*release*`, `scripts/source_archive.sh`, `scripts/ci_files.py`, `scripts/firmware_archives.py`, `scripts/devcontainer_*.sh` | Release |
+| `.github/workflows/main.yml` | `python3 tests/workflows/test_main.py`, for the [list of the required jobs](../GithubWorkflows.md#the-required-check) |
 | `scripts/sbom`, `cmake/sbom.cmake` | SBOM, and create the [SBOM](../Sbom.md) of the programs and of a firmware |
 | Comments in the public headers | [Render the documentation](../RenderDocs.md) |
 | Comments in the other headers | [Render the internal functions](../RenderDocs.md#internal-functions) |
@@ -88,7 +89,7 @@ sudo apt install git python3 build-essential cmake clang libclang-rt-dev llvm li
 
 The [WASI SDK](https://github.com/WebAssembly/wasi-sdk) must be in `/opt/wasi-sdk`, for all but the unit tests, because the containers of the tests are built from their source. Check [how to install it](../../building/Linux.md#wasi-sdk).
 
-These packages are needed for the formatting checks:
+These packages are needed to check the format:
 
 ```sh
 sudo apt install clang-format yamllint python3-autopep8 markdownlint

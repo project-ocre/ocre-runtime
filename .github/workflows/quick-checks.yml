@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-name: Formatting checks
+name: Quick checks
 
 on:
   workflow_call:
@@ -15,8 +15,8 @@ on:
         type: string
 
 jobs:
-  format-checks:
-    name: Formatting checks
+  quick-checks:
+    name: Quick checks
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     container:
@@ -71,6 +71,9 @@ jobs:
 
       - name: Test the script for the pages of the Ocre SDK
         run: python3 tests/docs/test_sdk.py
+
+      - name: Check the list of the required jobs
+        run: python3 tests/workflows/test_main.py
 
       - name: Test the script for several tests at the same time
         run: python3 tests/test_parallel.py
