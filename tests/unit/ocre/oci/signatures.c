@@ -28,6 +28,15 @@
 
 #define WRONG_KEY "is not a public key of the type ECDSA P-384 or P-521"
 
+/* A real board needs about a second for each signature, and some tests check hundreds of them. There, they only take
+ * some of the steps. Linux and the simulators still take all of them, and the simulators with the same library.
+ */
+#if defined(OCRE_TEST_BOARD_DIRECTORY) && !defined(CONFIG_ARCH_SIM) && !defined(CONFIG_ARCH_POSIX)
+#define IS_SLOW true
+#else
+#define IS_SLOW false
+#endif
+
 static struct bytes lines;
 static struct ocre_oci_keys keys;
 static struct ocre_oci_signatures signatures;
@@ -448,6 +457,23 @@ static void test_stored(void)
 	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_signatures_read(tmp_dir, "trust", &signatures));
 }
 
+/* The next byte to change. In the two numbers of a signature, a slow board only takes every fifth one. With 5, each of
+ * the 8 bits still gets its turn. The type and the size of both numbers, and what is before them, are always there.
+ */
+static size_t next_byte(const uint8_t *data, size_t i)
+{
+	/* A size of 128 or more needs one byte more */
+
+	const size_t first = data[1] & 0x80 ? 5 : 4;
+	const size_t second = first + data[first - 1];
+
+	if (!IS_SLOW || i < first || (i >= second && i < second + 2)) {
+		return i + 1;
+	}
+
+	return i < second && i + 5 > second ? second : i + 5;
+}
+
 /* Every byte counts: the signature is in base64, so change what is below it. Only one bit of each, to save time. */
 static void check_changed_signature(const char *name)
 {
@@ -459,7 +485,7 @@ static void check_changed_signature(const char *name)
 
 	TEST_ASSERT_NOT_NULL(data);
 
-	for (size_t i = 0; i < size; i++) {
+	for (size_t i = 0; i < size; i = next_byte(data, i)) {
 		char message[32];
 
 		data[i] ^= 1 << i % 8;
@@ -613,7 +639,9 @@ static void test_no_memory(void)
 	add_bundle("right");
 	failed = true;
 
-	for (int i = 1; failed; i++) {
+	/* The library needs many allocations. A real board tests the first ones, and then fewer and fewer of them. */
+
+	for (int i = 1; failed; i += IS_SLOW ? 1 + i / 16 : 1) {
 		fail_alloc_start(i);
 
 		const enum ocre_oci_signature_result result =
