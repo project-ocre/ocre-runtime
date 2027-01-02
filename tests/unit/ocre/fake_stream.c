@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __ZEPHYR__
+#include <sys/eventfd.h>
+#endif
 
 #include <unity.h>
 
@@ -33,7 +36,10 @@ void fake_stream_reset(void)
 	fake_stream_fails = false;
 }
 
-int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
+/* This replaces the one of the boards. Linux has none. */
+int __wrap_ocre_platform_open_stream(const struct ocre_platform_stream *stream);
+
+int __wrap_ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 {
 	if (fake_stream_count == STREAMS) {
 		/* This would look like the failure that some tests ask for */
@@ -47,7 +53,13 @@ int ocre_platform_open_stream(const struct ocre_platform_stream *stream)
 		return -1;
 	}
 
+#ifdef __ZEPHYR__
+	/* It has no device for this, and nobody uses the file */
+
+	int fd = eventfd(0, 0);
+#else
 	int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+#endif
 
 	streams[fake_stream_count].fd = fd;
 	streams[fake_stream_count].functions = *stream;

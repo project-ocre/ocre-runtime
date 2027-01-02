@@ -12,11 +12,6 @@
 
 #include <unity.h>
 
-/* The firmware of the boards has the real one too. There, board_wrap.c calls this one. */
-#ifdef OCRE_TEST_BOARD_DIRECTORY
-#define ocre_platform_random_try __wrap_ocre_platform_random_try
-#endif
-
 #include <ocre/platform/random.h>
 
 #include "fail_alloc.h"
@@ -34,9 +29,11 @@ static bool broken;
 static int calls;
 static uint8_t next_number;
 
-/* This replaces the one of the library. The numbers are 1, 2, 3... */
+/* The numbers are 1, 2, 3... */
 
-int ocre_platform_random_try(void *buffer, size_t size, bool secure)
+int __wrap_ocre_platform_random_try(void *buffer, size_t size, bool secure);
+
+int __wrap_ocre_platform_random_try(void *buffer, size_t size, bool secure)
 {
 	uint8_t *bytes = buffer;
 

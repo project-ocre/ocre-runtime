@@ -30,6 +30,9 @@ void bytes_add(struct bytes *bytes, const void *data, size_t size);
 void bytes_add_text(struct bytes *bytes, const char *text);
 void bytes_free(struct bytes *bytes);
 
+/** @brief Make them from memory of malloc(), which is freed here */
+struct bytes bytes_take(char *data, size_t size);
+
 /** @brief Read a file of the directory data */
 struct bytes read_data(const char *name);
 

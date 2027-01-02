@@ -11,7 +11,7 @@
 /**
  * @brief From now on, use the functions that this test replaces
  *
- * Only for tests/system/unit.c. The list is boards.inc.
+ * Only for tests/system/unit.c. The list is unit_tests.py.
  *
  * @param test The name of the test, or NULL for the real functions
  */

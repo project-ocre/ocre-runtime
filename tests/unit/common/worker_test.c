@@ -15,6 +15,7 @@
 
 #include <unity.h>
 
+#include "skipped.h"
 #include "worker.h"
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -61,7 +62,7 @@ static int compute(void *arg)
 	return 0;
 }
 
-#ifndef __ZEPHYR__ /* It has no pipes, and there, who prints never waits */
+#ifndef __ZEPHYR__
 
 static int print(void *arg)
 {
@@ -152,6 +153,8 @@ static void test_lock_of_a_thread_that_prints(void)
 	TEST_ASSERT_TRUE(correct);
 }
 
+#else
+SKIPPED_TEST(test_lock_of_a_thread_that_prints, "On Zephyr, who prints never waits, and there are no pipes")
 #endif
 
 static int return_at_once(void *arg)
@@ -174,9 +177,7 @@ int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_lock_of_a_thread_that_runs);
-#ifndef __ZEPHYR__
 	RUN_TEST(test_lock_of_a_thread_that_prints);
-#endif
 	RUN_TEST(test_function_that_returns);
 	return UNITY_END();
 }

@@ -15,6 +15,10 @@
 #include <zephyr/kernel.h>
 #endif
 
+#ifdef CONFIG_SHARED_MULTI_HEAP
+#include <zephyr/multi_heap/shared_multi_heap.h>
+#endif
+
 #include "fail_alloc.h"
 
 /* The linker replaces the functions of the C library by these. Check ocre_add_unit_test(). */
@@ -22,9 +26,11 @@
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *p, size_t size);
+void *__real_aligned_alloc(size_t alignment, size_t size);
 char *__real_strdup(const char *s);
 
 static OCRE_TEST_THREAD_LOCAL int remaining = 0;
+static OCRE_TEST_THREAD_LOCAL bool all_the_next = false;
 static OCRE_TEST_THREAD_LOCAL bool failed = false;
 static OCRE_TEST_THREAD_LOCAL size_t max_size = 0; /* 0 if there is none */
 
@@ -65,7 +71,14 @@ void fail_alloc_start(int n)
 {
 	set_test_thread();
 	remaining = n;
+	all_the_next = false;
 	failed = false;
+}
+
+void fail_alloc_from(int n)
+{
+	fail_alloc_start(n);
+	all_the_next = true;
 }
 
 void fail_alloc_above(size_t size)
@@ -88,6 +101,11 @@ bool fail_alloc_stop(void)
  */
 static OCRE_TEST_THREAD_LOCAL bool inside = false;
 
+void fail_alloc_pause(bool paused)
+{
+	inside = paused;
+}
+
 static bool is_active(void)
 {
 	return (remaining || max_size) && !inside && is_test_thread();
@@ -101,6 +119,7 @@ static bool should_fail(size_t size)
 		return false;
 	}
 
+	remaining = all_the_next ? 1 : remaining;
 	failed = true;
 	errno = ENOMEM;
 
@@ -128,6 +147,40 @@ void *__wrap_calloc(size_t count, size_t size)
 
 	return p;
 }
+
+/* On Zephyr, ocre_platform_malloc() uses this one */
+void *__wrap_aligned_alloc(size_t alignment, size_t size)
+{
+	if (!is_active()) {
+		return __real_aligned_alloc(alignment, size);
+	}
+
+	if (should_fail(size)) {
+		return NULL;
+	}
+
+	inside = true;
+	void *p = __real_aligned_alloc(alignment, size);
+	inside = false;
+
+	return p;
+}
+
+/* And these, if the board has external RAM */
+#ifdef CONFIG_SHARED_MULTI_HEAP
+void *__real_shared_multi_heap_aligned_alloc(enum shared_multi_heap_attr attr, size_t alignment, size_t size);
+void *__real_shared_multi_heap_realloc(enum shared_multi_heap_attr attr, void *p, size_t size);
+
+void *__wrap_shared_multi_heap_aligned_alloc(enum shared_multi_heap_attr attr, size_t alignment, size_t size)
+{
+	return is_active() && should_fail(size) ? NULL : __real_shared_multi_heap_aligned_alloc(attr, alignment, size);
+}
+
+void *__wrap_shared_multi_heap_realloc(enum shared_multi_heap_attr attr, void *p, size_t size)
+{
+	return is_active() && should_fail(size) ? NULL : __real_shared_multi_heap_realloc(attr, p, size);
+}
+#endif
 
 void *__wrap_realloc(void *p, size_t size)
 {

@@ -11,11 +11,6 @@
 
 #define _GNU_SOURCE
 
-/* The boards only have this way */
-#ifdef OCRE_TEST_BOARD_DIRECTORY
-#define STREAM_IN_MEMORY
-#endif
-
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>

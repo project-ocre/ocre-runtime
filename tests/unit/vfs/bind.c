@@ -12,32 +12,49 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifndef __ZEPHYR__
 #include <termios.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
 #include <unity.h>
 
+#include <ocre/platform/at.h>
+
 #include "fail_alloc.h"
 #include "files.h"
 #include "mounted.h"
+#include "skipped.h"
 #include "worker.h"
+
+/* On NuttX, this is a driver, so it cannot be in a file system */
+#ifdef __NuttX__
+#define FIFO	       "/dev/unit-fifo"
+#define MADE_BY_SYSTEM "/proc/uptime"
+#else
+#define FIFO	       tmp_path("fifo")
+#define MADE_BY_SYSTEM "/proc/loadavg"
+#endif
 
 #define READ_WRITE (OCRE_VFS_READ | OCRE_VFS_WRITE)
 
+static bool test_runs;
 static int fail_fstat; /* The calls until one fails */
-static int fail_open;  /* The error of the next one */
+static int fail_open;  /* The error of each one */
 static int fail_seek;
 static int fail_sync;
 static int syncs; /* How many times the driver saved a file */
 
 int __real_fstat(int fd, struct stat *st);
 int __real_fsync(int fd);
+int __real_open(const char *path, int flags, ...);
 int __real_openat(int dir, const char *path, int flags, ...);
 off_t __real_lseek(int fd, off_t offset, int whence);
 
@@ -54,8 +71,30 @@ int __wrap_fstat(int fd, struct stat *st)
 /* The flags of the last file that was opened, without its directories */
 static int open_flags;
 
+/* A system without symbolic links does not need openat() */
+int __wrap_open(const char *path, int flags, ...)
+{
+	va_list args;
+
+	va_start(args, flags);
+	const mode_t mode = flags & O_CREAT ? va_arg(args, mode_t) : 0;
+	va_end(args);
+
+#ifndef O_PATH
+	open_flags = flags;
+
+	if (fail_open) {
+		errno = fail_open;
+		return -1;
+	}
+#endif
+
+	return __real_open(path, flags, mode);
+}
+
 int __wrap_openat(int dir, const char *path, int flags, ...)
 {
+#ifdef O_PATH
 	open_flags = flags & O_PATH ? open_flags : flags;
 
 	/* Not for the directories of the path */
@@ -65,10 +104,13 @@ int __wrap_openat(int dir, const char *path, int flags, ...)
 		return -1;
 	}
 
-	/* The driver never creates files, and never follows links */
+	/* The driver never creates files, and never follows links. On the boards, others use this function too. */
 
-	TEST_ASSERT_FALSE(flags & O_CREAT);
-	TEST_ASSERT_TRUE(flags & O_NOFOLLOW);
+	if (test_runs) {
+		TEST_ASSERT_FALSE(flags & O_CREAT);
+		TEST_ASSERT_TRUE(flags & O_NOFOLLOW);
+	}
+#endif
 
 	return __real_openat(dir, path, flags);
 }
@@ -102,10 +144,12 @@ void setUp(void)
 	tmp_dir_create();
 	tmp_write("data", "0123456789", 10);
 	fds_before = count_open_fds();
+	test_runs = true;
 }
 
 void tearDown(void)
 {
+	test_runs = false;
 	fail_alloc_stop();
 	fail_fstat = fail_open = fail_seek = fail_sync = syncs = 0;
 	mounted_destroy();
@@ -154,8 +198,13 @@ static void test_options(void)
 	/* It has to exist, and be a file, a directory or a character device */
 
 	TEST_ASSERT_FALSE(mount_path(tmp_path("missing"), ""));
-	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("fifo"), 0600));
-	TEST_ASSERT_FALSE(mount_path(tmp_path("fifo"), ""));
+#ifndef __ZEPHYR__
+	/* Zephyr has no pipes with a name */
+
+	TEST_ASSERT_EQUAL_INT(0, mkfifo(FIFO, 0600));
+	TEST_ASSERT_FALSE(mount_path(FIFO, ""));
+	TEST_ASSERT_EQUAL_INT(0, unlink(FIFO));
+#endif
 
 	/* After the text, the options, the path and the list of mounts */
 
@@ -165,6 +214,20 @@ static void test_options(void)
 	fail_alloc_start(5);
 	TEST_ASSERT_FALSE(mounted_create(device));
 	TEST_ASSERT_TRUE(fail_alloc_stop());
+}
+
+/* What somebody else sees while the file is still open. Compare the systems in docs/using/vfs/drivers/bind.md. */
+static void assert_written(struct ocre_vfs_file *file, const char *expected)
+{
+#ifdef __ZEPHYR__
+	/* With littlefs, they only see what was saved */
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_sync(file));
+	syncs = 0;
+#else
+	(void)file;
+#endif
+	assert_content(expected);
 }
 
 static void test_directory(void)
@@ -199,9 +262,9 @@ static void test_read_write(void)
 	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, buffer, 3, 9, false, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, buffer, 3, 10, false, NULL));
 	TEST_ASSERT_EQUAL_INT(2, ocre_vfs_write(file, "ab", 2, 9, false, NULL));
-	assert_content("012345678ab");
+	assert_written(file, "012345678ab");
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_truncate(file, 4));
-	assert_content("0123");
+	assert_written(file, "0123");
 	TEST_ASSERT_EQUAL_INT(READ_WRITE, ocre_vfs_poll(file, &timeout));
 	TEST_ASSERT_TRUE(timeout == OCRE_VFS_FOREVER);
 
@@ -238,14 +301,14 @@ static void test_open_flags(void)
 
 	file = mounted_file(OCRE_VFS_WRITE | OCRE_VFS_APPEND, false);
 	TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "+"));
-	assert_content("0123456789+");
+	assert_written(file, "0123456789+");
 	ocre_vfs_close(file);
 
 	/* The file becomes empty, but it is not open for writing */
 
 	file = mounted_file(OCRE_VFS_READ | OCRE_VFS_TRUNC, false);
 	TEST_ASSERT_EQUAL_INT(O_RDWR | O_TRUNC, open_flags & (O_ACCMODE | O_TRUNC));
-	assert_content("");
+	assert_written(file, "");
 	TEST_ASSERT_EQUAL_INT(-EBADF, mounted_write(file, "x"));
 	ocre_vfs_close(file);
 
@@ -275,14 +338,19 @@ static void test_read_only(void)
 
 static void test_stat(void)
 {
-	const struct timespec times[2] = {{.tv_sec = 5}, {.tv_sec = 1000000000, .tv_nsec = 7}};
 	struct ocre_vfs_stat st;
 
 	TEST_ASSERT_TRUE(mount_path(tmp_path("data"), ""));
-	utimensat(AT_FDCWD, tmp_path("data"), times, 0);
+#ifndef __ZEPHYR__ /* It has no utimensat(), and its file systems do not give a time */
+	const struct timespec times[2] = {{.tv_sec = 5}, {.tv_sec = 1000000000, .tv_nsec = 7}};
+
+	TEST_ASSERT_EQUAL_INT(0, utimensat(AT_FDCWD, tmp_path("data"), times, 0));
+#endif
 	TEST_ASSERT_EQUAL_INT(0, mounted_stat("", &st));
 	TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 10);
+#ifndef __ZEPHYR__
 	TEST_ASSERT_TRUE(st.mtime == UINT64_C(1000000000000000007));
+#endif
 	TEST_ASSERT_EQUAL_INT(-ENOTDIR, mounted_stat("x", &st));
 
 	struct ocre_vfs_file *file = mounted_file(OCRE_VFS_READ, false);
@@ -297,17 +365,19 @@ static void test_stat(void)
 	fail_seek = 0;
 	ocre_vfs_close(file);
 
-	/* Linux makes this file when somebody reads it. It has no size, and no end to go to. */
+#ifndef __ZEPHYR__
+	/* The system makes this file when somebody reads it. It has no size, and no end to go to. */
 
 	char byte;
 
 	mounted_destroy();
-	TEST_ASSERT_TRUE(mount_path("/proc/loadavg", ",ro"));
+	TEST_ASSERT_TRUE(mount_path(MADE_BY_SYSTEM, ",ro"));
 	file = mounted_file(OCRE_VFS_READ, false);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_file_stat(file, &st));
 	TEST_ASSERT_TRUE(st.type == OCRE_VFS_REGULAR_FILE && st.size == 0);
 	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, &byte, 1, 0, false, NULL));
 	ocre_vfs_close(file);
+#endif
 }
 
 /* The host can do anything with the file after the container was created */
@@ -337,17 +407,22 @@ static void test_replaced(void)
 	TEST_ASSERT_EQUAL_INT(-EISDIR, mounted_open(OCRE_VFS_READ, false, &file));
 	TEST_ASSERT_EQUAL_INT(-EISDIR, mounted_open(OCRE_VFS_WRITE, false, &file));
 
-	/* It does not wait for somebody who writes to it */
-
 	rmdir(tmp_path("data"));
+
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+	/* It does not wait for somebody who writes to it. On NuttX, a FIFO cannot be at this place, and Zephyr has
+	 * none. */
+
 	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("data"), 0600));
 	TEST_ASSERT_EQUAL_INT(-EINVAL, mounted_open(OCRE_VFS_READ, false, &file));
 	TEST_ASSERT_EQUAL_INT(-EINVAL, mounted_stat("", &st));
+#endif
 }
 
 /* Links are followed when it is mounted, and not after that. If not, a container that can write in the directory could
  * put one there, to get any file of the host. */
 
+#ifndef __ZEPHYR__
 static void test_links(void)
 {
 	struct ocre_vfs_file *file;
@@ -357,8 +432,8 @@ static void test_links(void)
 	tmp_write("dir/data", "good", 4);
 	tmp_mkdir("secret");
 	tmp_write("secret/data", "secret", 6);
-	TEST_ASSERT_EQUAL_INT(0, symlink("dir", tmp_path("link")));
-	TEST_ASSERT_EQUAL_INT(0, symlink("data", tmp_path("dir/link")));
+	TEST_ASSERT_TRUE(tmp_symlink("dir", "link"));
+	TEST_ASSERT_TRUE(tmp_symlink("data", "dir/link"));
 
 	/* In the last part, and in the middle */
 
@@ -376,7 +451,7 @@ static void test_links(void)
 
 	TEST_ASSERT_TRUE(mount_path(tmp_path("link/data"), ""));
 	unlink(tmp_path("link"));
-	TEST_ASSERT_EQUAL_INT(0, symlink("secret", tmp_path("link")));
+	TEST_ASSERT_TRUE(tmp_symlink("secret", "link"));
 	file = mounted_file(OCRE_VFS_READ, false);
 	mounted_expect(file, "good");
 	ocre_vfs_close(file);
@@ -384,29 +459,34 @@ static void test_links(void)
 	/* The file is replaced by a link */
 
 	unlink(tmp_path("dir/data"));
-	TEST_ASSERT_EQUAL_INT(0, symlink("../secret/data", tmp_path("dir/data")));
+	TEST_ASSERT_TRUE(tmp_symlink("../secret/data", "dir/data"));
 	TEST_ASSERT_EQUAL_INT(-ELOOP, mounted_open(OCRE_VFS_READ, false, &file));
 	TEST_ASSERT_EQUAL_INT(-ELOOP, mounted_open(OCRE_VFS_WRITE | OCRE_VFS_TRUNC, false, &file));
 	TEST_ASSERT_TRUE(mounted_stat("", &st) < 0);
 
-	/* And its directory */
+#ifndef __NuttX__
+	/* And its directory. This is still open for NuttX. */
 
 	unlink(tmp_path("dir/data"));
 	unlink(tmp_path("dir/link"));
 	TEST_ASSERT_EQUAL_INT(0, rmdir(tmp_path("dir")));
-	TEST_ASSERT_EQUAL_INT(0, symlink("secret", tmp_path("dir")));
+	TEST_ASSERT_TRUE(tmp_symlink("secret", "dir"));
 	TEST_ASSERT_TRUE(mounted_open(OCRE_VFS_READ, false, &file) < 0);
 	TEST_ASSERT_TRUE(mounted_stat("", &st) < 0);
+#endif
 
 	/* A link to nothing, and one to itself */
 
 	mounted_destroy();
-	TEST_ASSERT_EQUAL_INT(0, symlink("missing", tmp_path("nothing")));
+	TEST_ASSERT_TRUE(tmp_symlink("missing", "nothing"));
 	TEST_ASSERT_FALSE(mount_path(tmp_path("nothing"), ""));
-	TEST_ASSERT_EQUAL_INT(0, symlink("loop", tmp_path("loop")));
+	TEST_ASSERT_TRUE(tmp_symlink("loop", "loop"));
 	TEST_ASSERT_FALSE(mount_path(tmp_path("loop"), ""));
 	assert_content("0123456789");
 }
+#else
+SKIPPED_TEST(test_links, "Zephyr has no symbolic links")
+#endif
 
 static void test_open_fails(void)
 {
@@ -433,6 +513,7 @@ static void test_open_fails(void)
 	TEST_ASSERT_EQUAL_INT(-EIO, mounted_open(OCRE_VFS_READ, false, &file));
 }
 
+#ifndef __ZEPHYR__
 static int read_one(void *file)
 {
 	char buffer[16];
@@ -488,6 +569,9 @@ static void test_device(void)
 	TEST_ASSERT_EQUAL_INT(-EIO, ocre_vfs_write(file, "x", 1, 0, false, NULL));
 	ocre_vfs_close(file);
 }
+#else
+SKIPPED_TEST(test_device, "The devices of Zephyr are not files")
+#endif
 
 int main(void)
 {

@@ -48,6 +48,22 @@ const char *store_image(const char *workdir, const char *name, const struct ocre
 /** @brief The path of the program of an image of store_image(), as in tmp_path() */
 const char *stored_program(const char *name);
 
+/**
+ * @brief Create the directory with the settings of the registries and the trusted keys, for all the contexts
+ *
+ * On Linux, it is relative to the current directory in this build, which changes to the temporary directory until
+ * ocre_fixture_tear_down(). On a board, it is the working directory of the context.
+ */
+void config_directory_create(void);
+
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define CONFIG_DIRECTORY  tmp_dir
+#define CONFIG_FILE(name) name
+#else
+#define CONFIG_DIRECTORY  "src/ocre/etc/ocre"	    /**< For the functions that want the directory */
+#define CONFIG_FILE(name) CONFIG_DIRECTORY "/" name /**< For the functions of files.h */
+#endif
+
 /** @brief Create a detached container without arguments */
 struct ocre_container *create_container(const char *id);
 
@@ -62,6 +78,18 @@ int wait_worker(void *container);
 
 /** @brief ocre_container_start() as a worker */
 int start_worker(void *container);
+
+/** @brief A text with the reason of an error, such as "Failed: No such file". Each system has its own names for them.
+ * It is valid until the next call.
+ */
+const char *with_reason(const char *text, int error);
+
+/** How many times a test does something with a new container. On a board, there is only memory for a few of them. */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define CONTAINER_ROUNDS(count) ((count) < FAKE_CONTAINERS - 4 ? (count) : FAKE_CONTAINERS - 4)
+#else
+#define CONTAINER_ROUNDS(count) (count)
+#endif
 
 #define WAIT_FAILED  (-1000)
 #define WAIT_NOTHING (-2000) /**< ocre_container_wait() succeeded, but did not give the exit code */

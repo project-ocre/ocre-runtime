@@ -62,6 +62,8 @@ for suite in "$@"; do
     printf '\n===== %s: build =====\n' "$suite"
     if ! "$DIRECTORY/build.sh" "$BOARD" "${suite%-remote}" "$build" || { [ "$suite" = cli-remote ] && ! build_client; }; then
         result="FAILED to build"
+    elif ! "$DIRECTORY/../../unit/boards.py" check-build nuttx "$build"; then
+        result="FAILED: a unit test is missing"
     else
         printf '\n===== %s: run =====\n' "$suite"
         if [ "$suite" = cli ]; then

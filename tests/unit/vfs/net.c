@@ -14,6 +14,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -28,10 +29,11 @@
 
 #include "fail_alloc.h"
 #include "files.h"
+#include "known_bug.h"
 #include "mounted.h"
 #include "worker.h"
 
-/* Names. For each of them, getaddrinfo() gives the addresses 127.0.0.1 to 127.0.0.COUNT, or an error. For the name
+/* Names. For each of them, getaddrinfo() gives COUNT times the address 127.0.0.1, or an error. For the name
  * "name-other", it gives another address after them. */
 
 struct answer {
@@ -39,8 +41,28 @@ struct answer {
 	int error;
 };
 
+/* Not every system has this error */
+#ifndef EAI_NODATA
+#define EAI_NODATA EAI_NONAME
+#endif
+
+/* A server for everybody has IPv4 and IPv6, except on NuttX: there, one socket for TCP cannot have both */
+#ifdef __NuttX__
+#define TCP_HAS_BOTH false
+#else
+#define TCP_HAS_BOTH true
+#endif
+
+/* The largest datagram. A board does not have so many buffers. */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define DATAGRAM_MAX 1000
+#else
+#define DATAGRAM_MAX 65507
+#endif
+
 static struct answer answer; /* Use gate_lock */
 static const char *other_address;
+static bool different_addresses; /* 127.0.0.1 to 127.0.0.COUNT. A board can only connect to the first one. */
 
 /* Each name waits in getaddrinfo() while the gate is closed, or only this one */
 
@@ -72,12 +94,27 @@ int __real_getaddrinfo(const char *host, const char *port, const struct addrinfo
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg);
 int __real_socket(int domain, int type, int protocol);
 
+/* Not every system has the number of an interface in the text of an address, so it is added here */
+
 static struct addrinfo **add_address(struct addrinfo **next, const char *host, const char *port)
 {
 	const struct addrinfo hints = {.ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST};
+	char address[64];
+	char *scope;
 
-	if (__real_getaddrinfo(host, port, &hints, next)) {
+	snprintf(address, sizeof(address), "%s", host);
+	scope = strchr(address, '%');
+
+	if (scope) {
+		*scope++ = '\0';
+	}
+
+	if (__real_getaddrinfo(address, port, &hints, next)) {
 		abort();
+	}
+
+	if (scope) {
+		((struct sockaddr_in6 *)(*next)->ai_addr)->sin6_scope_id = strtoul(scope, NULL, 10);
 	}
 
 	return &(*next)->ai_next;
@@ -90,7 +127,7 @@ static struct addrinfo *make_addresses(int count, const char *other, const char 
 	for (int i = 1; i <= count; i++) {
 		char host[16];
 
-		snprintf(host, sizeof(host), "127.0.0.%d", i);
+		snprintf(host, sizeof(host), "127.0.0.%d", different_addresses ? i : 1);
 		next = add_address(next, host, port);
 	}
 
@@ -104,7 +141,15 @@ static struct addrinfo *make_addresses(int count, const char *other, const char 
 int __wrap_getaddrinfo(const char *host, const char *port, const struct addrinfo *hints, struct addrinfo **result)
 {
 	if (hints->ai_flags & AI_NUMERICHOST) {
-		return __real_getaddrinfo(host, port, hints, result);
+		/* These allocations are not the ones of the driver */
+
+		fail_alloc_pause(true);
+
+		const int rc = __real_getaddrinfo(host, port, hints, result);
+
+		fail_alloc_pause(false);
+
+		return rc;
 	}
 
 	pthread_mutex_lock(&gate_lock);
@@ -134,7 +179,9 @@ int __wrap_getaddrinfo(const char *host, const char *port, const struct addrinfo
 		return now.error;
 	}
 
+	fail_alloc_pause(true);
 	*result = make_addresses(now.addresses, other, port);
+	fail_alloc_pause(false);
 
 	return 0;
 }
@@ -195,9 +242,11 @@ int __wrap_socket(int domain, int type, int protocol)
 	/* Later is too late: another thread could start a program. The gate is only for the driver, not for the test.
 	 */
 
+#ifdef SOCK_CLOEXEC
 	if (!(type & SOCK_NONBLOCK) || !(type & SOCK_CLOEXEC)) {
 		abort();
 	}
+#endif
 
 	if (fail_sockets) {
 		fail_sockets--;
@@ -216,6 +265,7 @@ int __wrap_socket(int domain, int type, int protocol)
 int __real_setsockopt(int fd, int level, int name, const void *value, socklen_t len);
 int __real_bind(int fd, const struct sockaddr *address, socklen_t len);
 int __real_accept4(int fd, struct sockaddr *address, socklen_t *len, int flags);
+int __real_accept(int fd, struct sockaddr *address, socklen_t *len);
 int __real_connect(int fd, const struct sockaddr *address, socklen_t len);
 ssize_t __real_send(int fd, const void *buffer, size_t size, int flags);
 ssize_t __real_sendto(int fd, const void *buffer, size_t size, int flags, const struct sockaddr *address,
@@ -292,20 +342,49 @@ ssize_t __wrap_sendto(int fd, const void *buffer, size_t size, int flags, const 
 	return is_full() ? -1 : __real_sendto(fd, buffer, size, flags, address, len);
 }
 
+static bool accept_fails(void)
+{
+	if (!fail_accept) {
+		return false;
+	}
+
+	errno = fail_accept;
+	fail_accept = 0;
+
+	return true;
+}
+
+#ifdef SOCK_CLOEXEC
 int __wrap_accept4(int fd, struct sockaddr *address, socklen_t *len, int flags)
 {
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	/* There, the accept() of the test also comes here */
+
+	if (!flags) {
+		return __real_accept4(fd, address, len, flags);
+	}
+#endif
+
 	if (!(flags & SOCK_NONBLOCK) || !(flags & SOCK_CLOEXEC)) {
 		abort();
 	}
 
-	if (fail_accept) {
-		errno = fail_accept;
-		fail_accept = 0;
-		return -1;
-	}
-
-	return __real_accept4(fd, address, len, flags);
+	return accept_fails() ? -1 : __real_accept4(fd, address, len, flags);
 }
+
+int __wrap_accept(int fd, struct sockaddr *address, socklen_t *len)
+{
+	/* Only the test uses it */
+
+	return __real_accept(fd, address, len);
+}
+#else
+/* The driver and the test use the same function. Only the driver expects that it fails. */
+int __wrap_accept(int fd, struct sockaddr *address, socklen_t *len)
+{
+	return accept_fails() ? -1 : __real_accept(fd, address, len);
+}
+#endif
 
 static void set_gate(bool closed)
 {
@@ -317,13 +396,19 @@ static void set_gate(bool closed)
 
 static void wait_until(const int *number, int value)
 {
+	int rc = 0;
+	struct timespec end;
+
+	clock_gettime(CLOCK_REALTIME, &end);
+	end.tv_sec += 30;
 	pthread_mutex_lock(&gate_lock);
 
-	while (*number != value) {
-		pthread_cond_wait(&gate_changed, &gate_lock);
+	while (*number != value && !rc) {
+		rc = pthread_cond_timedwait(&gate_changed, &gate_lock, &end);
 	}
 
 	pthread_mutex_unlock(&gate_lock);
+	TEST_ASSERT_EQUAL_INT(0, rc);
 }
 
 static void set_answer(int addresses, int error)
@@ -337,6 +422,9 @@ static int fds_before;
 
 void setUp(void)
 {
+	/* After a test that failed, the first check in tearDown() has ended it */
+
+	mounted_destroy();
 	set_answer(1, 0);
 	pthread_mutex_lock(&gate_lock);
 	waiting = most = finished = started = ended = 0;
@@ -369,37 +457,80 @@ void tearDown(void)
 	TEST_ASSERT_EQUAL_INT(fds_before, count_open_fds());
 }
 
-/* Listens on 127.0.0.HOST, with a new port if it is 0 */
+#ifdef __ZEPHYR__
+/* These are in the tables with the differences of the systems, in docs/using/vfs/drivers */
+
+#define WRITE_AFTER_RESET   (-ENOTCONN)
+#define NOT_OUR_ADDRESS	    (-ENOENT)
+#define NOT_CONNECTED_LOCAL "0.0.0.0" /* It only knows the address when there is a connection */
+#define NOT_CONNECTED_IPV6  "[::]"
+#define LARGEST_SCOPE	    "255"
+#else
+#define WRITE_AFTER_RESET   (-EPIPE)
+#define NOT_OUR_ADDRESS	    (-EADDRNOTAVAIL)
+#define NOT_CONNECTED_LOCAL "127.0.0.1"
+#define NOT_CONNECTED_IPV6  "[::1]"
+#define LARGEST_SCOPE	    "4294967295"
+#endif
+
+union test_address {
+	struct sockaddr any;
+	struct sockaddr_in ip4;
+	struct sockaddr_in6 ip6;
+};
+
+/* 127.0.0.1 or ::1. Returns the size. */
+static socklen_t fill_address(union test_address *address, int family, int port)
+{
+	memset(address, 0, sizeof(*address));
+
+	if (family == AF_INET) {
+		address->ip4.sin_family = AF_INET;
+		address->ip4.sin_port = htons(port);
+		address->ip4.sin_addr.s_addr = htonl(0x7f000001);
+		return sizeof(address->ip4);
+	}
+
+	address->ip6.sin6_family = AF_INET6;
+	address->ip6.sin6_port = htons(port);
+	address->ip6.sin6_addr.s6_addr[15] = 1;
+
+	return sizeof(address->ip6);
+}
 
 /* Returns negative if somebody has this port */
 
-static int bind_to(int host, int port)
+static int bind_to(int family, int port)
 {
-	const struct sockaddr_in address = {
-		.sin_family = AF_INET,
-		.sin_addr.s_addr = htonl(INADDR_LOOPBACK - 1 + host),
-		.sin_port = htons(port),
-	};
-	int fd = __real_socket(AF_INET, SOCK_STREAM, 0);
+	union test_address address;
+	const socklen_t len = fill_address(&address, family, port);
+	int fd = __real_socket(family, SOCK_STREAM, 0);
 
-	if (bind(fd, (const struct sockaddr *)&address, sizeof(address))) {
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+
+	if (bind(fd, &address.any, len)) {
+		const int error = errno;
+
 		close(fd);
+		errno = error;
 		return -1;
 	}
 
 	return fd;
 }
 
-static int listen_on(int host, int *port)
+/* Listens on 127.0.0.1 or ::1, with a new port if it is 0 */
+
+static int listen_on(int family, int *port)
 {
-	struct sockaddr_in address;
+	union test_address address;
 	socklen_t len = sizeof(address);
-	int fd = bind_to(host, *port);
+	int fd = bind_to(family, *port);
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 	TEST_ASSERT_EQUAL_INT(0, listen(fd, 8));
-	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&address, &len));
-	*port = ntohs(address.sin_port);
+	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, &address.any, &len));
+	*port = ntohs(family == AF_INET ? address.ip4.sin_port : address.ip6.sin6_port);
 
 	return fd;
 }
@@ -473,6 +604,7 @@ static void check_echo(struct ocre_vfs_file *file, int listener)
 	/* Without waiting in open(), it only continues when somebody asks */
 
 	while (!(ocre_vfs_poll(file, &timeout) & OCRE_VFS_WRITE)) {
+		usleep(1000);
 	}
 
 	int client = accept(listener, NULL, NULL);
@@ -492,7 +624,7 @@ static void test_address(void)
 {
 	struct ocre_vfs_stat st;
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
 	char device[64];
 
 	/* A number does not need a thread. Zeros in front of the port are also valid. */
@@ -528,7 +660,7 @@ static void test_address(void)
 static void test_name(void)
 {
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
 
 	mount_client("name", port);
 
@@ -549,10 +681,11 @@ static void test_name(void)
 static void test_next_address(void)
 {
 	int port = 0;
-	int listener = listen_on(2, &port);
+	int listener = listen_on(AF_INET6, &port);
 
-	set_answer(2, 0);
-	mount_client("name", port);
+	set_answer(1, 0);
+	other_address = "::1";
+	mount_client("name-other", port);
 
 	struct ocre_vfs_file *file = open_client(false);
 
@@ -595,7 +728,7 @@ static void test_errors(void)
 	int port = 0;
 	char byte;
 
-	close(listen_on(1, &port));
+	close(listen_on(AF_INET, &port));
 	mount_client("name", port);
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -614,6 +747,7 @@ static void test_errors(void)
 		set_gate(false);
 
 		while (!ocre_vfs_poll(file, &timeout)) {
+			usleep(1000);
 		}
 
 		TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ | OCRE_VFS_WRITE | OCRE_VFS_HANGUP, ocre_vfs_poll(file, &timeout));
@@ -670,7 +804,7 @@ static void test_errors(void)
 
 	/* The same if the real connection has failed first: 127.0.0.1 refuses it, and then there is no second socket */
 
-	int fd = bind_to(1, 0);
+	int fd = bind_to(AF_INET, 0);
 	struct sockaddr_in address;
 	socklen_t len = sizeof(address);
 
@@ -704,10 +838,37 @@ static void test_no_resources(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
+#ifdef __ZEPHYR__
+/* Only the direction to the container can be ended. The connection still works after the others. */
 static void test_shutdown(void)
 {
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
+	char byte;
+
+	mount_client("127.0.0.1", port);
+
+	struct ocre_vfs_file *file = open_client(false);
+	int client = accept(listener, NULL, NULL);
+
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_shutdown(file, 0));
+	TEST_ASSERT_EQUAL_INT(-ENOTSUP, ocre_vfs_shutdown(file, OCRE_VFS_WRITE));
+	TEST_ASSERT_EQUAL_INT(-ENOTSUP, ocre_vfs_shutdown(file, OCRE_VFS_READ | OCRE_VFS_WRITE));
+	TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "x"));
+	TEST_ASSERT_EQUAL_INT(1, recv(client, &byte, 1, 0));
+	TEST_ASSERT_EQUAL_INT(1, send(client, "x", 1, 0));
+	TEST_ASSERT_EQUAL_INT(1, ocre_vfs_read(file, &byte, 1, 0, false, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_shutdown(file, OCRE_VFS_READ));
+	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_read(file, &byte, 1, 0, false, NULL));
+	ocre_vfs_close(file);
+	close(client);
+	close(listener);
+}
+#else
+static void test_shutdown(void)
+{
+	int port = 0;
+	int listener = listen_on(AF_INET, &port);
 	char byte;
 
 	mount_client("127.0.0.1", port);
@@ -744,6 +905,8 @@ static void test_shutdown(void)
 	close(listener);
 }
 
+#endif
+
 /* The other side ends the connection with an error */
 
 static void test_reset(void)
@@ -751,7 +914,7 @@ static void test_reset(void)
 	const struct linger linger = {.l_onoff = 1};
 	int64_t timeout;
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
 
 	mount_client("127.0.0.1", port);
 
@@ -764,10 +927,11 @@ static void test_reset(void)
 	close(client);
 
 	while (!(ocre_vfs_poll(file, &timeout) & OCRE_VFS_HANGUP)) {
+		usleep(1000);
 	}
 
 	TEST_ASSERT_EQUAL_INT(-ECONNRESET, ocre_vfs_read(file, &byte, 1, 0, false, NULL));
-	TEST_ASSERT_EQUAL_INT(-EPIPE, mounted_write(file, "x"));
+	TEST_ASSERT_EQUAL_INT(WRITE_AFTER_RESET, mounted_write(file, "x"));
 	ocre_vfs_close(file);
 	close(listener);
 }
@@ -806,7 +970,7 @@ static void test_same_name(void)
 	struct ocre_vfs_file *files[4];
 	int64_t timeout;
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
 
 	mount_client("name", port);
 	set_gate(true);
@@ -836,6 +1000,7 @@ static void test_same_name(void)
 
 	for (int i = 0; i < 4; i += 2) {
 		while (!ocre_vfs_poll(files[i], &timeout)) {
+			usleep(1000);
 		}
 
 		TEST_ASSERT_EQUAL_INT(1, mounted_write(files[i], "x"));
@@ -877,6 +1042,7 @@ static void test_shared_error(void)
 
 	for (int i = 0; i < 3; i++) {
 		while (!ocre_vfs_poll(files[i], &timeout)) {
+			usleep(1000);
 		}
 
 		TEST_ASSERT_EQUAL_INT(-EHOSTUNREACH, ocre_vfs_read(files[i], &byte, 1, 0, false, NULL));
@@ -958,7 +1124,7 @@ static void test_any_server(void)
 	struct ocre_vfs_file *file;
 	char name[16], path[64];
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
 
 	TEST_ASSERT_TRUE(mounted_create("net,connect"));
 	check_type("tcp", OCRE_VFS_DIRECTORY);
@@ -1001,7 +1167,7 @@ static void test_several_names(void)
 	int64_t timeout;
 	char path[32];
 	int port = 0;
-	int listener = listen_on(1, &port);
+	int listener = listen_on(AF_INET, &port);
 
 	TEST_ASSERT_TRUE(mounted_create("net"));
 	set_gate(true);
@@ -1028,6 +1194,7 @@ static void test_several_names(void)
 
 	for (int i = 0; i < COUNT - 1; i++) {
 		while (!ocre_vfs_poll(files[i], &timeout)) {
+			usleep(1000);
 		}
 
 		TEST_ASSERT_EQUAL_INT(1, mounted_write(files[i], "x"));
@@ -1112,6 +1279,7 @@ static void test_dns(void)
 
 	/* Not more than 16 addresses */
 
+	different_addresses = true;
 	set_answer(24, 0);
 
 	for (int i = 1; i <= 16; i++) {
@@ -1119,6 +1287,7 @@ static void test_dns(void)
 	}
 
 	expect_all("dns/name", expected);
+	different_addresses = false;
 
 	/* The form of the addresses for IPv6 is the one for a path. The longest one also fits. */
 
@@ -1128,15 +1297,19 @@ static void test_dns(void)
 	other_address = "::ffff:192.0.2.1";
 	expect_all("dns/name-other", "127.0.0.1\n192.0.2.1\n");
 	set_answer(0, 0);
-	other_address = "fe80:1111:2222:3333:4444:5555:6666:7777%4294967295";
-	expect_all("dns/name-other", "[fe80:1111:2222:3333:4444:5555:6666:7777%4294967295]\n");
+	other_address = "fe80:1111:2222:3333:4444:5555:6666:7777%" LARGEST_SCOPE;
+	expect_all("dns/name-other", "[fe80:1111:2222:3333:4444:5555:6666:7777%" LARGEST_SCOPE "]\n");
 
 	/* A number needs no question */
 
 	fail_thread = 1;
 	expect_all("dns/127.0.0.1", "127.0.0.1\n");
 	expect_all("dns/[::1]", "[::1]\n");
+#ifdef __linux__
+	/* On the boards, getaddrinfo() does not know the number of an interface */
+
 	expect_all("dns/[fe80::1%7]", "[fe80::1%7]\n");
+#endif
 	fail_thread = 0;
 
 	/* It can only be read, and it is not a socket */
@@ -1174,6 +1347,7 @@ static void test_dns(void)
 		set_gate(false);
 
 		while (!ocre_vfs_poll(file, &timeout)) {
+			usleep(1000);
 		}
 
 		TEST_ASSERT_EQUAL_INT(errors[i].expected, ocre_vfs_read(file, text, 1, 0, true, NULL));
@@ -1196,10 +1370,10 @@ static int find_port(void)
 	int fd;
 	int port = 0;
 
-	close(listen_on(1, &port));
+	close(listen_on(AF_INET, &port));
 	port = 20000 + port % 10000;
 
-	while ((fd = bind_to(1, port)) < 0) {
+	while ((fd = bind_to(AF_INET, port)) < 0) {
 		TEST_ASSERT_LESS_THAN_INT(32768, ++port);
 	}
 
@@ -1210,18 +1384,11 @@ static int find_port(void)
 
 static int connect_to(int family, int port)
 {
-	struct sockaddr_in ip4 = {
-		.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(port)};
-	struct sockaddr_in6 ip6 = {
-		.sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT, .sin6_port = htons(port)};
+	union test_address address;
+	const socklen_t len = fill_address(&address, family, port);
 	int fd = __real_socket(family, SOCK_STREAM, 0);
 
-	if (fd < 0) {
-		return -1;
-	}
-
-	if (family == AF_INET ? connect(fd, (struct sockaddr *)&ip4, sizeof(ip4))
-			      : connect(fd, (struct sockaddr *)&ip6, sizeof(ip6))) {
+	if (fd >= 0 && connect(fd, &address.any, len)) {
 		close(fd);
 		return -1;
 	}
@@ -1261,6 +1428,7 @@ static void check_server(struct ocre_vfs_file *server, int family, int port)
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 
 	while (!ocre_vfs_poll(server, &timeout)) {
+		usleep(1000);
 	}
 
 	TEST_ASSERT_EQUAL_INT(OCRE_VFS_READ, ocre_vfs_poll(server, &timeout));
@@ -1304,7 +1472,11 @@ static void test_server(void)
 		TEST_ASSERT_EQUAL_INT(-ENOTCONN, ocre_vfs_read(server, &byte, 1, 0, false, NULL));
 		TEST_ASSERT_EQUAL_INT(-ENOTCONN, ocre_vfs_shutdown(server, OCRE_VFS_WRITE));
 		check_server(server, AF_INET, port);
-		check_server(server, AF_INET6, port);
+
+		if (TCP_HAS_BOTH) {
+			check_server(server, AF_INET6, port);
+		}
+
 		ocre_vfs_close(server);
 		TEST_ASSERT_EQUAL_INT(-1, connect_to(AF_INET, port));
 	}
@@ -1620,15 +1792,24 @@ static void test_allowed(void)
 
 static int listen_full(int *port, int *waiting_client)
 {
-	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	union test_address address;
 	socklen_t len = sizeof(address);
-	int fd = __real_socket(AF_INET, SOCK_STREAM, 0);
+	int fd = bind_to(AF_INET, 0);
 
-	TEST_ASSERT_EQUAL_INT(0, bind(fd, (struct sockaddr *)&address, len));
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+
+#ifdef __NuttX__
+	/* There, 0 really means that no client can wait */
+
+	TEST_ASSERT_EQUAL_INT(0, listen(fd, 1));
+#else
 	TEST_ASSERT_EQUAL_INT(0, listen(fd, 0));
-	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&address, &len));
-	*port = ntohs(address.sin_port);
+#endif
+
+	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, &address.any, &len));
+	*port = ntohs(address.ip4.sin_port);
 	*waiting_client = connect_to(AF_INET, *port);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, *waiting_client);
 
 	return fd;
 }
@@ -1692,12 +1873,16 @@ static void test_sockets(void)
 	expect_info(accepted, "connected", local, remote);
 	ocre_vfs_close(accepted);
 
-	/* Also if the connection had an error before accept() */
+	int fd;
+
+#ifndef __NuttX__
+	/* Also if the connection had an error before accept(). NuttX does not give such a connection to anybody. */
 
 	const struct linger linger = {.l_onoff = 1};
 	struct sockaddr_in address;
 	socklen_t len = sizeof(address);
-	int fd = connect_to(AF_INET, port);
+
+	fd = connect_to(AF_INET, port);
 
 	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&address, &len));
 	snprintf(remote, sizeof(remote), "127.0.0.1:%d", ntohs(address.sin_port));
@@ -1707,6 +1892,7 @@ static void test_sockets(void)
 	TEST_ASSERT_EQUAL_UINT64(4, get_id(accepted));
 	expect_info(accepted, "connected", local, remote);
 	ocre_vfs_close(accepted);
+#endif
 	ocre_vfs_close(server);
 
 	/* The result of connect() without waiting */
@@ -1716,7 +1902,7 @@ static void test_sockets(void)
 
 	snprintf(path, sizeof(path), "tcp/127.0.0.1:%d", full_port);
 	client = path_file(path, OCRE_VFS_READ, true);
-	snprintf(local, sizeof(local), "127.0.0.1:%d", get_port(client));
+	snprintf(local, sizeof(local), NOT_CONNECTED_LOCAL ":%d", get_port(client));
 	expect_info(client, "connecting", local, path + 4);
 	TEST_ASSERT_EQUAL_INT(0, ocre_vfs_poll(client, &timeout));
 	ocre_vfs_close(client);
@@ -1730,6 +1916,7 @@ static void test_sockets(void)
 	set_gate(false);
 
 	while (!ocre_vfs_poll(client, &timeout)) {
+		usleep(1000);
 	}
 
 	expect_info(client, "failed", "", "");
@@ -1746,6 +1933,7 @@ static void test_sockets(void)
 	char text[256];
 
 	do {
+		usleep(1000);
 		get_info(client, text);
 	} while (strstr(text, "connecting"));
 
@@ -1760,19 +1948,10 @@ static void test_sockets(void)
 
 static int keep_port(int family, int port)
 {
-	const struct sockaddr_in ip4 = {
-		.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-	const struct sockaddr_in6 ip6 = {
-		.sin6_family = AF_INET6, .sin6_port = htons(port), .sin6_addr = IN6ADDR_LOOPBACK_INIT};
-	const int fd = __real_socket(family, SOCK_STREAM, 0);
+	const int fd = bind_to(family, port);
 
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-
-	if (family == AF_INET ? bind(fd, (const struct sockaddr *)&ip4, sizeof(ip4))
-			      : bind(fd, (const struct sockaddr *)&ip6, sizeof(ip6))) {
+	if (fd < 0) {
 		TEST_ASSERT_EQUAL_INT(EADDRINUSE, errno);
-		close(fd);
-		return -1;
 	}
 
 	return fd;
@@ -1793,8 +1972,15 @@ static void test_own_address(void)
 		const char *host;
 		bool ip4, ip6;
 	} cases[] = {
-		{"", true, true},	   {"127.0.0.1:", true, false}, {"[::1]:", false, true},
-		{"0.0.0.0:", true, false}, {"[::]:", false, true},	{"127.0.0.2:", false, false},
+		{"", true, TCP_HAS_BOTH},
+		{"127.0.0.1:", true, false},
+		{"[::1]:", false, true},
+		{"0.0.0.0:", true, false},
+		{"[::]:", false, true},
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+		/* An interface of a board has one address */
+		{"127.0.0.2:", false, false},
+#endif
 	};
 	struct ocre_vfs_file *server;
 	char path[64];
@@ -1847,8 +2033,8 @@ static void test_own_address(void)
 
 	/* The address of somebody else */
 
-	TEST_ASSERT_EQUAL_INT(-EADDRNOTAVAIL, open_path("tcp-listen/192.0.2.1:0", false, &server));
-	TEST_ASSERT_EQUAL_INT(-EADDRNOTAVAIL, open_path("udp-listen/192.0.2.1:0", false, &server));
+	TEST_ASSERT_EQUAL_INT(NOT_OUR_ADDRESS, open_path("tcp-listen/192.0.2.1:0", false, &server));
+	TEST_ASSERT_EQUAL_INT(NOT_OUR_ADDRESS, open_path("udp-listen/192.0.2.1:0", false, &server));
 
 	/* Another family would not help here */
 
@@ -1860,15 +2046,13 @@ static void test_own_address(void)
 
 static int udp_on(int family, int *port)
 {
-	struct sockaddr_in ip4 = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-	struct sockaddr_in6 ip6 = {.sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
-	socklen_t len = family == AF_INET ? sizeof(ip4) : sizeof(ip6);
-	struct sockaddr *address = family == AF_INET ? (struct sockaddr *)&ip4 : (struct sockaddr *)&ip6;
+	union test_address address;
+	socklen_t len = fill_address(&address, family, 0);
 	int fd = __real_socket(family, SOCK_DGRAM, 0);
 
-	TEST_ASSERT_EQUAL_INT(0, bind(fd, address, len));
-	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, address, &len));
-	*port = ntohs(family == AF_INET ? ip4.sin_port : ip6.sin6_port);
+	TEST_ASSERT_EQUAL_INT(0, bind(fd, &address.any, len));
+	TEST_ASSERT_EQUAL_INT(0, getsockname(fd, &address.any, &len));
+	*port = ntohs(family == AF_INET ? address.ip4.sin_port : address.ip6.sin6_port);
 
 	return fd;
 }
@@ -1886,7 +2070,7 @@ static void expect_datagram(struct ocre_vfs_file *file, const char *expected)
 
 static void test_udp_client(void)
 {
-	static char large[65508];
+	static char large[DATAGRAM_MAX + 1];
 	struct ocre_vfs_file *file, *other;
 	char path[64], local[64], buffer[16] = "";
 	int64_t timeout;
@@ -1908,7 +2092,7 @@ static void test_udp_client(void)
 		check_type(path, OCRE_VFS_SOCKET_DGRAM);
 		file = path_file(path, OCRE_VFS_READ | OCRE_VFS_WRITE, false);
 		snprintf(path, sizeof(path), "127.0.0.1:%d", port);
-		snprintf(local, sizeof(local), "127.0.0.1:%d", get_port(file));
+		snprintf(local, sizeof(local), NOT_CONNECTED_LOCAL ":%d", get_port(file));
 		expect_info(file, "open", local, path);
 		TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, ocre_vfs_poll(file, &timeout));
 		TEST_ASSERT_EQUAL_INT(-EAGAIN, ocre_vfs_read(file, buffer, sizeof(buffer), 0, true, NULL));
@@ -1942,13 +2126,20 @@ static void test_udp_client(void)
 
 	snprintf(path, sizeof(path), "udp/127.0.0.1:%d", port);
 	file = path_file(path, OCRE_VFS_READ | OCRE_VFS_WRITE, false);
-	TEST_ASSERT_EQUAL_INT(65507, ocre_vfs_write(file, large, 65507, 0, false, NULL));
-	TEST_ASSERT_EQUAL_INT(-EMSGSIZE, ocre_vfs_write(file, large, 65508, 0, false, NULL));
-	TEST_ASSERT_EQUAL_INT(65507, recv(fd, large, sizeof(large), 0));
+	TEST_ASSERT_EQUAL_INT(DATAGRAM_MAX, ocre_vfs_write(file, large, DATAGRAM_MAX, 0, false, NULL));
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+	/* The limit of UDP. On a board, DATAGRAM_MAX is smaller than that, so one more byte is no error there. */
 
-	/* Nobody is there anymore. This is an error of one datagram, and not of the file. */
+	TEST_ASSERT_EQUAL_INT(-EMSGSIZE, ocre_vfs_write(file, large, DATAGRAM_MAX + 1, 0, false, NULL));
+#endif
+	TEST_ASSERT_EQUAL_INT(DATAGRAM_MAX, recv(fd, large, sizeof(large), 0));
 
 	close(fd);
+
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+	/* Nobody is there anymore. This is an error of one datagram, and not of the file. NuttX and Zephyr do not tell
+	 * it.
+	 */
 
 	for (int i = 0; i < 2; i++) {
 		TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "x"));
@@ -1959,6 +2150,7 @@ static void test_udp_client(void)
 		TEST_ASSERT_EQUAL_INT(-ECONNREFUSED, mounted_write(file, "x"));
 		TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, ocre_vfs_poll(file, &timeout));
 	}
+#endif
 
 	ocre_vfs_close(file);
 
@@ -1970,7 +2162,7 @@ static void test_udp_client(void)
 	snprintf(path, sizeof(path), "udp/name-other:%d", port);
 	file = path_file(path, OCRE_VFS_READ | OCRE_VFS_WRITE, false);
 	snprintf(path, sizeof(path), "[::1]:%d", port);
-	snprintf(local, sizeof(local), "[::1]:%d", get_port(file));
+	snprintf(local, sizeof(local), NOT_CONNECTED_IPV6 ":%d", get_port(file));
 	expect_info(file, "open", local, path);
 	TEST_ASSERT_EQUAL_INT(1, mounted_write(file, "x"));
 	TEST_ASSERT_EQUAL_INT(1, recv(fd, buffer, sizeof(buffer), 0));
@@ -2005,6 +2197,67 @@ static int send_to(struct ocre_vfs_file *file, const char *host, int port, const
 	return rc < 0 ? rc : rc - line;
 }
 
+/* A client of the server, and somebody who is not there */
+static void check_udp_server(struct ocre_vfs_file *server, bool is_ip6)
+{
+	const int port = get_port(server);
+	char path[64], text[128];
+	int64_t timeout;
+	int nobody = 0;
+
+	/* What was read can be written back */
+
+	const char *host = is_ip6 ? "[::1]" : "127.0.0.1";
+	int client_port;
+	int fd = udp_on(is_ip6 ? AF_INET6 : AF_INET, &client_port);
+
+	TEST_ASSERT_EQUAL_INT(5, send_to(server, host, client_port, "first"));
+	TEST_ASSERT_EQUAL_INT(5, recv(fd, text, sizeof(text), 0));
+
+	union test_address address;
+	const socklen_t len = fill_address(&address, is_ip6 ? AF_INET6 : AF_INET, port);
+
+	TEST_ASSERT_EQUAL_INT(0, connect(fd, &address.any, len));
+	TEST_ASSERT_EQUAL_INT(4, send(fd, "ping", 4, 0));
+
+	const int size = (int)ocre_vfs_read(server, text, sizeof(text) - 1, 0, false, NULL);
+
+	TEST_ASSERT_GREATER_THAN_INT(0, size);
+	text[size] = '\0';
+	snprintf(path, sizeof(path), "%s:%d\nping", host, client_port);
+	TEST_ASSERT_EQUAL_STRING(path, text);
+	TEST_ASSERT_EQUAL_INT(size, mounted_write(server, text));
+	TEST_ASSERT_EQUAL_INT(4, recv(fd, text, sizeof(text), 0));
+	TEST_ASSERT_EQUAL_INT(0, memcmp(text, "ping", 4));
+
+	/* Only the line is an empty datagram, in both directions */
+
+	TEST_ASSERT_EQUAL_INT(0, send_to(server, host, client_port, ""));
+	TEST_ASSERT_EQUAL_INT(1, poll(&(struct pollfd){.fd = fd, .events = POLLIN}, 1, 10000));
+	TEST_ASSERT_EQUAL_INT(0, recv(fd, text, sizeof(text), MSG_DONTWAIT));
+	TEST_ASSERT_EQUAL_INT(0, send(fd, "", 0, 0));
+	snprintf(path, sizeof(path), "%s:%d\n", host, client_port);
+	expect_datagram(server, path);
+
+	/* The line needs room for the longest address, or nothing is read. Of the data, the rest is lost. */
+
+	TEST_ASSERT_EQUAL_INT(10, send(fd, "0123456789", 10, 0));
+	TEST_ASSERT_EQUAL_INT(4, send(fd, "next", 4, 0));
+	TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_read(server, text, 64, 0, false, NULL));
+	snprintf(path, sizeof(path), "%s:%d\n0123", host, client_port);
+	TEST_ASSERT_EQUAL_INT(strlen(path), ocre_vfs_read(server, text, 68, 0, false, NULL));
+	TEST_ASSERT_EQUAL_INT(0, memcmp(path, text, strlen(path)));
+	snprintf(path, sizeof(path), "%s:%d\nnext", host, client_port);
+	expect_datagram(server, path);
+	close(fd);
+
+	/* Nobody is there. The answer is about somebody else for the next datagram, so the file does not tell it. */
+
+	close(udp_on(is_ip6 ? AF_INET6 : AF_INET, &nobody));
+	TEST_ASSERT_EQUAL_INT(1, send_to(server, host, nobody, "x"));
+	TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, ocre_vfs_poll(server, &timeout));
+}
+
 static void test_udp_server(void)
 {
 	struct ocre_vfs_file *server, *one, *file;
@@ -2028,63 +2281,7 @@ static void test_udp_server(void)
 	snprintf(path, sizeof(path), "udp-listen/%d", port);
 	TEST_ASSERT_EQUAL_INT(-EADDRINUSE, open_path(path, false, &file));
 
-	/* What was read can be written back, for both families */
-
-	for (int i = 0; i < 2; i++) {
-		const char *host = i ? "[::1]" : "127.0.0.1";
-		int client_port;
-		int fd = udp_on(i ? AF_INET6 : AF_INET, &client_port);
-
-		TEST_ASSERT_EQUAL_INT(5, send_to(server, host, client_port, "first"));
-		TEST_ASSERT_EQUAL_INT(5, recv(fd, text, sizeof(text), 0));
-
-		struct sockaddr_in ip4 = {
-			.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(port)};
-		struct sockaddr_in6 ip6 = {
-			.sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT, .sin6_port = htons(port)};
-
-		TEST_ASSERT_EQUAL_INT(0, connect(fd, i ? (struct sockaddr *)&ip6 : (struct sockaddr *)&ip4,
-						 i ? sizeof(ip6) : sizeof(ip4)));
-		TEST_ASSERT_EQUAL_INT(4, send(fd, "ping", 4, 0));
-
-		const int size = (int)ocre_vfs_read(server, text, sizeof(text) - 1, 0, false, NULL);
-
-		TEST_ASSERT_GREATER_THAN_INT(0, size);
-		text[size] = '\0';
-		snprintf(path, sizeof(path), "%s:%d\nping", host, client_port);
-		TEST_ASSERT_EQUAL_STRING(path, text);
-		TEST_ASSERT_EQUAL_INT(size, mounted_write(server, text));
-		TEST_ASSERT_EQUAL_INT(4, recv(fd, text, sizeof(text), 0));
-		TEST_ASSERT_EQUAL_INT(0, memcmp(text, "ping", 4));
-
-		/* Only the line is an empty datagram, in both directions */
-
-		TEST_ASSERT_EQUAL_INT(0, send_to(server, host, client_port, ""));
-		TEST_ASSERT_EQUAL_INT(0, recv(fd, text, sizeof(text), 0));
-		TEST_ASSERT_EQUAL_INT(0, send(fd, "", 0, 0));
-		snprintf(path, sizeof(path), "%s:%d\n", host, client_port);
-		expect_datagram(server, path);
-
-		/* The line needs room for the longest address, or nothing is read. Of the data, the rest is lost. */
-
-		TEST_ASSERT_EQUAL_INT(10, send(fd, "0123456789", 10, 0));
-		TEST_ASSERT_EQUAL_INT(4, send(fd, "next", 4, 0));
-		TEST_ASSERT_EQUAL_INT(-EINVAL, ocre_vfs_read(server, text, 64, 0, false, NULL));
-		snprintf(path, sizeof(path), "%s:%d\n0123", host, client_port);
-		TEST_ASSERT_EQUAL_INT(strlen(path), ocre_vfs_read(server, text, 68, 0, false, NULL));
-		TEST_ASSERT_EQUAL_INT(0, memcmp(path, text, strlen(path)));
-		snprintf(path, sizeof(path), "%s:%d\nnext", host, client_port);
-		expect_datagram(server, path);
-		close(fd);
-	}
-
-	/* Nobody is there. The answer is about somebody else for the next datagram, so the file does not tell it. */
-
-	int nobody = 0;
-
-	close(udp_on(AF_INET, &nobody));
-	TEST_ASSERT_EQUAL_INT(1, send_to(server, "127.0.0.1", nobody, "x"));
-	TEST_ASSERT_EQUAL_INT(OCRE_VFS_WRITE, ocre_vfs_poll(server, &timeout));
+	check_udp_server(server, true);
 
 	static const struct {
 		const char *text;
@@ -2150,11 +2347,26 @@ static void test_udp_server(void)
 	ocre_vfs_close(one);
 }
 
+/* The same server as in test_udp_server(), which is for both families */
+static void test_udp_server_ip4(void)
+{
+#ifdef __NuttX__
+	KNOWN_BUG("NuttX cannot send to IPv4 from a socket for both families");
+#endif
+
+	TEST_ASSERT_TRUE(mounted_create("net,udp"));
+
+	struct ocre_vfs_file *server = path_file("udp-listen/0", OCRE_VFS_READ | OCRE_VFS_WRITE, false);
+
+	check_udp_server(server, false);
+	ocre_vfs_close(server);
+}
+
 /* The largest datagram for everybody */
 
 static void test_udp_size(void)
 {
-	static char buffer[65508 + 64];
+	static char buffer[DATAGRAM_MAX + 1 + 64];
 	char path[32];
 	int port;
 	int fd = udp_on(AF_INET, &port);
@@ -2165,19 +2377,23 @@ static void test_udp_size(void)
 	const int line = snprintf(buffer, sizeof(buffer), "127.0.0.1:%d\n", port);
 
 	memset(buffer + line, 'x', sizeof(buffer) - line);
-	TEST_ASSERT_EQUAL_INT(line + 65507, ocre_vfs_write(file, buffer, line + 65507, 0, false, NULL));
-	TEST_ASSERT_EQUAL_INT(-EMSGSIZE, ocre_vfs_write(file, buffer, line + 65508, 0, false, NULL));
-	TEST_ASSERT_EQUAL_INT(65507, recv(fd, buffer, sizeof(buffer), 0));
+	TEST_ASSERT_EQUAL_INT(line + DATAGRAM_MAX, ocre_vfs_write(file, buffer, line + DATAGRAM_MAX, 0, false, NULL));
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+	/* As in test_udp_client(): on a board, this is not the limit */
 
-	struct sockaddr_in address = {
-		.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(get_port(file))};
+	TEST_ASSERT_EQUAL_INT(-EMSGSIZE, ocre_vfs_write(file, buffer, line + DATAGRAM_MAX + 1, 0, false, NULL));
+#endif
+	TEST_ASSERT_EQUAL_INT(DATAGRAM_MAX, recv(fd, buffer, sizeof(buffer), 0));
 
-	TEST_ASSERT_EQUAL_INT(65507, sendto(fd, buffer, 65507, 0, (struct sockaddr *)&address, sizeof(address)));
+	union test_address address;
+	const socklen_t len = fill_address(&address, AF_INET, get_port(file));
+
+	TEST_ASSERT_EQUAL_INT(DATAGRAM_MAX, sendto(fd, buffer, DATAGRAM_MAX, 0, &address.any, len));
 	memset(buffer, 0, sizeof(buffer));
-	TEST_ASSERT_EQUAL_INT(line + 65507, ocre_vfs_read(file, buffer, 65507 + 64, 0, false, NULL));
+	TEST_ASSERT_EQUAL_INT(line + DATAGRAM_MAX, ocre_vfs_read(file, buffer, DATAGRAM_MAX + 64, 0, false, NULL));
 	snprintf(path, sizeof(path), "127.0.0.1:%d\nx", port);
 	TEST_ASSERT_EQUAL_INT(0, memcmp(path, buffer, strlen(path)));
-	TEST_ASSERT_EQUAL_CHAR('x', buffer[line + 65506]);
+	TEST_ASSERT_EQUAL_CHAR('x', buffer[line + DATAGRAM_MAX - 1]);
 	ocre_vfs_close(file);
 	close(fd);
 }
@@ -2251,21 +2467,37 @@ static void test_udp_no_buffer(void)
 static void test_udp_two_threads(void)
 {
 	struct worker worker;
-	char text[64];
+	struct sockaddr_in peer;
+	socklen_t len = sizeof(peer);
+	char text[64], buffer[8];
+	int port;
+	const int fd = udp_on(AF_INET, &port);
 
 	TEST_ASSERT_TRUE(mounted_create("net"));
 
 	struct ocre_vfs_file *file = path_file("udp-listen/127.0.0.1:0", OCRE_VFS_READ | OCRE_VFS_WRITE, false);
-	const int port = get_port(file);
 
 	worker_start(&worker, read_waiting, file);
 	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
 
-	/* To itself */
+	/* The other one can still write, and the first one gets the answer */
 
 	snprintf(text, sizeof(text), "127.0.0.1:%d\nhello", port);
 	TEST_ASSERT_EQUAL_INT(strlen(text), mounted_write(file, text));
+	TEST_ASSERT_EQUAL_INT(5, recvfrom(fd, buffer, sizeof(buffer), 0, (struct sockaddr *)&peer, &len));
+	TEST_ASSERT_EQUAL_INT(5, sendto(fd, buffer, 5, 0, (struct sockaddr *)&peer, len));
 	TEST_ASSERT_EQUAL_INT(strlen(text), worker_join(&worker));
+	close(fd);
+
+#ifndef __ZEPHYR__
+	/* To itself */
+
+	worker_start(&worker, read_waiting, file);
+	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
+	snprintf(text, sizeof(text), "127.0.0.1:%d\nhello", get_port(file));
+	TEST_ASSERT_EQUAL_INT(strlen(text), mounted_write(file, text));
+	TEST_ASSERT_EQUAL_INT(strlen(text), worker_join(&worker));
+#endif
 
 	worker_start(&worker, read_waiting, file);
 	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
@@ -2415,6 +2647,7 @@ int main(void)
 	RUN_TEST(test_own_address);
 	RUN_TEST(test_udp_client);
 	RUN_TEST(test_udp_server);
+	RUN_TEST(test_udp_server_ip4);
 	RUN_TEST(test_udp_size);
 	RUN_TEST(test_udp_no_buffer);
 	RUN_TEST(test_udp_two_threads);

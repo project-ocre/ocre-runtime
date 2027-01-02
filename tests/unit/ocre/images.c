@@ -7,15 +7,15 @@
 
 /* Images of a context. Check ocre/context.h. The files with images are tested in oci/load.c and oci/save.c. */
 
-#define _GNU_SOURCE
+#define _GNU_SOURCE /* For make_pipe() */
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <unity.h>
@@ -25,18 +25,23 @@
 
 #include "oci/info.h"
 #include "oci/store.h"
+#include "make_pipe.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
 
 #define NAME "ghcr.io/user/hello:1.0"
 
-static char text[8192]; /* What the callbacks got */
+static char text[2048]; /* What the callbacks got */
 static struct ocre_error error;
+
+/* The file that cannot be read or written. Zephyr can also read a file that was opened with O_WRONLY. */
+static int broken_fd = -1;
 
 void setUp(void)
 {
 	ocre_fixture_set_up();
 	text[0] = '\0';
+	broken_fd = -1;
 }
 
 void tearDown(void)
@@ -104,20 +109,43 @@ static void assert_error(int rc, int expected, enum ocre_error_code code, const 
 	ocre_error_clear(&error);
 }
 
-/* An open file with this content, without a name */
+ssize_t __real_read(int fd, void *data, size_t size);
+ssize_t __wrap_read(int fd, void *data, size_t size);
+ssize_t __real_write(int fd, const void *data, size_t size);
+ssize_t __wrap_write(int fd, const void *data, size_t size);
+
+ssize_t __wrap_read(int fd, void *data, size_t size)
+{
+	if (fd == broken_fd) {
+		errno = EIO;
+		return -1;
+	}
+
+	return __real_read(fd, data, size);
+}
+
+ssize_t __wrap_write(int fd, const void *data, size_t size)
+{
+	if (fd == broken_fd) {
+		errno = EIO;
+		return -1;
+	}
+
+	return __real_write(fd, data, size);
+}
+
+/* An open file with this content */
 static int make_file(const struct bytes *content)
 {
-	FILE *file = tmpfile();
+	static int count = 0;
+	char name[16];
 
-	TEST_ASSERT_NOT_NULL(file);
-	TEST_ASSERT_EQUAL_size_t(content->size, fwrite(content->data, 1, content->size, file));
-	TEST_ASSERT_EQUAL_INT(0, fflush(file));
+	snprintf(name, sizeof(name), "file-%d.tar", count++);
+	tmp_write(name, content->data, content->size);
 
-	const int fd = dup(fileno(file));
+	const int fd = open(tmp_path(name), O_RDWR);
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	fclose(file);
-	TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
 
 	return fd;
 }
@@ -323,20 +351,18 @@ static void test_load_platform(void)
 static void test_load_errors(void)
 {
 	struct bytes tar = read_archive("ocre-image.tar.gz");
-	int ends[2];
+	char reason[64];
 
 	assert_error(ocre_context_load_image(NULL, 0, NULL, NULL, &error), -1, OCRE_ERROR_FAILED,
 		     "There is no context or no file");
 	assert_error(ocre_context_load_image(context, -1, NULL, NULL, &error), -1, OCRE_ERROR_FAILED,
 		     "There is no context or no file");
 
-	/* The other end of a pipe cannot be read */
-
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
-	assert_error(ocre_context_load_image(context, ends[1], NULL, NULL, &error), -1, OCRE_ERROR_FAILED,
-		     "Failed to read the file: Bad file descriptor");
-	close(ends[0]);
-	close(ends[1]);
+	broken_fd = make_file(&tar);
+	snprintf(reason, sizeof(reason), "Failed to read the file: %s", strerror(EIO));
+	assert_error(ocre_context_load_image(context, broken_fd, NULL, NULL, &error), -1, OCRE_ERROR_FAILED, reason);
+	close(broken_fd);
+	broken_fd = -1;
 
 	/* A name that is not valid, and only a part of the file */
 
@@ -360,7 +386,6 @@ static void test_load_errors(void)
 static void test_save(void)
 {
 	char digest[80];
-	int ends[2];
 	const char *const names[] = {NAME, NULL};
 	const char *const missing[] = {NAME, "missing", NULL};
 	const struct bytes nothing = {0};
@@ -385,10 +410,10 @@ static void test_save(void)
 	TEST_ASSERT_EQUAL_STRING_LEN(digest, list(NAME), strlen(digest));
 	close(fd);
 
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_save_image(context, names, ends[0], NULL));
-	close(ends[0]);
-	close(ends[1]);
+	broken_fd = make_file(&nothing);
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_context_save_image(context, names, broken_fd, NULL));
+	close(broken_fd);
+	broken_fd = -1;
 
 	const char *const none[] = {NULL};
 
@@ -418,14 +443,13 @@ static int save_worker(void *fd)
 /* Whoever reads the file can stop. The images stay, and everything else still works. */
 static void test_save_to_slow_reader(void)
 {
-	static char buffer[4096];
+	char buffer[512];
 	static const char reason[] = "Images are being saved. Try again when this is done";
 	int ends[2];
 	struct worker worker;
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, load_file("buildx.tar.gz", NULL, NULL), error.text);
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
-	TEST_ASSERT_EQUAL_INT(4096, fcntl(ends[1], F_SETPIPE_SZ, 4096));
+	make_pipe(ends);
 	worker_start(&worker, save_worker, &ends[1]);
 
 	/* When there is something to read, it is running. And it cannot end, because the file is larger. */
@@ -547,24 +571,12 @@ enum ocre_platform_ecdsa_result __wrap_ocre_platform_ecdsa_verify(enum ocre_plat
 /* If it is not known who has signed it, this is an error, and not the same as an image without a signature */
 static void test_inspect_signature(void)
 {
-	static const char *const directories[] = {"src", "src/ocre", "src/ocre/etc", CONFIG_OCRE_CONFIG_DIRECTORY,
-						  CONFIG_OCRE_CONFIG_DIRECTORY "/trust"};
-	char old_directory[256];
 	struct bytes key = read_data("trusted.pem");
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, load_file("signed.tar.gz", "signed", NULL), error.text);
-
-	/* The configuration is in a relative directory in this build */
-
-	TEST_ASSERT_NOT_NULL(getcwd(old_directory, sizeof(old_directory)));
-	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_dir));
-
-	for (size_t i = 0; i < sizeof(directories) / sizeof(directories[0]); i++) {
-		TEST_ASSERT_EQUAL_INT_MESSAGE(0, mkdir(directories[i], 0755), directories[i]);
-	}
-
-	tmp_write("key", key.data, key.size);
-	TEST_ASSERT_EQUAL_INT(0, rename("key", CONFIG_OCRE_CONFIG_DIRECTORY "/trust/key.pem"));
+	config_directory_create();
+	tmp_mkdir(CONFIG_FILE("trust"));
+	tmp_write(CONFIG_FILE("trust/key.pem"), key.data, key.size);
 	bytes_free(&key);
 
 	cannot_check = true;
@@ -578,7 +590,6 @@ static void test_inspect_signature(void)
 
 	const int rc = ocre_context_inspect_image(context, "signed", add_field, text, &error);
 
-	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, error.text);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "signature: "), text);
 }
@@ -724,7 +735,7 @@ static void test_without_memory(void)
 	const char *const names[] = {NAME, NULL};
 	struct bytes tar = read_archive("ocre-image.tar.gz");
 	const int fd = make_file(&tar);
-	const int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+	const int saved = make_file(&tar);
 
 	for (int function = 0; function < 7; function++) {
 		bool failed = true;
@@ -738,6 +749,7 @@ static void test_without_memory(void)
 			TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_context_load_image(context, fd, NULL, NULL, &error),
 						      error.text);
 			TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
+			TEST_ASSERT_EQUAL_INT(0, lseek(saved, 0, SEEK_SET));
 			text[0] = '\0';
 			fail_alloc_start(n);
 
@@ -749,7 +761,7 @@ static void test_without_memory(void)
 					rc = ocre_context_inspect_image(context, NAME, add_field, text, NULL);
 					break;
 				case 2:
-					rc = ocre_context_save_image(context, names, null, NULL);
+					rc = ocre_context_save_image(context, names, saved, NULL);
 					break;
 				case 3:
 					rc = ocre_context_tag_image(context, NAME, "a", NULL);
@@ -774,7 +786,7 @@ static void test_without_memory(void)
 			const bool can_succeed = function == 1 || function == 4;
 
 			if (!can_succeed || !failed) {
-				char call[32];
+				char call[48];
 
 				snprintf(call, sizeof(call), "Function %d, allocation %d", function, n);
 				TEST_ASSERT_EQUAL_INT_MESSAGE(failed, rc != 0, call);
@@ -795,7 +807,7 @@ static void test_without_memory(void)
 		TEST_ASSERT_EQUAL_INT(function != 6, strstr(list(NULL), NAME) != NULL);
 	}
 
-	close(null);
+	close(saved);
 	close(fd);
 	bytes_free(&tar);
 }

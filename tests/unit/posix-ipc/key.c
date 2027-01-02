@@ -16,7 +16,8 @@
 
 #include <ocre/ipc/key.h>
 
-#include "../common/fail_alloc.h"
+#include "fail_alloc.h"
+#include "skipped.h"
 
 #ifdef OCRE_TEST_BOARD_DIRECTORY
 #define PATH OCRE_TEST_BOARD_DIRECTORY "/test.key"
@@ -178,12 +179,15 @@ static void test_invalid(void)
 
 static void test_invalid_files(void)
 {
-	static char large[8194];
+	const size_t size = 8194;
+	char *large = calloc(1, size);
 
+	TEST_ASSERT_NOT_NULL(large);
 	check_error("", NULL, "The key file '" PATH "' has no key");
 	check_error("# a:" ONES "\n", NULL, "The key file '" PATH "' has no key");
-	memset(large, '#', sizeof(large) - 1);
+	memset(large, '#', size - 1);
 	check_error(large, NULL, "The key file '" PATH "' is too large, or it is not a text");
+	free(large);
 	write_file("a\0b", 3);
 	TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_read(PATH, NULL, &key, NULL));
 	unlink(PATH);
@@ -198,7 +202,6 @@ static void test_invalid_files(void)
 	TEST_ASSERT_TRUE(fail_alloc_stop());
 }
 
-/* The boards have only one user */
 #ifndef OCRE_TEST_BOARD_DIRECTORY
 static void test_permissions(void)
 {
@@ -226,6 +229,8 @@ static void test_permissions(void)
 		TEST_ASSERT_EQUAL_INT(-1, ocre_ipc_key_read(PATH, NULL, &key, NULL));
 	}
 }
+#else
+SKIPPED_TEST(test_permissions, "A board has only one user, so the permissions of the file do not matter")
 #endif
 
 int main(void)
@@ -236,8 +241,6 @@ int main(void)
 	RUN_TEST(test_check);
 	RUN_TEST(test_invalid);
 	RUN_TEST(test_invalid_files);
-#ifndef OCRE_TEST_BOARD_DIRECTORY
 	RUN_TEST(test_permissions);
-#endif
 	return UNITY_END();
 }

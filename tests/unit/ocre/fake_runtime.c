@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The firmware of the boards has the real one too. There, the linker replaces it: check boards.inc. */
+/* The firmware of the boards has the real one too. There, the linker replaces it: check unit_tests.py. */
 #ifdef OCRE_TEST_BOARD_DIRECTORY
 #define ocre_wamr_vtable __wrap_ocre_wamr_vtable
 #endif
@@ -112,6 +112,21 @@ void fake_runtime_let_end(void)
 	fake.stop_result = 0;
 	fake.kill_result = 0;
 	fake.unpause_result = 0;
+	unlock();
+}
+
+void fake_runtime_reuse(void)
+{
+	pthread_mutex_lock(&fake.mutex);
+
+	for (int i = 0; i < fake.count; i++) {
+		if (!fake.containers[i].destroyed) {
+			misuse("fake_runtime_reuse() was called while there was a container");
+		}
+	}
+
+	memset(fake.containers, 0, fake.count * sizeof(*fake.containers));
+	fake.count = 0;
 	unlock();
 }
 

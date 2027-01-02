@@ -11,17 +11,11 @@
 
 #define _GNU_SOURCE
 
-/* The boards only have this way */
-#ifdef OCRE_TEST_BOARD_DIRECTORY
-#define PIPE_IN_MEMORY
-#endif
-
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,6 +34,7 @@
 
 #include <ocre/platform/config.h>
 #include <ocre/vfs.h>
+#include "make_pipe.h"
 #include "../../../src/vfs/vfs_container.h"
 
 #include "fail_alloc.h"
@@ -1567,7 +1562,7 @@ int main(int argc, char **argv)
 {
 	/* As in the threads of the containers */
 
-	signal(SIGPIPE, SIG_IGN);
+	ignore_sigpipe();
 
 	if (argc > 1) {
 		return run_process(argv);

@@ -6,8 +6,8 @@
  */
 
 /*
- * ocre_platform_random_try() of Zephyr, which only depends on the options of the build. SECURE_RESULT is what it
- * returns for keys with these options.
+ * ocre_platform_random_try() of Zephyr, which only depends on the options of the build. So there is one test for each
+ * case, and the options of the firmware do not count. SECURE_RESULT is what it returns for keys with these options.
  */
 
 #include <errno.h>
@@ -18,16 +18,43 @@
 
 #include <ocre/platform/random.h>
 
+#undef CONFIG_CSPRNG_ENABLED
+#undef CONFIG_TEST_CSPRNG_GENERATOR
+#undef CONFIG_FAKE_ENTROPY_NATIVE_SIM
+#undef CONFIG_OCRE_VFS_RANDOM_TEST
+
+#if defined(CASE_HARDWARE)
+#define CONFIG_CSPRNG_ENABLED 1
+#define SECURE_RESULT	      0
+#define SECURE_CONTENT	      "sss-"
+#elif defined(CASE_SIMULATOR)
+#define CONFIG_CSPRNG_ENABLED	       1
+#define CONFIG_FAKE_ENTROPY_NATIVE_SIM 1
+#define SECURE_RESULT		       (-ENOTSUP)
+#define SECURE_CONTENT		       "ppp-"
+#elif defined(CASE_TIMER)
+#define CONFIG_TEST_CSPRNG_GENERATOR 1
+#define SECURE_RESULT		     (-ENOTSUP)
+#define SECURE_CONTENT		     "ppp-"
+#elif defined(CASE_TEST)
+#define CONFIG_OCRE_VFS_RANDOM_TEST 1
+#define SECURE_RESULT		    0
+#define SECURE_CONTENT		    "ppp-"
+#endif
+
 static int csrand_result;
 
-/* The two functions of Zephyr */
+/* The two functions of Zephyr. A firmware has the real ones too. */
 
-void sys_rand_get(void *buffer, size_t size)
+#define sys_rand_get   fake_rand_get
+#define sys_csrand_get fake_csrand_get
+
+static void sys_rand_get(void *buffer, size_t size)
 {
 	memset(buffer, 'p', size);
 }
 
-int sys_csrand_get(void *buffer, size_t size)
+static int __attribute__((unused)) sys_csrand_get(void *buffer, size_t size)
 {
 	if (!csrand_result) {
 		memset(buffer, 's', size);
@@ -35,6 +62,8 @@ int sys_csrand_get(void *buffer, size_t size)
 
 	return csrand_result;
 }
+
+#include "../../../src/platform/zephyr/random_try.c"
 
 void setUp(void)
 {

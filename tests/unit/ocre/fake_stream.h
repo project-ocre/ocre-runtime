@@ -14,7 +14,7 @@
 
 /*
  * The file descriptors that call functions, which the platform for Linux does not have. Here, only
- * fake_stream_write() calls them.
+ * fake_stream_write() calls them. The test also has to replace ocre_platform_open_stream(), in unit_tests.py.
  */
 
 /** How many were opened since the last fake_stream_reset() */

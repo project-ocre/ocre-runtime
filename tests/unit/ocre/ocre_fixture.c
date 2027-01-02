@@ -13,13 +13,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <ocre/platform/config.h>
+
 #include "../../../src/ocre/oci/digest.h"
 #include "../../../src/ocre/oci/info.h"
 #include "../../../src/ocre/oci/names.h"
 #include "../../../src/ocre/oci/reference.h"
-#ifndef OCRE_TEST_BOARD_DIRECTORY
 #include "capture.h"
-#endif
 #include "ocre_fixture.h"
 
 struct ocre_context *context;
@@ -39,6 +39,27 @@ void ocre_fixture_set_up(void)
 	TEST_ASSERT_NOT_NULL(context);
 	store_image(tmp_dir, "image.wasm", NULL);
 }
+
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+void config_directory_create(void)
+{
+}
+#else
+static char old_directory[512];
+
+void config_directory_create(void)
+{
+	static const char *const parts[] = {"src", "src/ocre", "src/ocre/etc", "src/ocre/etc/ocre"};
+
+	TEST_ASSERT_EQUAL_STRING(CONFIG_OCRE_CONFIG_DIRECTORY, CONFIG_DIRECTORY);
+	TEST_ASSERT_NOT_NULL(getcwd(old_directory, sizeof(old_directory)));
+	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_dir));
+
+	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+		tmp_mkdir(parts[i]);
+	}
+}
+#endif
 
 /* Different for each name */
 static void get_digits(const char *name, char *digits)
@@ -112,8 +133,13 @@ const char *stored_program(const char *name)
 void ocre_fixture_tear_down(void)
 {
 	fail_alloc_stop();
-#ifndef OCRE_TEST_BOARD_DIRECTORY
 	capture_stop();
+
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+	if (old_directory[0]) {
+		TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
+		old_directory[0] = '\0';
+	}
 #endif
 
 	fake_runtime_let_end();
@@ -136,6 +162,15 @@ void ocre_fixture_tear_down(void)
 	TEST_ASSERT_EQUAL_STRING("", wrong);
 	TEST_ASSERT_EQUAL_INT(fake.init_count, fake.deinit_count);
 	TEST_ASSERT_NULL_MESSAGE(fake.misuse, fake.misuse);
+}
+
+const char *with_reason(const char *text, int error)
+{
+	static char result[256];
+
+	snprintf(result, sizeof(result), "%s: %s", text, strerror(error));
+
+	return result;
 }
 
 struct ocre_container *create_container(const char *id)

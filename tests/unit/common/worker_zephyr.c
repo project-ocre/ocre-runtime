@@ -34,6 +34,22 @@ bool worker_others_sleep(void)
 	return all_sleep;
 }
 
+static void count_one(const struct k_thread *thread, void *arg)
+{
+	int *count = arg;
+
+	*count += !(thread->base.thread_state & _THREAD_DEAD);
+}
+
+int worker_count_threads(void)
+{
+	int count = 0;
+
+	k_thread_foreach(count_one, &count);
+
+	return count;
+}
+
 void worker_compute(void)
 {
 	k_busy_wait(100);

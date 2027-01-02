@@ -17,9 +17,25 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <ocre/platform/memory.h>
+
 #include "http_server.h"
 
+/* Zephyr does not have these, because it has no other programs and no signals */
+
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0
+#endif
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+#define REQUEST_SIZE 8192
+
 static int listener;
+static bool stopping;
+static int last_connection;
 static int port;
 static pthread_t thread;
 static const char *body;
@@ -85,13 +101,12 @@ static bool starts_with(const char *s, const char *prefix)
 	return !strncmp(s, prefix, strlen(prefix));
 }
 
-static void serve(int s)
+static void answer_request(int s, char *request)
 {
-	static char request[8192]; /* Only used by one thread, and too large for the stack of a small device */
 	size_t len = 0;
 
 	do {
-		ssize_t n = recv(s, request + len, sizeof(request) - 1 - len, 0);
+		ssize_t n = recv(s, request + len, REQUEST_SIZE - 1 - len, 0);
 		if (n <= 0) {
 			return;
 		}
@@ -110,7 +125,7 @@ static void serve(int s)
 			send_all(s, response, size);
 		}
 
-		free(response);
+		ocre_platform_free(response);
 	} else if (starts_with(request, "GET /file")) {
 		respond_with_file(s, request);
 	} else if (starts_with(request, "GET /private ")) {
@@ -141,13 +156,29 @@ static void serve(int s)
 	}
 }
 
+static void serve(int s)
+{
+	char *request = ocre_platform_malloc(REQUEST_SIZE);
+
+	if (request) {
+		answer_request(s, request);
+	}
+
+	ocre_platform_free(request);
+}
+
 static void *server_thread(void *arg)
 {
 	(void)arg;
 
-	/* Stopped by shutdown() */
+	for (int s; (s = accept(listener, NULL, NULL)) >= 0;) {
+		if (__atomic_load_n(&stopping, __ATOMIC_SEQ_CST)) {
+			/* If the connection was closed here, connect() of this client could fail */
 
-	for (int s; (s = accept4(listener, NULL, NULL, SOCK_CLOEXEC)) >= 0;) {
+			last_connection = s;
+			break;
+		}
+
 		serve(s);
 		close(s);
 	}
@@ -157,12 +188,14 @@ static void *server_thread(void *arg)
 
 int http_server_start(const void *data, size_t size)
 {
-	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(0x7f000001)};
 	socklen_t len = sizeof(address);
 
 	body = data;
 	body_size = size;
 	last_request[0] = '\0';
+
+	stopping = false;
 
 	/* Do not use a proxy to connect to ourselves */
 
@@ -179,10 +212,44 @@ int http_server_start(const void *data, size_t size)
 	return port;
 }
 
+/* A device only has a few connections, and the ones before this stay in use for a moment after they were closed */
+static int connect_last_client(void)
+{
+	const struct sockaddr_in address = {
+		.sin_family = AF_INET,
+		.sin_port = htons(port),
+		.sin_addr.s_addr = htonl(0x7f000001),
+	};
+
+	for (int i = 0; i < 100; i++) {
+		const int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+
+		if (s >= 0 && !connect(s, (const struct sockaddr *)&address, sizeof(address))) {
+			return s;
+		}
+
+		if (s >= 0) {
+			close(s);
+		}
+
+		usleep(50000);
+	}
+
+	return -1;
+}
+
 void http_server_stop(void)
 {
-	shutdown(listener, SHUT_RDWR);
+	/* Not every system ends accept() after a shutdown(), so this is the last client */
+
+	__atomic_store_n(&stopping, true, __ATOMIC_SEQ_CST);
+
+	const int last = connect_last_client();
+
+	check(last >= 0, "connect");
 	pthread_join(thread, NULL);
+	close(last);
+	close(last_connection);
 	close(listener);
 	request_handler = NULL;
 }

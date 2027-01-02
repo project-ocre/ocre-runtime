@@ -15,7 +15,7 @@
 
 #include <unity.h>
 
-#include "pid_file.h"
+#include "../../../src/programs/daemon/ocred/pid_file.h"
 
 #include "files.h"
 
