@@ -124,7 +124,7 @@ If the failure has nothing to do with your change, such as a download that faile
 
 ### The required check
 
-`All checks` is the last job of `main.yml`. It waits for all the others, and only passes if each of them has passed. So it is the only one that the repository has to require before a merge. Its log has the result of each workflow.
+`All checks` is the last job of `main.yml`. It waits for all the others, and only passes if each of them has passed. Only `Tags of the devcontainers` runs after it, on `main`. So it is the only one that the repository has to require before a merge. Its log has the result of each workflow.
 
 ## Results
 
@@ -179,7 +179,7 @@ A pull request from a fork is not allowed to write to the registry, so a change 
 - If you add a workflow for the tests, start it from `main.yml`, and use `workflow_call` as its only event. If it runs in a Devcontainer, take the tag from the job that builds it, as the others do.
 - Do not write the commands of a test in the workflow. Make a target or a script that also works on a computer, and call it.
 - Check the format with `scripts/yml_linter.sh`.
-- If you add a job to `main.yml`, also add it to the `needs` of `all-checks`. Otherwise, a pull request can be merged when the new job fails. A test checks this.
+- If you add a job to `main.yml`, also add it to the `needs` of `all-checks`. Otherwise, a pull request can be merged when the new job fails. A test checks this. The new job must not have an `if` that skips it, because then `All checks` fails: put the condition inside of the called workflow.
 - If you add, rename or remove a workflow or a job, also change the diagrams and the tables of this page.
 - Your pull request already runs with your changes.
 - GitHub runs [at most 20 jobs](https://docs.github.com/en/actions/reference/limits) at the same time, for all the pull requests together. In our runs, the jobs on Arm are a part of these 20. One run of `main.yml` already has more than twice as many, so each new job makes all the others wait. Add a step to a job that is short, or let the new job wait for a quick one, as `Leaks` does in `linux.yml`. Then it is behind the longer ones that were ready before it.

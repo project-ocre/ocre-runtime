@@ -27,7 +27,7 @@ class Main(unittest.TestCase):
     def setUp(self):
         text = MAIN.read_text()
         text = text[text.index("\njobs:\n"):]
-        parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)
+        parts = re.split(r"^  ['\"]?([\w-]+)['\"]?:[ \t]*(?:#.*)?\n", text, flags=re.M)
         self.jobs = dict(zip(parts[1::2], parts[2::2]))
 
     def test_all_jobs_are_required(self):
@@ -40,6 +40,14 @@ class Main(unittest.TestCase):
     def test_it_always_runs(self):
         """GitHub counts a required job that is skipped as passed."""
         self.assertIn("\n    if: always()\n", self.jobs[LAST])
+
+    def test_only_success_is_enough(self):
+        self.assertIn('all(.[]; .result == "success")', self.jobs[LAST])
+
+    def test_no_failure_is_hidden(self):
+        """With this option, GitHub reports a job that failed as passed."""
+        for name in {*self.jobs} - {*OTHERS}:
+            self.assertNotIn("continue-on-error", self.jobs[name], name)
 
 
 if __name__ == "__main__":

@@ -120,7 +120,6 @@ ocre -H tcp://192.0.2.7:7376 -K ocre.key ps
 - `CONFIG_OCRE_REMOTE_MAX_CLIENTS` commands can run at the same time, including the ones that wait for a container. The default is 2. The others wait until one of them has finished. A program that stays connected without a command does not keep the others out. The shell of the device always works.
 - Each of them needs about 45 KB of memory for the encryption. Without enough memory, the device cannot check the key, and the client shows `The daemon at '...' has another key`, although the key is right. If this only happens with several commands at the same time, use a smaller number.
 - Each command connects once, and the device needs some time to check the key.
-- On Zephyr, do not use SSH or a download with https [at the same moment](../building/application/ZephyrConfiguration.md#remote-control).
 
 ## Without a key
 

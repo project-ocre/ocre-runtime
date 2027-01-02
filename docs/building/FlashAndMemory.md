@@ -25,7 +25,7 @@ The samples are not the same on both systems, so do not compare the systems with
 
 - **`mini` and `demo` on NuttX** have the shell of NuttX, Wi-Fi and [SSH](../using/RemoteShell.md#nuttx). On Zephyr, they have none of these.
 - **`firmware`** has a shell, the network and SSH on both systems, and also the `ocre` command, [https](../using/Images.md), and the [certificates of a release](samples/firmware.md#the-firmware-of-a-release). It was measured without images, and on the B-U585I-IOT02A without a shield for the network.
-- **`firmware` checks the [signature](../using/SignedImages.md) of an image that has one.** `CONFIG_OCRE_ONLY_SIGNED_IMAGES` is off, so it also runs images without a signature.
+- **`firmware` can check [signatures](../using/SignedImages.md), but it does not refuse any image,** because `CONFIG_OCRE_ONLY_SIGNED_IMAGES` is off. With a [key that you trust](../using/SignedImages.md#trust-a-key), `ocre image inspect` shows if it has signed an image.
 - **The RAM of `firmware` on Zephyr** includes 128 KB for the stacks of the containers and of the `ocre` commands, and 96 KB on the ESP32-S3. The build reserves this memory, even if no container runs. On NuttX, nothing is reserved: each container gets its stack when it starts, and on these boards, it is in the external RAM.
 
 The flash is for the firmware. In `mini`, and in `demo` on NuttX, this includes their images: 11 KB and 154 KB. All the other images, and the containers, are in the storage, which is not in these numbers.

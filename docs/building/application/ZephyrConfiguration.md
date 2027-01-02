@@ -74,7 +74,7 @@ These are its own options:
 
 ### Remote control
 
-`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 16 KB of flash and 2 KB of RAM more, without the clients.
+`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 17 KB of flash and 2 KB of RAM more, without the clients.
 
 | Option | Default | Description |
 |--------|---------|-------------|
