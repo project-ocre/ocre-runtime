@@ -11,7 +11,7 @@ A directory with the whole network: TCP, UDP and the addresses of names. The con
 
 **The capability `networking` is a short form of it:** `-k networking` does the same as `-D /net=net`. In this version, it also enables the [functions for sockets](../../../containers/WritingContainers.md#functions-for-sockets) of the runtime engine, for images that use them.
 
-It works on Linux, NuttX and Zephyr, with some [differences](#differences-between-the-systems). There, UDP has to be [enabled in the build](#options-of-the-systems) first, and our firmware does not have it yet. <!-- only: nuttx, zephyr -->
+It works on Linux, NuttX and Zephyr, with some [differences](#differences-between-the-systems). There, UDP needs an [option of the build](#options-of-the-systems), which our firmware has. <!-- only: nuttx, zephyr -->
 
 **Experimental:** the names of the files in this directory, and the text that some of them have, can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental). A connection itself works like a socket, and this does not change.
 
@@ -580,11 +580,11 @@ Without `CONFIG_OCRE_VFS_NET_UDP`, there are no `udp` and `udp-listen`, and the 
 
 ### UDP on NuttX and Zephyr
 
-UDP is not enabled by default there, and our firmware does not have it, because of two problems in these systems:
+Our [firmware](../../../building/samples/firmware.md) has UDP. In your own one, it is not enabled by default, because of two problems in these systems:
 
 - **If a container does not read its UDP files, the datagrams that arrive use the network buffers of the device.** If all of them are used, nothing else has a network, until the container ends or reads them. In the original NuttX and Zephyr, one file is enough for this. With [our corrections for NuttX](../../../contributing/ChangesInNuttx.md), one file can only take a half of the buffers. It is the same with [our version of Zephyr](../../../contributing/ChangesInZephyr.md) and its option `CONFIG_NET_SOCKETS_DGRAM_RX_SHARE`, which our firmware has. But with many of these files, only a few buffers are left for everything else.
 - **On NuttX, sending to a device in the local network that does not answer can take up to 3 seconds,** also with `O_NONBLOCK`, as [for TCP](tcp_client.md#a-device-that-does-not-answer-on-nuttx).
 
-If you enable it, only use containers and networks that you trust. The functions for sockets of the runtime engine have the same problems.
+So only use UDP with containers and networks that you trust, or [leave it out](../../../building/samples/firmware.md#leave-out-a-feature). The functions for sockets of the runtime engine have the same problems.
 
 <!-- end -->

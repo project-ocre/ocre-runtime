@@ -87,3 +87,22 @@ if (CONFIG_BOARD_NATIVE_SIM)
         VERBATIM
     )
 endif()
+
+# The application starts QEMU with this file as the memory of its flash, which has to have this size. The partition is at
+# the beginning. The build only writes the file again if the images or Ocre have changed.
+if (OCRE_QEMU_FLASH_SIZE)
+    set(qemu_flash ${CMAKE_BINARY_DIR}/flash.bin)
+
+    add_custom_command(OUTPUT ${qemu_flash}
+        COMMAND ${CMAKE_COMMAND} -E copy user_data.bin ${qemu_flash}
+        COMMAND truncate -s ${OCRE_QEMU_FLASH_SIZE} ${qemu_flash}
+        DEPENDS user_data.bin
+        VERBATIM
+    )
+
+    add_custom_target(user_data_partition_qemu ALL
+        DEPENDS ${qemu_flash}
+        COMMENT "Generating user data partition (flash.bin)"
+        VERBATIM
+    )
+endif()

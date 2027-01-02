@@ -100,5 +100,5 @@ CI uses `sim` for the [system tests on NuttX](../../../contributing/tests/System
 
 - The simulator only runs on Linux.
 - There is no hardware: no sensors, and no LED and button except for the two connected pins.
-- There is no source of random numbers, so others can predict them. With https, somebody in the network could then read and change what you download, and others can also predict the key of the SSH server. So only use both for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`. [QEMU](qemu.md) has good random numbers.
+- There is no source of random numbers, so others can predict them. With https and the [remote control](../../../using/RemoteControl.md), somebody in the network could then read and change everything, and others can also predict the key of the SSH server. So only use these for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`. [QEMU](qemu.md) has good random numbers.
 - If you stop the SSH server, it cannot start again until you restart the simulator.

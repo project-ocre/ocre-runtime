@@ -87,7 +87,7 @@ generated/trusted_keys.inc: $(OCRE)/src/ocre/oci/trusted_keys.py $(KEY_FILES)
 	$(Q) mkdir -p generated
 	$(Q) python3 $< $@ "P-384 P-521" $(KEY_FILES)
 
-# The firmware has no remote control, so it also does not have these
+# The firmware of the suites has no remote control, so it also does not have these
 
 CSRCS += $(OCRE)/src/ipc/channel.c $(OCRE)/src/ipc/key.c $(OCRE)/src/platform/common/tls_none.c
 

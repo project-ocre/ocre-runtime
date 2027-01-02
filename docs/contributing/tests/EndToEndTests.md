@@ -21,7 +21,7 @@ This page is for everybody who changes Ocre. It shows how to run these tests, an
 | [Monolithic](../../using/modes/monolithic.md) on NuttX, in its simulator | [`test_cli.py nuttx sim`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on an emulated Arm Cortex-A7 in QEMU | [`test_cli.py nuttx qemu-armv7a`](#on-nuttx) | The console, and SSH | Yes |
 | Monolithic on NuttX, on a real board | [`test_cli.py nuttx-board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
-| NuttX and Zephyr, with the `ocre` of the computer over [TCP](../../using/RemoteControl.md) | [`--remote OCRE`](#with-the-remote-control) | Two pseudo-terminals | The simulators, and NuttX in QEMU |
+| NuttX and Zephyr, with the `ocre` of the computer over [TCP](../../using/RemoteControl.md) | [`--remote OCRE`](#with-the-remote-control) | Two pseudo-terminals | The simulators and QEMU |
 | Monolithic on Zephyr, on `native_sim` and in QEMU | [`test_cli.py firmware`](#on-zephyr) | The console, and SSH | Yes |
 | Monolithic on Zephyr, on a real board | [`test_cli.py board`](#on-a-real-board) | The serial port, and SSH if the board has a network | No |
 
@@ -55,7 +55,7 @@ A part always has the same tests, in the same order. To repeat only one of them,
 
 - The environment variable `OCRE_CLI_JOBS` is the same as `--jobs`. CI uses it with 4, except for the simulated pins, and `make run-systests` also reads it.
 - Each part of QEMU needs a processor, so do not use more parts than you have processors. On macOS, QEMU does not work with several parts, because each one needs its own address, such as 127.0.0.2.
-- A real board and the OCI image do not have parts, because there is only one of them. The option is ignored there.
+- A real board and the OCI image do not have parts, because there is only one of them. It is the same for the [firmware for the users](#the-firmware-for-the-users) in a simulator with the remote control, because it always listens on the same port. The option is ignored there.
 - It does not work together with the [simulated pins](#pins-on-linux) on Linux, because all the parts would use the same ones.
 
 ## On Linux
@@ -119,19 +119,19 @@ ocre-runtime/tests/system/cli/build.sh mps2/an521/cpu0
 ocre-runtime/tests/system/cli/test_cli.py firmware build
 ```
 
-For `native_sim`, the board is `native_sim/native/64`.
+For `native_sim`, the board is `native_sim/native/64`. Here too, the flash is a file, and each run begins with a new one.
 
 `build.sh` also creates certificate authorities in `build.certificates`, and adds them to the firmware. It also adds [the ones of a release](../../building/samples/firmware.md#the-firmware-of-a-release), which are in the Devcontainers and in the package `ca-certificates`, to test that Mbed TLS accepts them. The test finds them there, next to `build`, and uses their keys for the certificates of its servers.
 
 ## With the remote control
 
-The simulators can also be tested through the [remote control](../../using/RemoteControl.md). Then the commands are the ones of `ocre` on this computer, and go to the simulator over the network. This needs Linux. Build `ocre` first, in the root of the repository, as for the [OCI image](#with-the-oci-image). Then add `--remote` with its path. For NuttX, from the root of the repository:
+The simulators and QEMU can also be tested through the [remote control](../../using/RemoteControl.md). Then the commands are the ones of `ocre` on this computer, and go to the device over the network. This needs Linux. Build `ocre` first, in the root of the repository, as for the [OCI image](#with-the-oci-image). Then add `--remote` with its path. For NuttX, from the root of the repository:
 
 ```sh
 tests/system/cli/test_cli.py nuttx sim build/sim-cli --remote build/client/src/programs/daemon/ocre
 ```
 
-For Zephyr, from the directory of the west workspace. This needs the firmware for `native_sim`, because the one for QEMU has no remote control:
+For Zephyr, from the directory of the west workspace:
 
 ```sh
 ocre-runtime/tests/system/cli/build.sh native_sim/native/64
@@ -140,19 +140,7 @@ ocre-runtime/tests/system/cli/test_cli.py firmware build --remote ocre-runtime/b
 
 The test creates a new key each time, and writes it in the console. If the firmware was built with `CONFIG_OCRE_REMOTE_WITHOUT_KEY`, there is no key. For this, add the options to the command that builds it: `build/sim-cli -c FILE` for NuttX, and `-DCONFIG_OCRE_REMOTE_WITHOUT_KEY=y` for Zephyr.
 
-A [real board](#on-a-real-board) can do it too, if it has a network. Add the remote control when you build the firmware. For NuttX:
-
-```sh
-tests/system/nuttx/build.sh pimoroni-pico-plus-2-w cli build -c src/samples/firmware/nuttx/remote.conf
-```
-
-And for Zephyr:
-
-```sh
-ocre-runtime/tests/system/cli/build.sh pico_plus2/rp2350b/m33_0/w -DCONFIG_OCRE_REMOTE=y
-```
-
-Then add `--remote` to the command with the addresses of the board and of your computer. It also needs `--connect`:
+A [real board](#on-a-real-board) can do it too, if it has a network. The firmware is the same as for the test in the console. Add `--remote` to the command with the addresses of the board and of your computer. It also needs `--connect`:
 
 ```sh
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --address 192.168.1.10 --server 192.168.1.2 --certificates build/certificates --connect network.txt --remote build/client/src/programs/daemon/ocre
@@ -255,7 +243,7 @@ west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/z
 ocre-runtime/tests/system/cli/test_cli.py firmware --published build
 ```
 
-On a real board, do this with the firmware of a release, or with the one from CI. The board needs a network, because there is no image in this firmware:
+On a real board, do the test with the firmware of a release, or with the one from CI. The board needs a network, because there is no image in this firmware:
 
 ```sh
 tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --published --address 192.168.1.10 --server 192.168.1.2 --connect network.txt
@@ -263,7 +251,7 @@ tests/system/cli/test_cli.py nuttx-board /dev/ttyACM0 --published --address 192.
 
 Such a firmware only trusts public certificate authorities. So here, the test of https downloads a file from GitHub, and needs a connection to the internet, also in the simulators and in QEMU. **Only a real board shows if its memory is enough for this,** because the simulators have more.
 
-The cases that need the other options are skipped.
+The cases that need the other options are skipped. The simulators have no registers, so there, the test only checks that the driver [`mmio`](../../using/vfs/drivers/mmio.md) is in the firmware and does not allow any address.
 
 ## Skipped tests
 

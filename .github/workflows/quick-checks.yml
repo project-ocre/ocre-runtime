@@ -78,6 +78,9 @@ jobs:
       - name: Test the script for several tests at the same time
         run: python3 tests/test_parallel.py
 
+      - name: Test how the end-to-end tests use a shell
+        run: python3 tests/system/cli/test_terminal.py
+
       - name: Test the script for the trusted certificates
         run: python3 tests/unit/platform/test_ca_certificates.py
 

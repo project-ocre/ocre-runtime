@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* The images are in a simulated flash, in the PSRAM. QEMU loads them there. */
+/* The simulated flash is in the PSRAM, which is a file of the computer: check CMakeLists.txt */
 
 &psram {
 	compatible = "zephyr,memory-region", "mmio-sram";

@@ -57,7 +57,7 @@ NuttX and Zephyr are also different from each other:
 | The input and output of a command | [Files and pipes](#files-and-pipes) are possible | Only the shell |
 | The input of a container that is not detached | The one of the command | What you type in the shell |
 | The shell over the network | [SSH](../RemoteShell.md#nuttx) | [SSH](../RemoteShell.md#zephyr) |
-| Another computer can control the containers | With the [remote control](../RemoteControl.md#nuttx-and-zephyr), if it is in the build | The same |
+| Another computer can control the containers | With the [remote control](../RemoteControl.md#nuttx-and-zephyr), once you have created a key | The same |
 | Another program can control the containers | Yes, with the [client library](../../building/application/ClientLibrary.md) | Your application has the context itself, and calls the functions of the [Ocre Library](../../building/application/OcreLibrary.md) |
 
 ## Priority

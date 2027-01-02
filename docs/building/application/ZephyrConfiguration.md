@@ -74,7 +74,7 @@ These are its own options:
 
 ### Remote control
 
-`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 17 KB of flash and 2 KB of RAM more, without the clients.
+`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. Our firmware has it. In your own one, it is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 17 KB of flash and 2 KB of RAM more, without the clients.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -245,7 +245,7 @@ On Arm boards, AOT images also need changes in the memory protection unit and th
 |--------|---------|-------------|
 | `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | 65536 | Size in bytes |
 
-It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
+Our firmware does not have it, unless you [switch it on](../samples/firmware.md#features-that-are-off). It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
 
 ### Threads
 

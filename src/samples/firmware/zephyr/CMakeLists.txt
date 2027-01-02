@@ -39,9 +39,12 @@ if(NOT DEFINED OCRE_HTTPS_CA_FILES AND OCRE_FIRMWARE_BOARD MATCHES "^(native_sim
     set(OCRE_FIRMWARE_DEFAULT_CA_FILES TRUE)
 endif()
 
-# In QEMU, load also the images, and not only the program
+# In QEMU, the flash is in the PSRAM, and this is a file of the computer. So its content is still there after a restart.
 if(OCRE_FIRMWARE_BOARD MATCHES "^mps2/an521")
-    set(QEMU_KERNEL_OPTION "-device;loader,file=${CMAKE_BINARY_DIR}/zephyr/merged.hex")
+    set(OCRE_QEMU_FLASH_SIZE 16777216)
+    list(APPEND QEMU_EXTRA_FLAGS
+        -object memory-backend-file,id=psram,size=${OCRE_QEMU_FLASH_SIZE},mem-path=${CMAKE_BINARY_DIR}/flash.bin,share=on
+        -machine memory-backend=psram)
 endif()
 
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
@@ -50,8 +53,8 @@ project (ocre_sample_firmware)
 
 # "west build -t run" makes only the program, and not the file with the images
 foreach(target run_qemu debugserver_qemu)
-    if(TARGET ${target} AND TARGET mergehex)
-        add_dependencies(${target} mergehex)
+    if(TARGET ${target} AND TARGET user_data_partition_qemu)
+        add_dependencies(${target} user_data_partition_qemu)
     endif()
 endforeach()
 

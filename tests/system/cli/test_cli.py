@@ -580,8 +580,8 @@ class TestCase(unittest.TestCase):
                     terminal.wait(0.3)
                     terminal.type(CTRL_C)
                     terminal.wait(1)
-                    terminal.synchronize()
                     try:
+                        terminal.synchronize()
                         terminal.run("ocre version", 5)
                     except AssertionError as e:
                         raise Ended(
@@ -718,6 +718,12 @@ class General(TestCase):
         self.assertRegex(output, r"\nCommit ID: [0-9a-f]{40}(-dirty)?\n")
         for text in ("Build information: ", "Build date: "):
             self.assertIn(f"\n{text}", output)
+
+    @needs("has_start_messages")
+    def test_start_messages(self):
+        # Our firmware always has the remote control. Most users never create the file, so this must not look like an error.
+        self.assertIn("The remote control is off, because there is no file '/lfs/ocre.key'",
+                      target.console.raw.decode(errors="replace"))
 
     def test_verbose(self):
         self.assertIn("ID\tSTATUS\tIMAGE\n", self.ok("ocre -v ps"))
@@ -3696,24 +3702,47 @@ class NuttxDaemon(TestCase):
         self.ok("ocre rm c")
         self.ok("rm /tmp/read.txt")
 
-    def test_messages(self):
-        # What ocred has to tell goes to its standard error. The reason of a failure is only for who sent the command.
-        self.stop_daemon()
+    def start_with_messages(self):
+        """What ocred has to tell goes to its standard error. Here, this is a file."""
         self.ok("ocred 2> /tmp/ocred.txt &")
         for _ in range(50):
             if first.run("ocre ps")[1]:
                 break
             first.wait(0.1)
-        self.refuses("ocre create -D /a=missing cli",
-                     "Failed to create container: There is no driver 'missing'")
+
+    def read_messages(self):
+        """Stop it, and return what it has told"""
         self.ok("pkill -15 ocred")
         while target.is_daemon_running():
             first.wait(0.2)
-        remote = r"(There is no remote control: .+\n|" \
-            r"The remote control listens on port \d+ of '.+'\n(Warning: there is no key, .+\n)?)?"
-        self.assertRegex(self.ok("cat /tmp/ocred.txt"),
-                         rf"^Ocre daemon started, listening on '.+'\n{remote}Ocre daemon stopping\n$")
+        messages = self.ok("cat /tmp/ocred.txt")
         self.ok("rm /tmp/ocred.txt")
+        return messages
+
+    def test_messages(self):
+        self.stop_daemon()
+        self.start_with_messages()
+        # The reason of a failure is only for who sent the command
+        self.refuses("ocre create -D /a=missing cli",
+                     "Failed to create container: There is no driver 'missing'")
+        # Our firmware always has the remote control, but nobody has created the file
+        self.assertRegex(self.read_messages(),
+                         r"^Ocre daemon started, listening on '.+'\n"
+                         r"The remote control is off, because there is no file '/data/ocre\.key'\n"
+                         r"Ocre daemon stopping\n$")
+
+    def test_wrong_key_file(self):
+        self.stop_daemon()
+        target.write_file("/data/ocre.key", "this is not a key")
+        try:
+            self.start_with_messages()
+            # Nobody can use it, and the rest works
+            self.assertRegex(self.read_messages(),
+                             r"^Ocre daemon started, listening on '.+'\n"
+                             r"There is no remote control: Line 1 of the key file '/data/ocre\.key' is not valid.+\n"
+                             r"Ocre daemon stopping\n$")
+        finally:
+            target.delete_file("/data/ocre.key")
 
     def test_places_after_ctrl_c(self):
         # ocred still has to notice that nobody waits anymore, but the container goes on
@@ -3763,7 +3792,7 @@ class FullStorage(TestCase):
             self.assertLess(len(names), 12)
 
         for restarted in (False, True):
-            if restarted and not (target.keeps_containers and target.can_crash):
+            if restarted and not target.can_crash:
                 break
             with self.subTest(restarted=restarted):
                 if restarted:
@@ -4737,9 +4766,7 @@ class Network(TestCase):
     def test_virtual_files(self):
         # The capability is also a short form of -D /net=net
         address = f"{target.server}:{server.port}"
-        names = "tcp\ntcp-listen\n{}dns\nsockets\n".format(
-            "udp\nudp-listen\n" if target.has_udp else "")
-        self.assertEqual(names, self.ok(
+        self.assertEqual("tcp\ntcp-listen\nudp\nudp-listen\ndns\nsockets\n", self.ok(
             "ocre run --rm -k networking cli ls /net"))
         for options in ("-k networking", "-D /net=net"):
             with self.subTest(options):
@@ -5023,7 +5050,6 @@ class TcpServer(TestCase):
                              "Failed to create container: The option 'interface' does not work on this system")
 
 
-@needs("has_udp")
 @needs("has_network")
 class Udp(TestCase):
     """Containers with the driver net, and UDP"""
@@ -5187,10 +5213,18 @@ class RandomNumbers(TestCase):
             "ocre run --rm -n c cli out hello"))
 
 
-@needs("has_test_options")
 class SharedMemory(TestCase):
     """Containers with the ocre:shared_heap capability"""
 
+    @needs("has_no_shared_memory")
+    def test_not_in_the_firmware(self):
+        for command in ("create", "run -d", "run"):
+            self.refuses(f"ocre {command} -n c -k ocre:shared_heap cli",
+                         "Failed to create container: The capability 'ocre:shared_heap' is not in this build: "
+                         "CONFIG_OCRE_SHARED_HEAP")
+        self.assertEqual({}, self.containers())
+
+    @needs("has_shared_memory")
     @needs("has_network")
     def test_shared(self):
         # Each one adds one to the same byte, and exits with the value from before
@@ -5564,24 +5598,47 @@ class Devices(TestCase):
 
     @needs("has_mmio")
     def test_mmio(self):
-        first = target.registers
+        registers = target.registers
         self.ok(
-            f"ocre run -d -n a -D /dev/x=mmio,addr={first:#x},size=0x20,width=4,ro cli wait")
+            f"ocre run -d -n a -D /dev/x=mmio,addr={registers:#x},size=0x20,width=4,ro cli wait")
         # Each register belongs to one container until it is removed
-        others = (f"addr={first:#x},size=0x20,ro",
-                  f"addr={first + 0x1c:#x},size=8", f"addr={first + 4:#x},size=4,ro")
+        others = (f"addr={registers:#x},size=0x20,ro",
+                  f"addr={registers + 0x1c:#x},size=8", f"addr={registers + 4:#x},size=4,ro")
         for options in others:
             self.fails(f"ocre create -D /dev/x=mmio,{options} cli",
                        "Failed to create container: A container already has the registers")
         self.ok(
-            f"ocre create -n b -D /dev/x=mmio,addr={first + 0x20:#x},size=4 cli")
+            f"ocre create -n b -D /dev/x=mmio,addr={registers + 0x20:#x},size=4 cli")
         self.ok("ocre rm b")
         self.ok("ocre stop a")
         self.refuses(f"ocre create -D /dev/x=mmio,{others[0]} cli",
                      "Failed to create container: A container already has the registers from "
-                     f"{first:#x} to {first + 0x1f:#x}")
+                     f"{registers:#x} to {registers + 0x1f:#x}")
         self.ok("ocre rm a")
         self.ok(f"ocre create -n b -D /dev/x=mmio,{others[0]} cli")
+        self.ok("ocre rm b")
+        if target.mmio_range:
+            # Only who creates the firmware can change it. A container that does not run never uses the registers.
+            start, end = target.mmio_range
+            self.ok(
+                f"ocre create -n c -D /dev/x=mmio,addr={end - 3:#x},size=4 cli")
+            self.ok("ocre rm c")
+            outside = "Invalid value for the option 'addr'"
+            wrong = [(f"addr={end - 3:#x},size=8", "inside of what is allowed"),
+                     (f"addr={end + 1:#x},size=4", outside),
+                     (f"addr={2**32 + registers:#x},size=4", outside)]
+            if start:
+                wrong.append((f"addr={start - 4:#x},size=4", outside))
+            for options, message in wrong:
+                self.fails(
+                    f"ocre create -D /dev/x=mmio,{options} cli", message)
+
+    @needs("has_mmio_without_addresses")
+    def test_mmio_without_addresses(self):
+        # The driver is there, and not "There is no driver 'mmio'"
+        self.refuses("ocre create -D /dev/x=mmio,addr=0x40000000,size=4 cli",
+                     "Failed to create container: This firmware does not allow any address. Set "
+                     "CONFIG_OCRE_VFS_MMIO_START and CONFIG_OCRE_VFS_MMIO_END in its configuration")
 
 
 @needs("has_wasi_sdk")
@@ -6513,23 +6570,16 @@ class Crash(TestCase):
         before = self.images()
         for _ in range(2):
             self.crash()
-            if target.keeps_images:
-                self.assertEqual(before, self.images())
-                self.assertEqual("hello\n", self.ok(
-                    "ocre run --rm -v data:/data cli read /data/a.txt"))
-            elif target.has_network:
-                load_program()
-            if target.keeps_containers:
-                self.assertStatus("CREATED", "created")
-                if target.keeps_results:
-                    self.assertStatus("EXITED", "c")
-                    self.assertEqual("137\n", self.ok("ocre wait c"))
-                else:
-                    self.assertStatus("CREATED", "c")
-                self.ok("ocre start c")
+            self.assertEqual(before, self.images())
+            self.assertEqual("hello\n", self.ok(
+                "ocre run --rm -v data:/data cli read /data/a.txt"))
+            self.assertStatus("CREATED", "created")
+            if target.keeps_results:
+                self.assertStatus("EXITED", "c")
+                self.assertEqual("137\n", self.ok("ocre wait c"))
             else:
-                self.assertEqual({}, self.containers())
-                self.ok("ocre run -d -n c cli out hello wait")
+                self.assertStatus("CREATED", "c")
+            self.ok("ocre start c")
             self.assertStatus("RUNNING", "c")
             self.wait_for_log("c", "hello\n")
 
@@ -6717,7 +6767,6 @@ class Crash(TestCase):
 
     @needs("can_crash")
     @needs("has_network")
-    @needs("keeps_images")
     def test_pull(self):
         before = self.images()
         server.slow_started.clear()
@@ -7421,8 +7470,7 @@ class Attach(TestCase):
 NOT_EVERYWHERE = {
     "has_network": ["-D tcp_client", "-D tcp_client,dst=HOST", "-D tcp_client,port=PORT",
                     "-D tcp_server", "-D tcp_server,port=PORT",
-                    "-D net", "-D net,connect", "-D net,listen", "-D net,listen=PORT"],
-    "has_udp": ["-D net,udp"],
+                    "-D net", "-D net,connect", "-D net,listen", "-D net,listen=PORT", "-D net,udp"],
     "interface": ["-D tcp_client,interface=NAME", "-D tcp_server,interface=NAME", "-D net,interface=NAME"],
     "led": ["-D gpio", "-D gpio,name=NAME", "-D gpio,out"],
     "gpio_port": ["-D gpio,port=LABEL", "-D gpio,pin=N"],
@@ -7682,8 +7730,13 @@ def main():
         certificates.create_authorities(args.directory)
         return
 
-    if args.target in ("oci", "board", "nuttx-board"):
-        # There is only one board, or one container with this name
+    # A simulator uses the network of this computer. The firmware for the users always listens on the same port there.
+    has_one_port = getattr(args, "published", False) and args.remote and (
+        args.target == "nuttx" and args.board == "sim" or
+        args.target == "firmware" and not targets.is_zephyr_in_qemu(args.build_dir))
+
+    if has_one_port or args.target in ("oci", "board", "nuttx-board"):
+        # There is only one board, one container with this name, or one port
         if options.part:
             parser.error(f"--part does not work with {args.target}")
     elif options.part:

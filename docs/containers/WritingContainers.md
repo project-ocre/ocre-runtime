@@ -121,7 +121,7 @@ On Linux, all of them are available.
 
 The capability `ocre:api` does not exist anymore, and a container that asks for it is not created. [Use virtual files instead](FromOcreApi.md).
 
-A container that asks for `ocre:shared_heap` is also not created if the build does not have it. **Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first. If the image [says that it needs](ImageFormat.md#needs) the capability, the user gets a clear message instead.
+A container that asks for `ocre:shared_heap` is also not created if the build does not have it, and the message names the option. Our [firmware](../building/samples/firmware.md#features-that-are-off) does not have it. **Any other capability that does not exist, or that is not in the build, is ignored without an error.** If a container cannot open files or connect, check the spelling of its capabilities first. If the image [says that it needs](ImageFormat.md#needs) the capability, the user gets a clear message instead.
 
 ## Files
 
@@ -192,7 +192,7 @@ With the `networking` capability, the container has the directory `/net`. It onl
 
 The driver [`net`](../using/vfs/drivers/net.md) has the details, and an example for each of them. Its options can also [allow only a part](../using/vfs/drivers/net.md#options), with `-D /net=net` instead of the capability. If the container only needs one server or one port, use the drivers [`tcp_client`](../using/vfs/drivers/tcp_client.md) and [`tcp_server`](../using/vfs/drivers/tcp_server.md) instead of this capability. Then it cannot do anything else in the network.
 
-On NuttX and Zephyr, `/net` needs `CONFIG_OCRE_VFS_NET`. The files for UDP also need `CONFIG_OCRE_VFS_NET_UDP`, which is [not enabled by default](../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr).
+On NuttX and Zephyr, `/net` needs `CONFIG_OCRE_VFS_NET`. The files for UDP also need `CONFIG_OCRE_VFS_NET_UDP`. Our firmware has both. In your own one, UDP is [not enabled by default](../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr).
 
 ### Functions for sockets
 

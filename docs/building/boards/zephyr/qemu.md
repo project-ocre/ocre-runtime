@@ -50,7 +50,7 @@ To end QEMU, type Ctrl-A, and then X.
 
 ## Keep the flash
 
-This is not possible, because the flash is in the RAM. Each start begins with the images of the build, and without any containers and volumes.
+QEMU uses the file `build/flash.bin` again the next time. So the images, the volumes and the [containers](../../samples/firmware.md#after-a-restart-of-the-device) are still there, as on a real board. To begin again, build the firmware again with `-p always`, which removes the build directory. If you only change the images of the build, the file is also new.
 
 ## LED and button
 
@@ -74,10 +74,11 @@ ocre:~$ ocre load http://10.0.2.2:8000/hello.tar
 
 A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests), with `ocre pull --plain-http`.
 
-Nobody can connect to QEMU, unless a port is forwarded with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html), in `CONFIG_NET_QEMU_USER_EXTRA_ARGS`. The sample forwards two ports of your computer:
+Nobody can connect to QEMU, unless a port is forwarded with the option [`hostfwd`](https://www.qemu.org/docs/master/system/devices/net.html), in `CONFIG_NET_QEMU_USER_EXTRA_ARGS`. The sample forwards these ports of your computer:
 
 - 2223, for a second terminal with [SSH](../../../using/RemoteShell.md#zephyr).
-- 2324, for a container that is a server on the port 2324.
+- 7376, for the [remote control](../../../using/RemoteControl.md#nuttx-and-zephyr), with `ocre -H tcp://127.0.0.1:7376`. It needs a file with a key in the flash.
+- 2324, for a container that is a server on the port 2324, with TCP or UDP.
 
 Only programs of your own computer can use them, because they are forwarded from `127.0.0.1`.
 
@@ -88,4 +89,4 @@ CI uses QEMU for the [system tests on Zephyr](../../../contributing/tests/System
 ## Limitations
 
 - There is no hardware: no sensors, no button, and no LED except for the two emulated pins.
-- QEMU has no source of random numbers for this board, so others can predict them. With https, somebody in the network could then read and change what you download, and others can also predict the key of the SSH server. So only use both for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`. [QEMU with NuttX](../nuttx/qemu.md) has good random numbers.
+- QEMU has no source of random numbers for this board, so others can predict them. With https and the [remote control](../../../using/RemoteControl.md), somebody in the network could then read and change everything, and others can also predict the key of the SSH server. So only use these for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`. [QEMU with NuttX](../nuttx/qemu.md) has good random numbers.

@@ -9,12 +9,14 @@ import contextlib
 import fcntl
 import os
 import pty
+import queue
 import re
 import select
 import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 
@@ -48,6 +50,8 @@ class Terminal:
         # With a new connection, it is possible that this is not known
         self.command = ""
         self.status = None
+        # How many were typed: forget()
+        self.marks = 0
 
     def read(self, timeout):
         """Returns the next bytes, or nothing if there are none in this time"""
@@ -93,6 +97,20 @@ class Terminal:
         while time.monotonic() < deadline:
             self.raw += self.read(max(deadline - time.monotonic(), 0))
 
+    def wait_for_message(self, pattern, count=1, timeout=TIMEOUT_S):
+        """Wait until something that does not belong to a command was written so many times, since this terminal was opened.
+        Returns what re.findall() finds. It can already be there."""
+        deadline = time.monotonic() + timeout
+        while len(messages := re.findall(pattern, self.raw)) < count:
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"Expected {pattern!r}, but the terminal has {self.raw!r}")
+            self.raw += self.read(max(deadline - time.monotonic(), 0))
+        return messages
+
+    def read_in_background(self):
+        """Nobody waits for the output of this terminal for a long time. A serial port does not need this."""
+
     def paused(self):
         """Until the end of this context, nobody reads what is typed. Then all of it arrives at once."""
         return contextlib.nullcontext()
@@ -115,7 +133,7 @@ class Terminal:
         return output.removeprefix("\n"), success
 
     def wait_for_shell(self, prompt):
-        """The first thing to do with a shell that can still be starting"""
+        """The first thing to do with a shell that can still be starting. Before its first prompt, it can lose the keys."""
         for attempt in range(12):
             # Something that is printed while a serial port is opened can be damaged, and with it the prompt
             self.type("\r")
@@ -128,12 +146,35 @@ class Terminal:
                 if attempt == 11:
                     raise
 
+    def make_mark(self, name):
+        """Returns a command, and what only the answer to it has. Without the prompt, it is not complete."""
+        return name, f"{name}: command not found"
+
+    def forget(self):
+        """Forget everything until now. A shell can need any time for an answer, so the time cannot tell to which command a
+        prompt belongs. Only the prompt after an answer that nothing else writes is the last one."""
+        for attempt in range(12):
+            self.marks += 1
+            command, answer = self.make_mark(f"mark-{self.marks}")
+            # The first key ends what is already in the line
+            self.type(f"\r{command}\r")
+            try:
+                self.expect(answer, 5)
+                self.expect(self.prompt, 5)
+                return
+            except Ended:
+                raise
+            except AssertionError:
+                # Another program can write in the middle of the answer
+                if attempt == 11:
+                    raise
+
     def synchronize(self):
         """Forget everything until now, and wait for a new prompt"""
         self.type("\r")
+        # Programs in the background can still write something
         self.wait(0.5)
-        # Not before: a message of the log can still be incomplete then, and it is only removed when it is complete
-        self.start += len(self.screen)
+        self.forget()
 
     def run(self, command, timeout=TIMEOUT_S):
         self.start_command(command)
@@ -154,9 +195,10 @@ def qemu_command(build_dir, directory, address):
                               check=True, stdout=subprocess.PIPE, text=True).stdout
     command, = (line for line in commands.splitlines()
                 if "qemu-system-" in line)
-    for old, new in (("-pidfile ", f"-pidfile {directory}/"), ("hostfwd=tcp:127.0.0.1:", f"hostfwd=tcp:{address}:"),
+    for old, new in (("-pidfile ", f"-pidfile {directory}/"), (f"mem-path={build_dir}/", f"mem-path={directory}/"),
+                     ("hostfwd=tcp:127.0.0.1:", f"hostfwd=tcp:{address}:"),
                      ("hostfwd=udp:127.0.0.1:", f"hostfwd=udp:{address}:")):
-        if old not in command and "udp" not in old:
+        if old not in command:
             raise AssertionError(f"{old!r} is not in the command: {command}")
         command = command.replace(old, new)
     return ["sh", "-c", command]
@@ -167,6 +209,10 @@ class ProcessTerminal(Terminal):
     # A program only writes the data of its coverage when it ends. Then this tells it to end.
     ask_to_end = None
     build_dir = None
+
+    # What the thread has read, and nothing at the end of the program: read_in_background()
+    output = None
+    reader = None
 
     def __init__(self, command, raw=False, **options):
         super().__init__()
@@ -179,7 +225,40 @@ class ProcessTerminal(Terminal):
             start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0), **options)
         os.close(child)
 
+    def read_in_background(self):
+        # If the terminal is full, the program waits until somebody reads it. A simulator then stops completely.
+        if not self.reader:
+            self.output = queue.Queue()
+            self.reader = threading.Thread(target=self.read_all, daemon=True)
+            self.reader.start()
+
+    def read_all(self):
+        data = True
+        while data:
+            try:
+                data = os.read(self.fd, 65536)
+            except OSError:
+                data = b""
+            self.output.put(data)
+
+    def read_the_rest(self):
+        """What the thread has read and nobody has looked at, after the end of the program"""
+        self.reader.join(TIMEOUT_S)
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self.raw += self.output.get_nowait()
+
     def read(self, timeout):
+        if self.reader:
+            try:
+                data = self.output.get(timeout=max(timeout, 0))
+            except queue.Empty:
+                return b""
+            if not data:
+                # Also for the next one who reads
+                self.output.put(data)
+                raise Ended(f"The program ended: {self.screen!r}")
+            return data
         if not select.select([self.fd], [], [], timeout)[0]:
             return b""
         try:
@@ -190,6 +269,12 @@ class ProcessTerminal(Terminal):
             # This is how macOS tells it
             raise Ended(f"The program ended: {self.screen!r}")
         return data
+
+    def run(self, command, timeout=TIMEOUT_S):
+        if self.reader:
+            # Since the last command, messages came. One with several lines leaves prompts, which are not the answer.
+            self.forget()
+        return super().run(command, timeout)
 
     def write(self, data):
         # As fast as a person who pastes something. A serial port has no flow control.
@@ -208,6 +293,8 @@ class ProcessTerminal(Terminal):
         except (ProcessLookupError, PermissionError):
             # It has ended. macOS returns the second one.
             pass
+        if self.reader:
+            self.read_the_rest()
         # On macOS, it cannot end before somebody has read its output, or closes this
         os.close(self.fd)
         self.process.wait()
@@ -217,7 +304,7 @@ class ProcessTerminal(Terminal):
         try:
             self.ask_to_end()
             while time.monotonic() < deadline:
-                self.read(0.1)
+                self.raw += self.read(0.1)
         except (Ended, OSError):
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.process.wait(TIMEOUT_S)
@@ -239,6 +326,10 @@ class LinuxTerminal(ProcessTerminal):
         self.expect("READY\n")
         self.expect(self.prompt)
 
+    def make_mark(self, name):
+        # Each shell has another message for what it does not find. The terminal can repeat what is typed.
+        return f"echo {name[:1]}''{name[1:]}", f"{name}\n"
+
     def paste(self, text):
         data = text.encode()
         while data:
@@ -255,18 +346,16 @@ class ZephyrShell:
 
     def setup(self):
         self.wait_for_shell("$ ")
-        self.type("shell echo off\r")
-        self.wait(0.5)
-        self.start = len(self.screen) + self.start
-        self.type("retval\r")
-        self.expect(self.prompt)
+        self.turn_echo_off()
 
     def synchronize(self):
         super().synchronize()
         # A new connection turns it on again
+        self.turn_echo_off()
+
+    def turn_echo_off(self):
         self.type("shell echo off\r")
-        self.wait(0.5)
-        self.start += len(self.screen)
+        self.forget()
 
 
 class ConsoleTerminal(ZephyrShell, ProcessTerminal):

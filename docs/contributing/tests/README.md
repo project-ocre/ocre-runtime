@@ -40,6 +40,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 | Release | `tests/release` | The scripts for a release and for the images of the Devcontainers, without GitHub | [Release procedure](../Release.md#test-the-scripts) |
 | Options | `tests/kconfig` | That the options of Ocre for NuttX and for Zephyr are the same, with the same text, except for what has a reason | [Options of NuttX and Zephyr](../../how-it-works/Platform.md#options-of-nuttx-and-zephyr) |
 | Parallel tests | `tests/test_parallel.py` | `tests/parallel.py`, which runs the tests of the command line and of the packages in several parts at the same time | [Several tests at the same time](EndToEndTests.md#several-tests-at-the-same-time) |
+| Terminal | `tests/system/cli/test_terminal.py` | `tests/system/cli/terminal.py`, which types the commands of the end-to-end tests, with a shell that answers late | [End-to-end tests](EndToEndTests.md#how-it-works) |
 | SBOM | `tests/sbom` | The scripts that list what is in the programs, and check the licenses | [SBOM and licenses](../Sbom.md#tests) |
 | Documentation | `tests/docs` | The scripts that take the [text for one of the readers](../RenderDocs.md#text-for-some-readers), and the [pages of the Ocre SDK](../RenderDocs.md#pages-of-the-ocre-sdk) | [Render the documentation](../RenderDocs.md) |
 | Static analysis | `src` | Looks for bugs in the C code for Linux, without running it | [Static analysis](StaticAnalysis.md) |
