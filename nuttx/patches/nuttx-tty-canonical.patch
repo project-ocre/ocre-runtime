@@ -783,7 +783,7 @@ index 6b54d660..09c50ba7 100644
 -- 
 2.98.0
 
-From a713cf2d9843cfa2087a3294159bd1bad3056760 Mon Sep 17 00:00:00 2001
+From 8f0718c11c27dec5617145d4e13b63ae451fdab2 Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
 Date: Sat, 2 Jan 2027 03:14:13 +0100
 Subject: [PATCH 5/6] drivers/serial: complete the canonical mode
@@ -822,13 +822,13 @@ without it, if the program read one byte at once.
 Assisted-by: Claude Code:claude-opus-5-6
 Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
 ---
- drivers/serial/serial.c         | 482 ++++++++++++++++++++++++--------
- drivers/serial/serial_termios.c | 174 ++++++++++++
+ drivers/serial/serial.c         | 496 ++++++++++++++++++++++++--------
+ drivers/serial/serial_termios.c | 174 +++++++++++
  include/nuttx/serial/serial.h   | 102 ++++++-
- 3 files changed, 632 insertions(+), 126 deletions(-)
+ 3 files changed, 646 insertions(+), 126 deletions(-)
 
 diff --git a/drivers/serial/serial.c b/drivers/serial/serial.c
-index dbab8a57..6c8bf243 100644
+index dbab8a57..889ef7ee 100644
 --- a/drivers/serial/serial.c
 +++ b/drivers/serial/serial.c
 @@ -47,6 +47,7 @@
@@ -844,7 +844,7 @@ index dbab8a57..6c8bf243 100644
  
  static bool    uart_rxflush(FAR uart_dev_t *dev);
 +static void    uart_rxtaken(FAR uart_dev_t *dev);
-+static void    uart_canon_echo(FAR uart_dev_t *dev, int echo,
++static int     uart_canon_echo(FAR uart_dev_t *dev, int echo,
 +                               bool oktoblock);
 +static int     uart_canon_fill(FAR uart_dev_t *dev, bool oktoblock);
 +static void    uart_canon_off(FAR uart_dev_t *dev);
@@ -853,7 +853,7 @@ index dbab8a57..6c8bf243 100644
  
  /* Write support */
  
-@@ -293,9 +301,247 @@ static bool uart_rxflush(FAR uart_dev_t *dev)
+@@ -293,9 +301,259 @@ static bool uart_rxflush(FAR uart_dev_t *dev)
    dev->rxflush = false;
    SMP_MB();
    dev->recv.tail = dev->flushpos;
@@ -949,17 +949,23 @@ index dbab8a57..6c8bf243 100644
 + *   Echo what uart_canon_put() has returned.  If the caller cannot block,
 + *   the echo is lost if there is no space for it.
 + *
++ * Returned Value:
++ *   OK, or a negated errno value if a signal or a cancellation has ended the
++ *   wait for space.  Then the rest of the echo is lost.
++ *
 + ****************************************************************************/
 +
-+static void uart_canon_echo(FAR uart_dev_t *dev, int echo, bool oktoblock)
++static int uart_canon_echo(FAR uart_dev_t *dev, int echo, bool oktoblock)
 +{
++  int ret = OK;
++  int i;
 +#ifdef CONFIG_SERIAL_TXDMA
 +  irqstate_t flags;
 +#endif
 +
 +  if (echo == 0)
 +    {
-+      return;
++      return OK;
 +    }
 +
 +  if (oktoblock)
@@ -968,22 +974,24 @@ index dbab8a57..6c8bf243 100644
 +    }
 +  else if (nxmutex_trylock(&dev->xmit.lock) < 0)
 +    {
-+      return;
++      return OK;
 +    }
 +
 +  if (echo == '\n')
 +    {
-+      uart_putxmitchar(dev, '\r', oktoblock);
++      ret = uart_putxmitchar(dev, '\r', oktoblock);
 +    }
 +
-+  if (echo > 0)
++  if (echo > 0 && ret >= 0)
 +    {
-+      uart_putxmitchar(dev, echo, oktoblock);
++      ret = uart_putxmitchar(dev, echo, oktoblock);
 +    }
 +
-+  for (; echo < 0; echo++)
++  /* uart_putxmitbuf() would not tell what has ended the wait for space */
++
++  for (i = 0; i < -3 * echo && ret >= 0; i++)
 +    {
-+      uart_putxmitbuf(dev, "\b \b", 3, oktoblock);
++      ret = uart_putxmitchar(dev, "\b \b"[i % 3], oktoblock);
 +    }
 +
 +  nxmutex_unlock(&dev->xmit.lock);
@@ -994,6 +1002,7 @@ index dbab8a57..6c8bf243 100644
 +  uart_spinunlock(dev, true, flags);
 +#endif
 +  uart_enabletxint(dev);
++  return oktoblock && (ret == -EINTR || ret == -ECANCELED) ? ret : OK;
 +}
 +
 +/****************************************************************************
@@ -1019,6 +1028,7 @@ index dbab8a57..6c8bf243 100644
 +  sbuf_size_t head;
 +  sbuf_size_t tail;
 +  char ch;
++  int ret = OK;
 +
 +  if (dev->canon == NULL)
 +    {
@@ -1038,22 +1048,24 @@ index dbab8a57..6c8bf243 100644
 +          continue;
 +        }
 +
++      /* After an error, what was typed is in the line, for the next read */
++
 +      tail = rxbuf->tail;
-+      if (dev->canon->done || head == tail)
++      if (dev->canon->done || head == tail || ret < 0)
 +        {
 +          break;
 +        }
 +
 +      ch = rxbuf->buffer[tail];
 +      rxbuf->tail = tail + 1 < rxbuf->size ? tail + 1 : 0;
-+      uart_canon_echo(dev, uart_canon_put(dev->canon, &dev->termios, ch),
-+                      oktoblock);
++      ret = uart_canon_echo(dev, uart_canon_put(dev->canon, &dev->termios,
++                                                ch), oktoblock);
 +    }
 +
 +  /* The rest of the line can need this space */
 +
 +  uart_rxtaken(dev);
-+  return dev->canon->done;
++  return dev->canon->done ? 1 : ret;
 +}
 +
 +/****************************************************************************
@@ -1101,7 +1113,7 @@ index dbab8a57..6c8bf243 100644
  /****************************************************************************
   * Name: uart_putxmitbuf
   *
-@@ -1099,6 +1345,11 @@ static int uart_close(FAR struct file *filep)
+@@ -1099,6 +1357,11 @@ static int uart_close(FAR struct file *filep)
  
    uart_spinunlock(dev, false, flags);
  
@@ -1113,7 +1125,7 @@ index dbab8a57..6c8bf243 100644
    /* Wake up read and poll functions */
  
    uart_datareceived(dev);
-@@ -1135,10 +1386,6 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1135,10 +1398,6 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
    FAR struct inode *inode = filep->f_inode;
    FAR uart_dev_t *dev = inode->i_private;
    FAR struct uart_buffer_s *rxbuf = &dev->recv;
@@ -1124,7 +1136,7 @@ index dbab8a57..6c8bf243 100644
    irqstate_t flags;
    ssize_t recvd = 0;
    ssize_t buflen;
-@@ -1169,10 +1416,12 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1169,10 +1428,12 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
  
    buflen = uio->uio_resid;
    rawmode = (dev->termios.iflag & (INLCR | IGNCR | ICRNL)) == 0 &&
@@ -1138,7 +1150,7 @@ index dbab8a57..6c8bf243 100644
  #ifdef CONFIG_SERIAL_REMOVABLE
        /* If the removable device is no longer connected, refuse to read any
         * further from the device.
-@@ -1204,6 +1453,37 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1204,6 +1465,37 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
         * The following code is therefore safe even with interrupts enabled.
         */
  
@@ -1146,7 +1158,7 @@ index dbab8a57..6c8bf243 100644
 +        {
 +          /* A read gets one line, or the first part of it */
 +
-+          ret = uart_canon_fill(dev, true);
++          ret = uart_canon_fill(dev, (filep->f_oflags & O_NONBLOCK) == 0);
 +          if (ret > 0)
 +            {
 +              recvd += uart_canon_get(dev->canon, uio, recvd,
@@ -1176,7 +1188,7 @@ index dbab8a57..6c8bf243 100644
        head = rxbuf->head;
        SMP_RMB();
        if (uart_rxflush(dev))
-@@ -1214,6 +1494,13 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1214,6 +1506,13 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
        tail = rxbuf->tail;
        if (head != tail)
          {
@@ -1190,7 +1202,7 @@ index dbab8a57..6c8bf243 100644
            if (rawmode)
              {
                ssize_t ncopy;
-@@ -1268,38 +1555,9 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1268,38 +1567,9 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
                continue;
              }
  
@@ -1230,7 +1242,7 @@ index dbab8a57..6c8bf243 100644
             * Anything to do with break or parity errors.
             * ISTRIP - we should be 8-bit clean.
             * IUCLC - Not Posix
-@@ -1386,26 +1644,9 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1386,26 +1656,9 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
                     * sequence received, but enable the tx interrupt.
                     */
  
@@ -1258,7 +1270,7 @@ index dbab8a57..6c8bf243 100644
          }
  
        /* Otherwise we are going to have to wait for data to arrive */
-@@ -1484,7 +1725,7 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1484,7 +1737,7 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
                 * anything to the caller?
                 */
  
@@ -1267,7 +1279,7 @@ index dbab8a57..6c8bf243 100644
  #  ifdef CONFIG_SERIAL_TERMIOS
                         && (recvd >= dev->termios.vmin ||
                             (filep->f_oflags & O_NONBLOCK) != 0)
-@@ -1543,7 +1784,7 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1543,7 +1796,7 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
                     * thread goes to sleep.
                     */
  
@@ -1276,7 +1288,7 @@ index dbab8a57..6c8bf243 100644
                      {
  #ifdef CONFIG_SERIAL_TERMIOS
                        dev->minrecv = 0;
-@@ -1660,62 +1901,17 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
+@@ -1660,62 +1913,19 @@ static ssize_t uart_readv(FAR struct file *filep, FAR struct uio *uio)
        uart_enabletxint(dev);
      }
  
@@ -1289,10 +1301,10 @@ index dbab8a57..6c8bf243 100644
 -#endif
 -
 -  /* RX interrupt could be disabled by RX buffer overflow. Enable it now. */
--
--  uart_enablerxint(dev);
 +  uart_rxtaken(dev);
  
+-  uart_enablerxint(dev);
+-
 -#ifdef CONFIG_SERIAL_IFLOWCONTROL
 -#ifdef CONFIG_SERIAL_IFLOWCONTROL_WATERMARKS
 -  /* How many bytes are now buffered. Head needs to be copied
@@ -1300,7 +1312,8 @@ index dbab8a57..6c8bf243 100644
 -   * the interrupt handler changes it between comparison and assignment.
 -   * (Copy of tail is not strictly needed but saves us few instructions.)
 +  /* uart_datareceived() leaves one count for the reads that were about to
-+   * wait, so they wake each other: the rest is for the next one.
++   * wait, so they wake each other: the rest is for the next one, also if a
++   * signal has ended this read.
     */
  
 -  rxbuf = &dev->recv;
@@ -1332,8 +1345,9 @@ index dbab8a57..6c8bf243 100644
 -  /* Is the RX buffer empty? */
 -
 -  if (rxbuf->head == rxbuf->tail)
-+  if (recvd >= 0 && (rxbuf->head != rxbuf->tail ||
-+                     (dev->canon != NULL && dev->canon->len > 0)))
++  if (recvd != -EAGAIN &&
++      (rxbuf->head != rxbuf->tail ||
++       (dev->canon != NULL && dev->canon->len > 0)))
      {
 -      /* Deactivate RX flow control. */
 -
@@ -1345,7 +1359,7 @@ index dbab8a57..6c8bf243 100644
  
    nxmutex_unlock(&dev->recv.lock);
    if (recvd >= 0)
-@@ -2006,6 +2202,7 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -2006,6 +2216,7 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
    FAR struct inode *inode = filep->f_inode;
    FAR uart_dev_t   *dev   = inode->i_private;
    FAR struct termios *termiosp = (FAR struct termios *)(uintptr_t)arg;
@@ -1353,7 +1367,7 @@ index dbab8a57..6c8bf243 100644
    int ret = -ENOTTY;
  
    /* Handle TTY-level IOCTLs here */
-@@ -2047,9 +2244,28 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -2047,9 +2258,28 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
  
            case FIONREAD:
              {
@@ -1384,7 +1398,7 @@ index dbab8a57..6c8bf243 100644
  
                /* Determine the number of bytes available in the RX buffer */
  
-@@ -2062,6 +2278,11 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -2062,6 +2292,11 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
                    count = dev->recv.size - (tail - dev->recv.head);
                  }
  
@@ -1396,7 +1410,7 @@ index dbab8a57..6c8bf243 100644
                uart_spinunlock(dev, false, flags);
  
                *(FAR int *)((uintptr_t)arg) = count;
-@@ -2143,6 +2364,10 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -2143,6 +2378,10 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
                    dev->recv.tail = dev->recv.head;
                    dev->flushpos  = dev->recv.head;
  
@@ -1407,7 +1421,7 @@ index dbab8a57..6c8bf243 100644
  #ifdef CONFIG_SERIAL_IFLOWCONTROL
                    /* De-activate RX flow control. */
  
-@@ -2324,14 +2549,6 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -2324,14 +2563,6 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
                /* And update with flags from this layer */
  
                uart_termios_getattr(&dev->termios, termiosp);
@@ -1422,7 +1436,7 @@ index dbab8a57..6c8bf243 100644
                ret = 0;
              }
              break;
-@@ -2346,10 +2563,17 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -2346,10 +2577,17 @@ static int uart_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
  
                /* Update the flags we keep at this layer */
  
@@ -1441,7 +1455,7 @@ index dbab8a57..6c8bf243 100644
                ret = 0;
              }
              break;
-@@ -2443,8 +2667,7 @@ static int uart_poll(FAR struct file *filep,
+@@ -2443,8 +2681,7 @@ static int uart_poll(FAR struct file *filep,
         */
  
        nxmutex_lock(&dev->recv.lock);
@@ -1451,7 +1465,7 @@ index dbab8a57..6c8bf243 100644
          {
            eventset |= POLLIN;
          }
-@@ -2482,6 +2705,25 @@ static int uart_poll(FAR struct file *filep,
+@@ -2482,6 +2719,25 @@ static int uart_poll(FAR struct file *filep,
        fds->priv = NULL;
  
        uart_spinunlock(dev, false, flags);
@@ -1477,7 +1491,7 @@ index dbab8a57..6c8bf243 100644
      }
  
    return ret;
-@@ -2679,7 +2921,7 @@ int uart_register(FAR const char *path, FAR uart_dev_t *dev)
+@@ -2679,7 +2935,7 @@ int uart_register(FAR const char *path, FAR uart_dev_t *dev)
         */
  
        uart_termios_init(&dev->termios, ICRNL, OPOST | ONLCR,
@@ -1869,7 +1883,7 @@ index 3b979c7d..9d80eeb8 100644
 -- 
 2.98.0
 
-From ed941c820968ee4a950502a7dd9cb6902a9ea92f Mon Sep 17 00:00:00 2001
+From 2a611f73ddc936651d650bfaee069472c1bccc4e Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
 Date: Sat, 2 Jan 2027 03:14:13 +0100
 Subject: [PATCH 6/6] drivers/serial/pty: add the canonical mode
@@ -1902,11 +1916,11 @@ The mode without ICANON does not change.
 Assisted-by: Claude Code:claude-opus-5-6
 Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
 ---
- drivers/serial/pty.c | 622 ++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 612 insertions(+), 10 deletions(-)
+ drivers/serial/pty.c | 674 ++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 664 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/serial/pty.c b/drivers/serial/pty.c
-index 7b5d626e..be7e320d 100644
+index 7b5d626e..3923fd5b 100644
 --- a/drivers/serial/pty.c
 +++ b/drivers/serial/pty.c
 @@ -47,6 +47,7 @@
@@ -2099,7 +2113,7 @@ index 7b5d626e..be7e320d 100644
  /****************************************************************************
   * Name: pty_flush
   *
-@@ -580,10 +664,353 @@ static void pty_flush(FAR struct pty_devpair_s *devpair)
+@@ -580,10 +664,405 @@ static void pty_flush(FAR struct pty_devpair_s *devpair)
      {
      }
  
@@ -2180,28 +2194,70 @@ index 7b5d626e..be7e320d 100644
 +}
 +
 +/****************************************************************************
++ * Name: pty_canon_write
++ *
++ * Description:
++ *   Write echo, and wait for space.
++ *
++ * Returned Value:
++ *   OK, or a negated errno value if a signal or a cancellation has ended the
++ *   wait.  Other errors do not matter here: the read finds them too.
++ *
++ ****************************************************************************/
++
++static int pty_canon_write(FAR struct file *filep, FAR const char *text,
++                           size_t len)
++{
++  struct file nonblock;
++  ssize_t nwritten;
++
++  if (len == 0)
++    {
++      return OK;
++    }
++
++  nwritten = pty_write(filep, text, len);
++  if (nwritten >= 0 && nwritten < len)
++    {
++      /* A signal has ended the wait, or the master was closed.  The next
++       * write tells which one.
++       */
++
++      nonblock           = *filep;
++      nonblock.f_oflags |= O_NONBLOCK;
++      nwritten           = pty_write(&nonblock, &text[nwritten],
++                                     len - nwritten);
++      return nwritten == -EIO ? OK : -EINTR;
++    }
++
++  return nwritten == -EINTR || nwritten == -ECANCELED ? nwritten : OK;
++}
++
++/****************************************************************************
 + * Name: pty_canon_echo
 + *
 + * Description:
 + *   Write the echo in as few pieces as possible.  Each piece wakes the
 + *   master, and a network server sends a packet for it.
 + *
++ * Returned Value:
++ *   OK, or a negated errno value if a signal or a cancellation has ended the
++ *   wait for space.  Then the rest of the echo is lost.
++ *
 + ****************************************************************************/
 +
-+static void pty_canon_echo(FAR struct file *filep,
-+                           FAR const struct pty_echo_s *echo)
++static int pty_canon_echo(FAR struct file *filep,
++                          FAR const struct pty_echo_s *echo)
 +{
++  int ret = pty_canon_write(filep, echo->text, echo->len);
 +  int i;
 +
-+  if (echo->len > 0)
++  for (i = 0; i < echo->erase && ret >= 0; i++)
 +    {
-+      pty_write(filep, echo->text, echo->len);
++      ret = pty_canon_write(filep, "\b \b", 3);
 +    }
 +
-+  for (i = 0; i < echo->erase; i++)
-+    {
-+      pty_write(filep, "\b \b", 3);
-+    }
++  return ret;
 +}
 +
 +/****************************************************************************
@@ -2339,6 +2395,7 @@ index 7b5d626e..be7e320d 100644
 +  FAR char *later;
 +  size_t nlater;
 +  ssize_t ret;
++  int ended = OK;               /* A signal has ended the wait for space */
 +
 +  for (; ; )
 +    {
@@ -2362,7 +2419,7 @@ index 7b5d626e..be7e320d 100644
 +
 +          ret = pty_canon_ready(filep, dev) ? 0 : -EAGAIN;
 +        }
-+      else if (dev->pd_nlater > 0)
++      else if (dev->pd_nlater > 0 && ended == OK)
 +        {
 +          later          = dev->pd_later;
 +          nlater         = dev->pd_nlater;
@@ -2370,7 +2427,7 @@ index 7b5d626e..be7e320d 100644
 +          dev->pd_nlater = 0;
 +          nxmutex_unlock(lock);
 +
-+          pty_write(filep, later, nlater);
++          ended = pty_canon_write(filep, later, nlater);
 +          kmm_free(later);
 +          continue;
 +        }
@@ -2388,6 +2445,15 @@ index 7b5d626e..be7e320d 100644
 +          pty_rxwakeup(dev->pd_devpair);
 +          nxmutex_unlock(lock);
 +          return ret;
++        }
++
++      if (ended < 0)
++        {
++          /* What was typed is in the line, for the next read */
++
++          pty_rxwakeup(dev->pd_devpair);
++          nxmutex_unlock(lock);
++          return ended;
 +        }
 +
 +      echo.len   = 0;
@@ -2416,7 +2482,7 @@ index 7b5d626e..be7e320d 100644
 +          return ret;
 +        }
 +
-+      pty_canon_echo(filep, &echo);
++      ended = pty_canon_echo(filep, &echo);
 +    }
 +}
 +
@@ -2453,7 +2519,7 @@ index 7b5d626e..be7e320d 100644
  /****************************************************************************
   * Name: pty_read
   ****************************************************************************/
-@@ -736,6 +1163,126 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
+@@ -736,6 +1215,126 @@ static ssize_t pty_read(FAR struct file *filep, FAR char *buffer, size_t len)
    return ntotal;
  }
  
@@ -2580,7 +2646,7 @@ index 7b5d626e..be7e320d 100644
  /****************************************************************************
   * Name: pty_write
   ****************************************************************************/
-@@ -844,7 +1391,7 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -844,7 +1443,7 @@ static ssize_t pty_write(FAR struct file *filep,
            nbulk = special != NULL ? special - &buffer[ntotal] : len - ntotal;
            if (nbulk > 0)
              {
@@ -2589,7 +2655,7 @@ index 7b5d626e..be7e320d 100644
                if (nwritten < 0)
                  {
                    ntotal = ntotal ? ntotal : nwritten;
-@@ -894,6 +1441,11 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -894,6 +1493,11 @@ static ssize_t pty_write(FAR struct file *filep,
                break;
              }
  
@@ -2601,7 +2667,7 @@ index 7b5d626e..be7e320d 100644
            /* Update the count of bytes transferred */
  
            ntotal++;
-@@ -905,7 +1457,7 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -905,7 +1509,7 @@ static ssize_t pty_write(FAR struct file *filep,
         * will block until all 'len' bytes have been written to the pipe.
         */
  
@@ -2610,7 +2676,7 @@ index 7b5d626e..be7e320d 100644
      }
  
    /* The master is closed: POSIX wants EIO after a hang-up, not EPIPE */
-@@ -1038,6 +1590,7 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -1038,6 +1642,7 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
        case TCSETS:
          {
            FAR struct termios *termiosp = (FAR struct termios *)arg;
@@ -2618,7 +2684,7 @@ index 7b5d626e..be7e320d 100644
  
            if (!termiosp)
              {
-@@ -1050,17 +1603,42 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -1050,17 +1655,42 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
             */
  
            uart_termios_setattr(&devpair->pp_slave.pd_termios, termiosp);
@@ -2662,7 +2728,7 @@ index 7b5d626e..be7e320d 100644
          }
          break;
  
-@@ -1255,6 +1833,7 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1255,6 +1885,7 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
    FAR struct pty_dev_s *dev;
    FAR struct pty_devpair_s *devpair;
    FAR struct pty_poll_s *pollp = NULL;
@@ -2670,7 +2736,7 @@ index 7b5d626e..be7e320d 100644
    int ret;
    int i;
  
-@@ -1295,6 +1874,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1295,6 +1926,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
          }
      }
  
@@ -2679,7 +2745,7 @@ index 7b5d626e..be7e320d 100644
    /* POLLIN: Data may be read without blocking.  This is also for POLLHUP,
     * which is reported even if no event is requested.
     */
-@@ -1308,6 +1889,24 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1308,6 +1941,24 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
  
    pollp->src = fds->priv;
  
@@ -2704,7 +2770,7 @@ index 7b5d626e..be7e320d 100644
    /* POLLOUT: Normal data may be written without blocking. */
  
    if ((fds->events & POLLOUT) != 0)
-@@ -1331,7 +1930,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1331,7 +1982,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
  
    if (setup)
      {
@@ -2714,7 +2780,7 @@ index 7b5d626e..be7e320d 100644
      }
  
  errout:
-@@ -1422,6 +2022,7 @@ int pty_register2(int minor, bool susv1)
+@@ -1422,6 +2074,7 @@ int pty_register2(int minor, bool susv1)
    /* Initialize semaphores & mutex */
  
    nxsem_init(&devpair->pp_slavesem, 0, 0);
@@ -2722,7 +2788,7 @@ index 7b5d626e..be7e320d 100644
    nxmutex_init(&devpair->pp_lock);
  
    /* Map CR -> NL from terminal input (master) with ICRNL of the slave, so
-@@ -1439,7 +2040,7 @@ int pty_register2(int minor, bool susv1)
+@@ -1439,7 +2092,7 @@ int pty_register2(int minor, bool susv1)
    devpair->pp_slave.pd_devpair  = devpair;
    uart_termios_init(&devpair->pp_master.pd_termios, 0, OPOST, 0);
    uart_termios_init(&devpair->pp_slave.pd_termios, ICRNL, OPOST | ONLCR,
@@ -2731,7 +2797,7 @@ index 7b5d626e..be7e320d 100644
  #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
    /* Initialize  of the task that will receive SIGINT signals. */
  
-@@ -1499,6 +2100,7 @@ errout_with_master:
+@@ -1499,6 +2152,7 @@ errout_with_master:
  errout_with_devpair:
    nxmutex_destroy(&devpair->pp_lock);
    nxsem_destroy(&devpair->pp_slavesem);

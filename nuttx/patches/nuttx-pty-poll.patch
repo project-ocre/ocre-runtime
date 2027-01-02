@@ -9,7 +9,7 @@ There is no pull request for it yet.
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
-From 52477edcd9b738e1e9a46bb3ca37658ba68ca544 Mon Sep 17 00:00:00 2001
+From 8ef6ca058a230c7e1c46d3e9e3a6944e45147525 Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
 Date: Sat, 2 Jan 2027 03:14:13 +0100
 Subject: [PATCH] drivers/pipes: leave room for all the poll waiters of a
