@@ -77,7 +77,7 @@ No test runs on real hardware. If your change depends on it, tell in the pull re
 
 ### Processors
 
-Most of the jobs run on x86-64. These tests run on 64-bit Arm, with the runners `ubuntu-24.04-arm` of GitHub. The images of two [Devcontainers](#images-of-the-devcontainers) are also built there:
+Most of the jobs run on x86-64. These tests run on 64-bit Arm, with the runners `ubuntu-24.04-arm` of GitHub. The images of the [Devcontainers](#images-of-the-devcontainers) are also built there:
 
 | Job | What it tests there |
 |-----|---------------------|
@@ -150,7 +150,7 @@ The workflows of the tests, except `docs.yml`, `packages.yml` and `oci-image.yml
 
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-linux`, for x86-64 and Arm
 - `ghcr.io/project-ocre/ocre-runtime/devcontainer-nuttx`, for x86-64 and Arm
-- `ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr`, only for x86-64
+- `ghcr.io/project-ocre/ocre-runtime/devcontainer-zephyr`, for x86-64 and Arm
 
 Each one is built from these files:
 
