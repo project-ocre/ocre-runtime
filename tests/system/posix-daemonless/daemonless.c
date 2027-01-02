@@ -32,6 +32,7 @@
 #include "../apps/shared_heap_wasm.h"
 #include "../apps/sleep_wasm.h"
 #include "../memory.h"
+#include "../../unit/common/skipped.h"
 
 #include "../../../src/programs/common/local.h"
 
@@ -534,6 +535,8 @@ void test_memory_of_the_process(void)
 	TEST_ASSERT_LESS_THAN_INT(4 * 1024, memory);
 	TEST_ASSERT_LESS_THAN_INT(2 * 1024, supervisor_memory);
 }
+#else
+SKIPPED_TEST(test_memory_of_the_process, "A sanitizer needs much more memory than the processes of Ocre")
 #endif
 
 /* Failures */
@@ -1854,6 +1857,8 @@ void test_devices_of_stopped_container(void)
 	TEST_ASSERT_EQUAL_INT(0, rename(WORKDIR "/config", WORKDIR "/containers/id/config"));
 }
 
+#else
+SKIPPED_TEST(test_devices_of_stopped_container, "The builds for other POSIX systems do not have the driver mmio")
 #endif
 
 /* The option "-w" comes first, then OCRE_WORKDIR, and then the default directory */
@@ -1918,9 +1923,7 @@ int main(void)
 	RUN_TEST(test_container_replaced_by_another_process);
 	RUN_TEST(test_long_names);
 	RUN_TEST(test_long_working_directory);
-#ifndef OCRE_TEST_SANITIZER
 	RUN_TEST(test_memory_of_the_process);
-#endif
 	RUN_TEST(test_process_crashed);
 	RUN_TEST(test_process_hangs);
 	RUN_TEST(test_shut_down_with_suspended_supervisor);
@@ -1964,9 +1967,7 @@ int main(void)
 	RUN_TEST(test_remove_too_late);
 	RUN_TEST(test_volume_lock);
 	RUN_TEST(test_login_lock);
-#ifdef __linux__
 	RUN_TEST(test_devices_of_stopped_container);
-#endif
 	RUN_TEST(test_workdir_variable);
 	return UNITY_END();
 }

@@ -36,6 +36,7 @@
 
 /* Not public: the tests of the core are here too, so that they also run on the devices */
 #include "../../src/vfs/vfs_container.h"
+#include "../unit/common/skipped.h"
 
 #include "apps/files_wasm.h"
 #include "apps/hostile_wasm.h"
@@ -1955,7 +1956,9 @@ void test_no_memory_to_start(void)
 	expect_success(container);
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
-
+#else
+SKIPPED_TEST(test_no_memory, "In this suite, only the build for Linux replaces malloc()")
+SKIPPED_TEST(test_no_memory_to_start, "In this suite, only the build for Linux replaces malloc()")
 #endif
 
 /* What a container leaves behind, after it was started many times */
@@ -2148,31 +2151,6 @@ void test_gpio_resistor(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	}
 }
-
-#ifdef __NuttX__
-/* The next container has to get the interrupt. NuttX must not believe that somebody already has it. */
-void test_gpio_failed_interrupt(void)
-{
-	const struct ocre_container_args args = {.devices = LIST("/dev/x=gpio,port=" GPIO_PORT ",pin=2,edge=both")};
-
-	for (int i = 0; i < 2; i++) {
-		pins[2].attach_fails = i == 0;
-		pins[2].enable_fails = i == 1;
-		TEST_ASSERT_NULL(create("vfs", &args));
-		TEST_ASSERT_NULL(pins[2].callback);
-
-		pins[2].attach_fails = pins[2].enable_fails = false;
-
-		struct ocre_container *container = create("vfs", &args);
-
-		TEST_ASSERT_NOT_NULL(container);
-		TEST_ASSERT_NOT_NULL(pins[2].callback);
-		TEST_ASSERT_TRUE(pins[2].enabled);
-		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
-		TEST_ASSERT_NULL(pins[2].callback);
-	}
-}
-#endif
 
 void test_gpio_input(void)
 {
@@ -2380,7 +2358,6 @@ void test_gpio_led_strip_port(void)
 	TEST_ASSERT_EQUAL_INT(0, gpio_port_clear_bits_raw(port, 0x7));
 	expect_strip(0, 0, 0);
 }
-
 #endif
 
 void test_gpio_more(void)
@@ -2453,7 +2430,52 @@ void test_end_waiting_for_button(void)
 {
 	end_waiting("read-button", "/dev/button=gpio,port=" GPIO_PORT ",pin=2,edge=rising");
 }
-#elif defined(__ZEPHYR__)
+#else
+#define NO_TEST_PINS "It needs the simulated pins of NuttX or of the simulator of Zephyr"
+
+SKIPPED_TEST(test_gpio_output, NO_TEST_PINS)
+SKIPPED_TEST(test_gpio_resistor, NO_TEST_PINS)
+SKIPPED_TEST(test_gpio_input, NO_TEST_PINS)
+SKIPPED_TEST(test_gpio_one_owner, NO_TEST_PINS)
+SKIPPED_TEST(test_gpio_name, NO_TEST_PINS)
+SKIPPED_TEST(test_gpio_more, NO_TEST_PINS)
+SKIPPED_TEST(test_end_waiting_for_button, NO_TEST_PINS)
+SKIPPED_TEST(test_documentation_button, NO_TEST_PINS)
+#endif
+
+#ifndef CONFIG_OCRE_GPIO_LED_STRIP
+SKIPPED_TEST(test_gpio_led_strip, "It needs the strip of LEDs of the simulator of Zephyr")
+SKIPPED_TEST(test_gpio_led_strip_port, "It needs the strip of LEDs of the simulator of Zephyr")
+#endif
+
+#ifdef __NuttX__
+/* The next container has to get the interrupt. NuttX must not believe that somebody already has it. */
+void test_gpio_failed_interrupt(void)
+{
+	const struct ocre_container_args args = {.devices = LIST("/dev/x=gpio,port=" GPIO_PORT ",pin=2,edge=both")};
+
+	for (int i = 0; i < 2; i++) {
+		pins[2].attach_fails = i == 0;
+		pins[2].enable_fails = i == 1;
+		TEST_ASSERT_NULL(create("vfs", &args));
+		TEST_ASSERT_NULL(pins[2].callback);
+
+		pins[2].attach_fails = pins[2].enable_fails = false;
+
+		struct ocre_container *container = create("vfs", &args);
+
+		TEST_ASSERT_NOT_NULL(container);
+		TEST_ASSERT_NOT_NULL(pins[2].callback);
+		TEST_ASSERT_TRUE(pins[2].enabled);
+		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
+		TEST_ASSERT_NULL(pins[2].callback);
+	}
+}
+#else
+SKIPPED_TEST(test_gpio_failed_interrupt, "Only the pins of this test for NuttX can have an interrupt that fails")
+#endif
+
+#if defined(__ZEPHYR__) && !defined(HAS_TEST_PINS)
 /* The registers of a device that really exists, and which Zephyr also uses */
 void test_gpio_register(void)
 {
@@ -2470,6 +2492,8 @@ void test_gpio_register(void)
 	run(LIST("gpio_register"), NULL, NULL, LIST("/dev/led=gpio,name=led0,out", "/dev/button=gpio,name=sw0", regs));
 	TEST_ASSERT_EQUAL_HEX32(3, *reg);
 }
+#else
+SKIPPED_TEST(test_gpio_register, "It needs a board with Zephyr, and not simulated pins")
 #endif
 
 #if defined(__ZEPHYR__) && !defined(CONFIG_OCRE_SHARED_HEAP)
@@ -2484,9 +2508,14 @@ void test_no_shared_heap(void)
 
 	TEST_ASSERT_NULL(create("vfs", &args));
 }
+#else
+SKIPPED_TEST(test_no_shared_heap, "This Ocre has a shared heap")
 #endif
 
-/* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. */
+#ifndef CONFIG_ARCH_POSIX
+/* Another thread changes the arguments while a function uses them. Check apps/vfs_race.c. The two threads compute at
+ * the same time, for one second.
+ */
 void test_races(void)
 {
 	char directory[] = HOST_DIRECTORY;
@@ -2513,6 +2542,9 @@ void test_races(void)
 
 	remove_directory(directory);
 }
+#else
+SKIPPED_TEST(test_races, "In the simulator of Zephyr, the clock stands still while a program computes")
+#endif
 
 /* The source is in a directory that the container can write, so it can replace it */
 void test_bind_link(void)
@@ -2548,7 +2580,6 @@ void test_bind_long_path(void)
 }
 
 #ifndef __ZEPHYR__
-/* shutdown() fails with ENOTSUP on Zephyr: its TCP cannot close only one side */
 void test_tcp_client_half_close(void)
 {
 	char echo[64];
@@ -2558,6 +2589,8 @@ void test_tcp_client_half_close(void)
 	run(LIST("tcp_half_close"), NULL, NULL, LIST(echo));
 	stop_server(listener);
 }
+#else
+SKIPPED_TEST(test_tcp_client_half_close, "The TCP of Zephyr cannot close only one side")
 #endif
 
 void test_tcp_client_name(void)
@@ -2611,7 +2644,6 @@ void test_end_waiting_to_send(void)
 }
 
 #ifndef __ZEPHYR__
-/* Zephyr has no files for devices, and no pseudo terminals */
 void test_bind_device(void)
 {
 	char terminal[128];
@@ -2723,6 +2755,9 @@ void test_full_terminal(void)
 	TEST_ASSERT_EQUAL_INT(EIO, errno);
 	close(slave);
 }
+#else
+SKIPPED_TEST(test_bind_device, "Zephyr has no files for devices, and no pseudo terminals")
+SKIPPED_TEST(test_full_terminal, "Zephyr has no pseudo terminals")
 #endif
 
 #ifdef CONFIG_OCRE_VFS_MMIO
@@ -2781,6 +2816,9 @@ void test_mmio_one_owner(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, other, NULL));
 	}
 }
+#else
+SKIPPED_TEST(test_mmio, "On Linux, this driver uses /dev/mem, and not the memory of the test")
+SKIPPED_TEST(test_mmio_one_owner, "On Linux, this driver uses /dev/mem, and not the memory of the test")
 #endif
 
 int main(void)
@@ -2845,58 +2883,37 @@ int main(void)
 	RUN_TEST(test_start_function_opens_socket);
 	RUN_TEST(test_random_calls);
 	RUN_TEST(test_nothing_is_lost);
-#ifdef OCRE_TEST_FAIL_ALLOC
 	RUN_TEST(test_no_memory);
 	RUN_TEST(test_no_memory_to_start);
-#endif
 	RUN_TEST(test_usual_files);
 	RUN_TEST(test_hostile);
 	RUN_TEST(test_hostile_with_filesystem);
 	RUN_TEST(test_posix_timers);
 	RUN_TEST(test_threads);
 	RUN_TEST(test_start_function_of_thread);
-#ifdef HAS_TEST_PINS
 	RUN_TEST(test_gpio_output);
 	RUN_TEST(test_gpio_resistor);
-#ifdef __NuttX__
-	RUN_TEST(test_gpio_failed_interrupt);
-#endif
 	RUN_TEST(test_gpio_input);
 	RUN_TEST(test_gpio_one_owner);
 	RUN_TEST(test_gpio_name);
-#ifdef CONFIG_OCRE_GPIO_LED_STRIP
 	RUN_TEST(test_gpio_led_strip);
 	RUN_TEST(test_gpio_led_strip_port);
-#endif
 	RUN_TEST(test_gpio_more);
 	RUN_TEST(test_end_waiting_for_button);
 	RUN_TEST(test_documentation_button);
-#elif defined(__ZEPHYR__)
+	RUN_TEST(test_gpio_failed_interrupt);
 	RUN_TEST(test_gpio_register);
-#endif
-#if defined(__ZEPHYR__) && !defined(CONFIG_OCRE_SHARED_HEAP)
 	RUN_TEST(test_no_shared_heap);
-#endif
-#ifndef CONFIG_ARCH_POSIX
-	/* The two threads of vfs_race.c compute at the same time, for one second. In the simulator of Zephyr, the clock
-	 * stands still while a program computes.
-	 */
-
 	RUN_TEST(test_races);
-#endif
 	RUN_TEST(test_bind_link);
 	RUN_TEST(test_bind_long_path);
 	RUN_TEST(test_tcp_client_name);
 	RUN_TEST(test_end_waiting_to_connect);
 	RUN_TEST(test_end_waiting_to_send);
-#ifndef __ZEPHYR__
 	RUN_TEST(test_bind_device);
 	RUN_TEST(test_full_terminal);
 	RUN_TEST(test_tcp_client_half_close);
-#endif
-#ifdef CONFIG_OCRE_VFS_MMIO
 	RUN_TEST(test_mmio);
 	RUN_TEST(test_mmio_one_owner);
-#endif
 	return UNITY_END();
 }

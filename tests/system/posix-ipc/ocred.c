@@ -43,6 +43,7 @@
 #include "../apps/sleep_wasm.h"
 #include "../list_containers.h"
 #include "../memory.h"
+#include "../../unit/common/skipped.h"
 
 /* Tests for the daemon and the client command line, that do not make sense for the Ocre Library */
 
@@ -1619,6 +1620,9 @@ void test_memory_of_containers(void)
 	TEST_ASSERT_LESS_THAN_INT(count * 4 * 1024, memory);
 	TEST_ASSERT_LESS_THAN_INT(count * 4 * 1024, supervisor_memory);
 }
+#else
+SKIPPED_TEST(test_memory_without_containers, "A sanitizer needs much more memory than the processes of Ocre")
+SKIPPED_TEST(test_memory_of_containers, "A sanitizer needs much more memory than the processes of Ocre")
 #endif
 
 /* Arguments and standard streams */
@@ -3595,10 +3599,8 @@ int main(void)
 	RUN_TEST(test_remove_from_another_context);
 	RUN_TEST(test_container_replaced_by_another_client);
 	RUN_TEST(test_no_leaked_fds);
-#ifndef OCRE_TEST_SANITIZER
 	RUN_TEST(test_memory_without_containers);
 	RUN_TEST(test_memory_of_containers);
-#endif
 	RUN_TEST(test_arguments);
 	RUN_TEST(test_large_arguments);
 	RUN_TEST(test_too_large_arguments);

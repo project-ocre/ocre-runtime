@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#ifndef __ZEPHYR__
+#define _GNU_SOURCE
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +29,7 @@
 #include "apps/cli_wasm.h"
 #include "apps/environ_wasm.h"
 #include "apps/image.h"
+#include "../unit/common/skipped.h"
 
 #define ARG_TEST_STRING "Zirigdum!"
 
@@ -509,7 +514,8 @@ void test_ocre_container_restart_policy(void)
 	close_pair(stdout_pair);
 }
 
-#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+/* The library for Linux has no logs, but the daemon and the daemonless program have them */
+#if defined(CONFIG_OCRE_CONTAINER_LOG_IN_RAM) || defined(OCRE_TEST_CLIENT)
 /* Get what the container wrote to one of its streams */
 static void get_logs(struct ocre_container *container, bool follow, int stream, char *output, size_t size)
 {
@@ -574,6 +580,7 @@ void test_ocre_container_logs(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
 
+#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 void test_ocre_container_logs_full(void)
 {
 	char output[1024];
@@ -598,6 +605,9 @@ void test_ocre_container_logs_full(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 }
+#else
+SKIPPED_TEST(test_ocre_container_logs_full, "On Linux, a log has 1 MB. The unit test output fills one.")
+#endif
 
 void test_ocre_container_logs_explicit_output(void)
 {
@@ -667,6 +677,7 @@ static void wait_until_running(struct ocre_container *container)
 	TEST_ASSERT_EQUAL(OCRE_CONTAINER_STATUS_RUNNING, ocre_container_get_status(container));
 }
 
+#ifndef OCRE_TEST_DAEMONLESS
 /* Somebody does not want to wait for the container anymore, and it goes on */
 void test_ocre_container_cancel(void)
 {
@@ -712,6 +723,9 @@ void test_ocre_container_cancel(void)
 	TEST_ASSERT_EQUAL_INT(0, close(input[1]));
 	close_pair(cancel);
 }
+#else
+SKIPPED_TEST(test_ocre_container_cancel, "In daemonless, a signal ends the program that waits, and nothing else")
+#endif
 
 struct attach_arguments {
 	struct ocre_container *container;
@@ -755,6 +769,43 @@ static void open_terminal(int ends[2])
 #endif
 }
 
+static pthread_t start_attach(struct attach_arguments *arguments)
+{
+	pthread_t user;
+
+	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, arguments));
+
+#ifdef OCRE_TEST_CLIENT
+	/* Before the client has changed the terminal, Linux does not send keys such as Ctrl-D to it */
+
+	struct termios settings;
+
+	do {
+		usleep(1000);
+		TEST_ASSERT_EQUAL_INT(0, tcgetattr(arguments->fd, &settings));
+	} while (settings.c_lflag & ICANON);
+#endif
+
+	return user;
+}
+
+/* On Linux, the echo comes from a pseudo terminal, which also sends a carriage return */
+static void expect_lines(int fd, const char *expected)
+{
+	char output[64];
+	size_t len = 0;
+
+	TEST_ASSERT_LESS_THAN_size_t(sizeof(output), strlen(expected));
+
+	while (len < strlen(expected)) {
+		read_exactly(fd, output + len, 1);
+		len += output[len] != '\r';
+	}
+
+	output[len] = '\0';
+	TEST_ASSERT_EQUAL_STRING(expected, output);
+}
+
 void test_ocre_container_attach(void)
 {
 	/* What the user types, and what the container writes */
@@ -763,7 +814,6 @@ void test_ocre_container_attach(void)
 	const struct ocre_container_args args = {.interactive = true};
 	char output[256];
 	int terminal[2];
-	pthread_t user;
 
 	open_terminal(terminal);
 
@@ -772,12 +822,10 @@ void test_ocre_container_attach(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	struct attach_arguments arguments = {.container = container, .fd = terminal[1], .result = -1};
-	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, &arguments));
+	pthread_t user = start_attach(&arguments);
 
 	TEST_ASSERT_EQUAL_INT(6, write(terminal[0], "hello\r", 6));
-	memset(output, 0, sizeof(output));
-	read_exactly(terminal[0], output, strlen(expected));
-	TEST_ASSERT_EQUAL_STRING(expected, output);
+	expect_lines(terminal[0], expected);
 
 	/* The user leaves with Ctrl-X and d. The container continues to run. */
 
@@ -797,7 +845,7 @@ void test_ocre_container_attach(void)
 
 	int status = -1;
 
-	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, &arguments));
+	user = start_attach(&arguments);
 	TEST_ASSERT_EQUAL_INT(1, write(terminal[0], "\004", 1));
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(user, NULL));
 	TEST_ASSERT_EQUAL_INT(0, arguments.result);
@@ -807,17 +855,24 @@ void test_ocre_container_attach(void)
 	/* The end was only for this run */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
-	TEST_ASSERT_EQUAL_INT(0, pthread_create(&user, NULL, attach, &arguments));
+	user = start_attach(&arguments);
 	TEST_ASSERT_EQUAL_INT(7, write(terminal[0], "hello\r\004", 7));
-	memset(output, 0, sizeof(output));
-	read_exactly(terminal[0], output, strlen(expected));
-	TEST_ASSERT_EQUAL_STRING(expected, output);
+	expect_lines(terminal[0], expected);
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(user, NULL));
 	TEST_ASSERT_EQUAL_INT(0, arguments.result);
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
 	close_pair(terminal);
 }
+#else
+#define NO_LOGS "The library for Linux has no logs, and writes to the files of its caller"
+
+SKIPPED_TEST(test_ocre_container_logs, NO_LOGS)
+SKIPPED_TEST(test_ocre_container_logs_full, NO_LOGS)
+SKIPPED_TEST(test_ocre_container_logs_explicit_output, NO_LOGS)
+SKIPPED_TEST(test_ocre_container_foreground, NO_LOGS)
+SKIPPED_TEST(test_ocre_container_cancel, NO_LOGS)
+SKIPPED_TEST(test_ocre_container_attach, NO_LOGS)
 #endif
 
 int main(void)
@@ -833,13 +888,11 @@ int main(void)
 	RUN_TEST(test_ocre_container_invalid_image);
 	RUN_TEST(test_ocre_container_detached_input);
 	RUN_TEST(test_ocre_container_restart_policy);
-#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
 	RUN_TEST(test_ocre_container_logs);
 	RUN_TEST(test_ocre_container_logs_full);
 	RUN_TEST(test_ocre_container_logs_explicit_output);
 	RUN_TEST(test_ocre_container_foreground);
 	RUN_TEST(test_ocre_container_cancel);
 	RUN_TEST(test_ocre_container_attach);
-#endif
 	return UNITY_END();
 }

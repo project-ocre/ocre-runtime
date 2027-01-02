@@ -6,21 +6,27 @@
 
 # Build and run some of the system tests, on native_sim or QEMU. Run it from the workspace of west.
 #
-# Usage: run_suites.sh BOARD SUITE...
+# Usage: run_suites.sh BOARD [SUITE...]
 #
-# A suite is the name of a directory next to this script. If one fails, the others still run. After each suite, it shows
-# the results so far, so the last lines have all of them, and they are there too if somebody stops it. With
-# OCRE_TEST_COVERAGE=1, which is only for native_sim, the tests also write which lines they execute. Check
-# tests/coverage/report.sh.
+# A suite is the name of a directory next to this script. Without suites, it runs all of them. If one fails, the others
+# still run. After each suite, it shows the results so far, so the last lines have all of them, and they are there too if
+# somebody stops it. With OCRE_TEST_COVERAGE=1, which is only for native_sim, the tests also write which lines they
+# execute. Check tests/coverage/report.sh.
 
-if [ $# -lt 2 ]; then
-    echo "Usage: $0 BOARD SUITE..."
+if [ $# -lt 1 ]; then
+    echo "Usage: $0 BOARD [SUITE...]"
     exit 2
 fi
 
 DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 BOARD="$1"
 shift
+
+if [ $# -eq 0 ]; then
+    SUITES=$("$DIRECTORY/../suites.py" list zephyr) || exit 1
+    # shellcheck disable=SC2086 # these are several arguments
+    set -- $SUITES
+fi
 
 RESULTS=""
 STATUS=0

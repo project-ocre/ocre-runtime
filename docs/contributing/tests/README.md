@@ -182,7 +182,16 @@ CI runs all of this for each pull request, except for the tests on real hardware
 - For the behavior of one function, or for errors that are hard to cause, add a [unit test](UnitTests.md#adding-a-test).
 - For the API of the library, add a case to `lib.c`, `ocre.c`, `context.c`, `container.c` or `input_output.c` in `tests/system`. The same file is used on Linux, NuttX and Zephyr, and the last three also with the daemon and daemonless. For the virtual files, the file is `vfs.c`, also on all three.
 - For a command, or for what the user sees, add a case to the [end-to-end tests](EndToEndTests.md#add-a-case), in `tests/system/cli/test_cli.py`. It runs for the daemon, for daemonless, and for the firmware with NuttX and with Zephyr. Every documented command and option needs one, or this test fails.
+- For a new file with tests of the API, [add it on all the systems](SystemTests.md#add-a-test-program).
 - For something specific to the daemon, add a case to `tests/system/posix-ipc/ocred.c`. For daemonless, the file is `tests/system/posix-daemonless/daemonless.c`.
+
+**A new test runs on Linux, NuttX and Zephyr.** For all three kinds, each exception is in one list, with its reason, and CI fails if one is missing or not right anymore:
+
+| Tests | The list |
+|-------|----------|
+| Unit | [`tests/unit/unit_tests.py`](UnitTests.md#exceptions) |
+| System | [`tests/system/suites.py`](SystemTests.md#where-each-test-program-runs) |
+| End-to-end | [`tests/system/cli/skips.py`](EndToEndTests.md#skipped-tests) |
 
 The tests use [Unity](https://github.com/ThrowTheSwitch/Unity). A new case is a function, and a line with `RUN_TEST()` in the `main()` of the same file.
 

@@ -19,6 +19,7 @@
 #include <ocre/ocre.h>
 
 #include "../signatures/signatures.h"
+#include "../unit/common/skipped.h"
 
 void setUp(void)
 {
@@ -255,7 +256,6 @@ static void fake_teardown(void)
 	TEST_ASSERT_EQUAL_INT(0, rc);
 }
 
-/* Zephyr has no pthread_kill(), and its sigaction() fails with ENOSYS. So nothing can interrupt the wait there. */
 #ifndef __ZEPHYR__
 
 static void fake_signal_handler(int sig)
@@ -282,7 +282,10 @@ void test_ocre_container_start_interrupted(void)
 	fake_teardown();
 }
 
-#endif /* __ZEPHYR__ */
+#else
+/* It has no pthread_kill(), and its sigaction() fails with ENOSYS */
+SKIPPED_TEST(test_ocre_container_start_interrupted, "Zephyr has no signals, so nothing can interrupt the wait")
+#endif
 
 static void *fake_wait(void *arg)
 {
@@ -506,9 +509,7 @@ int main(void)
 	RUN_TEST(test_ocre_initialize_vtable_init_err);
 	RUN_TEST(test_ocre_initialize_duplicate);
 	RUN_TEST(test_ocre_initialize_init_called);
-#ifndef __ZEPHYR__
 	RUN_TEST(test_ocre_container_start_interrupted);
-#endif
 	RUN_TEST(test_ocre_container_wait_restarted);
 	RUN_TEST(test_runtime_engine_defaults);
 	RUN_TEST(test_ocre_container_wait_paused);

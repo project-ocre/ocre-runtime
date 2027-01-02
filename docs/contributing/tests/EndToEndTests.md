@@ -275,7 +275,7 @@ Some reasons depend on your computer or your board, for example if there is no W
 
 Add a function to one of the classes in `test_cli.py`. `self.ok()` runs a command that has to succeed, and `self.fails()` one that has to fail. After `first.run()`, `first.status` is the exit status of the command. After each case, the containers and volumes are removed.
 
-If only some targets have a feature, add an attribute to `targets.py`, `@needs("...")` before the function, and the reason to `skips.py`. Use `needs()` for all of this, and not `skipTest()`.
+It runs for all the targets: Linux with and without the daemon, NuttX, Zephyr, and the remote control. If only some targets have a feature, add an attribute to `targets.py`, `@needs("...")` before the function, and the reason to `skips.py`. Use `needs()` for all of this, and not `skipTest()`.
 
 The test uses everything that the page of [the `ocre` command](../../using/cli/ocre.md) documents for the target. When all the cases have passed, it reads this page, and compares it with the commands that the cases have typed. It fails in these cases:
 

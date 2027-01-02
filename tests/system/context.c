@@ -17,6 +17,7 @@
 #include "apps/image.h"
 #include "apps/sleep_wasm.h"
 #include "list_containers.h"
+#include "../unit/common/skipped.h"
 
 struct ocre_context *context;
 
@@ -124,6 +125,8 @@ void test_ocre_context_keep_containers(void)
 	reopen();
 	TEST_ASSERT_EQUAL_INT(2, ocre_context_get_container_count(context));
 }
+#else
+SKIPPED_TEST(test_ocre_context_keep_containers, "It needs CONFIG_OCRE_KEEP_CONTAINERS. Check keep_containers.c.")
 #endif
 
 void test_ocre_context_initialized(void)
@@ -1034,8 +1037,6 @@ int main(void)
 	RUN_TEST(test_ocre_context_auto_remove_while_waiting);
 	RUN_TEST(test_ocre_context_restart_policy_refused);
 	RUN_TEST(test_ocre_context_stress);
-#ifdef CONFIG_OCRE_KEEP_CONTAINERS
 	RUN_TEST(test_ocre_context_keep_containers);
-#endif
 	return UNITY_END();
 }
