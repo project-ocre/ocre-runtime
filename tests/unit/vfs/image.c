@@ -79,10 +79,12 @@ static const struct ocre_vfs_image image = {.find = find, .list = list};
 
 void setUp(void)
 {
+	/* First, because tearDown() also runs if the directory cannot be created */
+
+	vfs = NULL;
 	tmp_dir_create();
 	tmp_write("layer", "...index...", 11);
 	snprintf(layer, sizeof(layer), "%s", tmp_path("layer"));
-	vfs = NULL;
 }
 
 void tearDown(void)

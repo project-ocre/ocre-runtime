@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -16,6 +17,8 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#include <unity.h>
 
 #include <ocre/platform/memory.h>
 
@@ -34,6 +37,7 @@
 #define REQUEST_SIZE 8192
 
 static int listener;
+static bool running;
 static bool stopping;
 static int last_connection;
 static int port;
@@ -44,11 +48,20 @@ static char last_request[1024];
 static char *(*request_handler)(void *arg, const char *request, size_t *size);
 static void *handler_arg;
 
+/* This only ends the test, and not all the other ones of a board */
 static void check(bool condition, const char *what)
 {
 	if (!condition) {
+		const int error = errno;
+
+		if (listener >= 0) {
+			close(listener);
+			listener = -1;
+		}
+
+		errno = error;
 		perror(what);
-		abort();
+		TEST_FAIL_MESSAGE(what);
 	}
 }
 
@@ -208,6 +221,7 @@ int http_server_start(const void *data, size_t size)
 	check(!getsockname(listener, (struct sockaddr *)&address, &len), "getsockname");
 	port = ntohs(address.sin_port);
 	check(!pthread_create(&thread, NULL, server_thread, NULL), "pthread_create");
+	running = true;
 
 	return port;
 }
@@ -240,6 +254,12 @@ static int connect_last_client(void)
 
 void http_server_stop(void)
 {
+	if (!running) {
+		return;
+	}
+
+	running = false;
+
 	/* Not every system ends accept() after a shutdown(), so this is the last client */
 
 	__atomic_store_n(&stopping, true, __ATOMIC_SEQ_CST);

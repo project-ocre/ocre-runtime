@@ -29,7 +29,7 @@
  * @param data What to serve. It must be valid until the server is stopped.
  * @param size Size of the data
  *
- * @return The port. Aborts on failure.
+ * @return The port. On failure, the test fails.
  */
 int http_server_start(const void *data, size_t size);
 
@@ -45,7 +45,11 @@ int http_server_start(const void *data, size_t size);
  */
 void http_server_set_handler(char *(*handler)(void *arg, const char *request, size_t *size), void *arg);
 
-/** @brief Stop the server, and forget the handler */
+/**
+ * @brief Stop the server, and forget the handler
+ *
+ * Without a server, this does nothing: tearDown() also runs if setUp() has failed before it started the server.
+ */
 void http_server_stop(void);
 
 /** @brief Get the first line of the last request */
