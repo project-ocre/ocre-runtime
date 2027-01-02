@@ -26,7 +26,7 @@ Use the [tools for NuttX](../../Nuttx.md#tools). From the root of the repository
 src/samples/firmware/nuttx/build.sh -i hello-world pimoroni-pico-plus-2-w
 ```
 
-The result is in `build/firmware`. The firmware needs about 1160 KB of flash, without the images and without trusted certificates. About 150 KB of this are for [https](../../application/NuttxConfiguration.md#downloads-with-https), and about 180 KB for [SSH](../../application/NuttxConfiguration.md#ssh).
+The result is in `build/firmware`. The firmware needs about 1160 KB of flash, without the images and without trusted certificates. About 150 KB of this are for [https](../../application/NuttxConfiguration.md#downloads-with-https), and about 175 KB for [SSH](../../application/NuttxConfiguration.md#ssh).
 
 The [mini](../../samples/mini.md#nuttx) and [demo](../../samples/demo.md#nuttx) samples are built in the same way, each with its own script, such as `src/samples/mini/nuttx/build.sh pimoroni-pico-plus-2-w`. They were only built for this board, not run on it.
 

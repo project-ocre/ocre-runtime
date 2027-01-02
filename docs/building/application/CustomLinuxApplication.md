@@ -93,7 +93,7 @@ If this works, the Ocre Library can be built together with your application. The
 Replace `main.c` with the [example of the Ocre Library](OcreLibrary.md#a-first-container), which is explained there. Use another working directory, so that it does not depend on where you start the application:
 
 ```c
-	struct ocre_context *ocre = ocre_create_context("/tmp/ocre", NULL);
+	struct ocre_context *ocre = ocre_create_context("/tmp/ocre", &error);
 ```
 
 Build again, by running `make` in the build directory.

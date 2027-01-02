@@ -35,6 +35,9 @@ CONFIG_RR_INTERVAL=10
 
 # The files of an image have names of 71 characters. The default is only 32
 CONFIG_NAME_MAX=128
+
+# The texts of the errors. Without it, a message has "Unknown error 2" and not "No such file or directory"
+CONFIG_LIBC_STRERROR=y
 ```
 
 Also mount a file system for the [storage](#storage). Then enable the features that your containers need.
@@ -103,7 +106,7 @@ These are its own options:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of `ocred` the containers [start again](../../using/modes/monolithic.md#after-a-restart) |
+| `CONFIG_OCRE_START_DELAY` | 5 | How many seconds after the start of `ocred` the containers [start again](../../using/modes/monolithic.md#after-a-restart). With 0, there is no time to remove a container that resets the device. Only with `CONFIG_OCRE_KEEP_CONTAINERS` |
 | `CONFIG_OCRE_MAX_COMMANDS` | 8 | How many `ocre` commands can run at the same time, from 2 to 64 |
 | `CONFIG_SYSTEM_OCRE_HEAPSIZE` | 16384, or 1114112 in the simulator | Memory of the `ocre` command, in bytes, in addition to its stack. If a command needs more, it fails with a message: with the default, this is `ocre images` with more than about 50 images |
 | `CONFIG_OCRE_SOCKET_PATH` | `/var/run/ocre.sock` | The local socket of `ocred` |
@@ -162,6 +165,9 @@ CONFIG_CODECS_BASE64=y
 
 # For scp
 CONFIG_PIPES=y
+
+# SSH does not need DES, whose license wants an acknowledgement in the advertising of your product
+# CONFIG_CRYPTO_SW_DES is not set
 ```
 
 With `CONFIG_PSEUDOTERM_RXBUFSIZE`, so many characters can wait if the user types and nobody reads them. If it is full, also Ctrl-C has to wait. The default is 256, and Linux has 4095.
@@ -174,7 +180,7 @@ This has a cost, which was measured with our firmware:
 
 | | Pico Plus 2 W | ESP32-S3 |
 |---|---|---|
-| Flash | About 180 KB | About 180 KB |
+| Flash | About 175 KB | About 175 KB |
 | Static RAM | About 4 KB | About 4 KB |
 | Heap, with one user connected | About 134 KB | About 127 KB of the external RAM, and 7.4 KB of the internal one |
 
@@ -204,7 +210,16 @@ CONFIG_NET_UDP=y
 CONFIG_OCRE_NETWORKING=y
 ```
 
-It enables what the containers need, also to be a server: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`. The last one uses the buffers of `CONFIG_IOB_NBUFFERS`, and the tests have 128 of them. The virtual files for the network use `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`, which they enable. For names, NuttX needs `CONFIG_NETDB_DNSCLIENT`. For UDP in the virtual files, set `CONFIG_NET_UDP_NPOLLWAITERS=2`, because a container and Ocre wait for the same socket. The default is 1, and then `CONFIG_OCRE_VFS_NET_UDP` is not possible. For the same reason, set `CONFIG_NET_USRSOCK_NPOLLWAITERS=2` if your device uses `CONFIG_NET_USRSOCK`, as the simulator does. With 1, a server in a container works, but it never waits, and uses all the time of the processor. With `CONFIG_NET_LOOPBACK`, a container can use the server of another one in the same device, with the address `127.0.0.1`. Our firmware has it.
+Also set these options, if you need what they are for:
+
+| Option | When you need it |
+|--------|------------------|
+| `CONFIG_NETDB_DNSCLIENT=y` | For names, such as `ghcr.io` |
+| `CONFIG_NET_UDP_NPOLLWAITERS=2` | For UDP in the virtual files, because a container and Ocre wait for the same socket. The default is 1, and then `CONFIG_OCRE_VFS_NET_UDP` is not possible |
+| `CONFIG_NET_USRSOCK_NPOLLWAITERS=2` | If your device uses `CONFIG_NET_USRSOCK`, as the simulator does. With 1, a server in a container works, but it never waits, and uses all the time of the processor |
+| `CONFIG_NET_LOOPBACK=y` | If a container uses the server of another one in the same device, with the address `127.0.0.1` |
+
+Ocre enables the other options that it needs: `CONFIG_NET_SOLINGER` and `CONFIG_NET_TCP_WRITE_BUFFERS`, and for the virtual files `CONFIG_NET_TCPBACKLOG`, `CONFIG_NET_TCP_KEEPALIVE` and `CONFIG_NET_BINDTODEVICE`. The data that waits to be sent uses the buffers of `CONFIG_IOB_NBUFFERS`. Our tests have 128 of them.
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The user or the application has to do it, for example with `ifup` and `renew` in the shell. Ocre does not wait for the network either.
 
@@ -467,6 +482,7 @@ In our `firmware` sample, [other options](../boards/AddNuttxBoard.md#storage) mo
 | `Not enough memory to run the command` | There is no memory for the stack of its thread in `ocred`, `CONFIG_OCRE_COMMAND_STACK_SIZE` |
 | `Failed to create the thread of the container, probably there is not enough memory: ...` | There is no memory for its stack |
 | `Failed to connect to '...': No route to host`, but it works the second time | The other device answers too late. Set the options for [Wi-Fi](#networking) |
+| `The program has ... KB, and no free block of memory is large enough` | The program does not fit in the [memory](#memory) |
 | `Failed to instantiate module` | Not enough memory for the container, or a directory of a mount does not exist anymore |
 | `'...' needs the virtual files, which are not enabled. ...` | Enable [`CONFIG_OCRE_VFS`](../../using/vfs/README.md#nuttx). It is also needed for a mount of a file, or with `:ro` |
 | The container cannot open files or connect | The option of the capability is not enabled, or a [limit](#limits) was reached |

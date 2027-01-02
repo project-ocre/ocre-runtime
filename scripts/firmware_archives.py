@@ -29,7 +29,7 @@ REPOSITORY = "https://github.com/project-ocre/ocre-runtime"
 Firmware = collections.namedtuple(
     "Firmware", "system board title page files instructions network", defaults=(True,))
 
-ESPTOOL = "Connect the USB connector with the name UART, and use esptool (pip install esptool):"
+ESPTOOL = "Connect the USB connector with the name UART, and use esptool (pip install esptool, in a virtual environment):"
 BOOT = """1. Hold the BOOT button while you connect the board to the computer. It appears as a USB disk.
 2. Copy {file} to it.
 

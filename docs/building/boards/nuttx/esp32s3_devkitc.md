@@ -45,9 +45,12 @@ The [mini](../../samples/mini.md#nuttx) and [demo](../../samples/demo.md#nuttx) 
 Connect the USB connector of the board with the name `UART` to your computer, and use [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/):
 
 ```sh
-pip install esptool
-esptool --chip esp32s3 --baud 921600 write-flash 0x0 build/firmware/nuttx.bin
+python3 -m venv ~/esptool-venv
+~/esptool-venv/bin/pip install esptool
+~/esptool-venv/bin/esptool --chip esp32s3 --baud 921600 write-flash 0x0 build/firmware/nuttx.bin
 ```
+
+Its own virtual environment is necessary because Ubuntu and Debian do not let `pip` change the Python packages of the system.
 
 This only writes the firmware. The images, volumes and containers in `/data` stay. The first time, NuttX formats this part of the flash.
 

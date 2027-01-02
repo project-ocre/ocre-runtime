@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 # custom-runtime
 
-This sample runs containers that are not WebAssembly. It has a complete [runtime engine](../application/CustomRuntime.md) of its own, in a little more than 200 lines. Read it, in `src/samples/custom-runtime`, if you want to add another engine to your application. It is only for Linux.
+This sample runs containers that are not WebAssembly. It has a complete [runtime engine](../application/CustomRuntime.md) of its own, in about 250 lines. Read it, in `src/samples/custom-runtime`, if you want to add another engine to your application. It is only for Linux.
 
 Its programs are text files with one command per line, and each one is in an [image](../application/CustomRuntime.md#the-image):
 

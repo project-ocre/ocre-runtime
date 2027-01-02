@@ -17,7 +17,7 @@ It only works in your own application, with the [Ocre Library](OcreLibrary.md). 
 
 ## The sample
 
-The [custom-runtime](../samples/custom-runtime.md) sample is a complete runtime engine, in a little more than 200 lines. This page explains what it does, and uses parts of it as examples.
+The [custom-runtime](../samples/custom-runtime.md) sample is a complete runtime engine, in about 250 lines. This page explains what it does, and uses parts of it as examples.
 
 ## Register and select it
 
@@ -73,7 +73,7 @@ With `wasip1/wasm`, the engine runs every module for WASI preview 1. If there ar
 
 ## The image
 
-The program is in an [OCI image](../../containers/ImageFormat.md), as for the built-in engine. It does not have to be WebAssembly, so give it a platform of your own, and the name of the engine. `ocre-image` only takes WebAssembly, so use a [Containerfile](../../containers/BuildingImages.md#with-a-containerfile). This is the one for a script of the sample:
+The program is in an [OCI image](../../containers/ImageFormat.md), as for the built-in engine. It does not have to be WebAssembly, so give it a platform of your own, and the name of the engine. `ocre-image` only takes WebAssembly, so use a [Containerfile](../../containers/BuildingImages.md#with-a-containerfile). This is an example for one script. The [sample](../samples/custom-runtime.md#change-it) has one for all its scripts:
 
 ```dockerfile
 FROM scratch

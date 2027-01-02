@@ -121,7 +121,7 @@ If the board needs something that is not in NuttX, such as the firmware of its W
 
 The LED and the button of the board are pins with the names `led0` and `sw0`, as with Zephyr. `src/samples/firmware/nuttx/app/pins.c` registers them. The button works if the board supports `CONFIG_ARCH_IRQBUTTONS`, and a LED of the type WS2812 with `CONFIG_WS2812`. For another LED, add its code there. Without a LED and a button, the two pins are only connected to each other, as in the simulator.
 
-If you have your own application, you can add Ocre to it, see [Custom NuttX Application](../application/CustomNuttxApplication.md) for more information.
+If you have your own application, you can add Ocre to it, see [NuttX application](../application/CustomNuttxApplication.md) for more information.
 
 ## Documentation
 
