@@ -22,7 +22,7 @@ include (wamr.cmake)
 if(CONFIG_OCRE_DOWNLOAD_HTTPS AND CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN LESS 16384)
     message(WARNING "A download with https fails if the server sends more than "
         "${CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN} bytes at once. Most servers do, so set "
-        "CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384.")
+        "CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384, unless you control the server.")
 endif()
 
 if(CONFIG_OCRE_DOWNLOAD_HTTPS AND CONFIG_MBEDTLS_PSA_STATIC_KEY_SLOTS)
