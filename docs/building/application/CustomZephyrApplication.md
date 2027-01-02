@@ -48,6 +48,14 @@ target_link_libraries(app
 
 The configuration of your application needs at least `CONFIG_OCRE=y`, larger stacks, and a storage partition for the images. [Configuration for Zephyr](ZephyrConfiguration.md) has the options to start from, and what each feature needs.
 
+With `EXTRA_ZEPHYR_MODULES`, some defaults of Ocre for the crypto library do not count, because Zephyr reads the ones of `mbedtls` first. The build warns about it. So also set these options:
+
+| Feature | Options |
+|---------|---------|
+| [Downloads with https](ZephyrConfiguration.md#downloads-with-https) | `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384`. Otherwise, a download fails if the server sends more than 1500 bytes at once |
+| | `CONFIG_MBEDTLS_PSA_STATIC_KEY_SLOTS=n`. Otherwise, the firmware always reserves RAM for the keys, for example 38 KB |
+| The [remote control](../../using/RemoteControl.md#nuttx-and-zephyr) | `CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=24` for the 2 clients of the default, and 5 more for each other one |
+
 Then build your application as usual.
 
 ## Use Ocre from your application
