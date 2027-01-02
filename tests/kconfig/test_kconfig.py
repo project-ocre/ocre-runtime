@@ -49,7 +49,6 @@ ONLY = {
         "OCRE_GPIO_LED_STRIP": "Only Zephyr has this driver",
         "OCRE_GPIO_LED_STRIP_INIT_PRIORITY": "Only Zephyr has this driver",
         "OCRE_MERGE_HEX": "Only Zephyr puts the storage partition into the firmware",
-        "OCRE_REMOTE_TLS": "Not for the user. On NuttX, each option has the complete condition",
         "OCRE_SHELL": "On NuttX, this is SYSTEM_OCRE_CLI",
         "OCRE_SIGNATURES": "Not for the user. It enables what both types of signatures need in Zephyr",
         "OCRE_STORAGE_PARTITION": "Only Zephyr puts the storage partition into the firmware",
@@ -71,8 +70,6 @@ DIFFERENT = {
     "OCRE_MAX_COMMANDS": {"default": "On Zephyr, files and entries of poll() are reserved for each command in the build",
                           "range": "On Zephyr, files and entries of poll() are reserved for each command in the build"},
     "OCRE_REMOTE_KEY_FILE": {"default": "The usual directory of the file system"},
-    "OCRE_SIGNATURE_P384": {"default": "The same condition, but Zephyr has OCRE_REMOTE_TLS for a part of it"},
-    "OCRE_SIGNATURE_P521": {"default": "The same condition, but Zephyr has OCRE_REMOTE_TLS for a part of it"},
     "OCRE_VFS_MMIO_END": {"default": "The same processors, with the names of each system"},
     "OCRE_VFS_MMIO_START": {"default": "The same processors, with the names of each system"},
 }

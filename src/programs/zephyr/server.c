@@ -27,7 +27,7 @@ BUILD_ASSERT(CONFIG_ZVFS_POLL_MAX >= 2 + CONFIG_OCRE_MAX_COMMANDS,
 
 /* The generator of native_sim always gives the same numbers, as for the downloads with https */
 
-#if defined(CONFIG_OCRE_REMOTE_TLS) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM) &&                                        \
+#if defined(CONFIG_OCRE_REMOTE) && !defined(CONFIG_OCRE_TLS_TEST_RANDOM) &&                                            \
 	(!defined(CONFIG_CSPRNG_ENABLED) || defined(CONFIG_TEST_CSPRNG_GENERATOR) ||                                   \
 	 defined(CONFIG_FAKE_ENTROPY_NATIVE_SIM))
 #error "CONFIG_OCRE_REMOTE needs a source of random numbers in the hardware (zephyr,entropy in the devicetree)"

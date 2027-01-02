@@ -43,9 +43,7 @@ struct client {
 	struct ocre_bridge_ops ops;
 	char address[INET6_ADDRSTRLEN];
 	bool closing; /* It gets no other answer after the current one */
-#ifndef CONFIG_OCRE_REMOTE_WITHOUT_KEY
 	struct ocre_platform_tls_key key;
-#endif
 };
 
 /* On NuttX, these keep their values after the program ends, so they are initialized each time that it starts */
@@ -99,42 +97,6 @@ static void print_client(void *arg, enum ocre_platform_tls_status status)
 	}
 }
 
-#ifdef CONFIG_OCRE_REMOTE_WITHOUT_KEY
-
-static struct ocre_platform_tls *open_tls(int s, struct client *client)
-{
-	(void)s;
-	(void)client;
-
-	return NULL;
-}
-
-static void forget_key(struct client *client)
-{
-	(void)client;
-}
-
-static bool is_allowed(void *arg)
-{
-	(void)arg;
-
-	return true;
-}
-
-static bool needs_tls(void)
-{
-	return false;
-}
-
-static int check_key_file(struct ocre_error *error)
-{
-	(void)error;
-
-	return 0;
-}
-
-#else
-
 /* Returns the result of the function, and tells the user why the file cannot be used */
 static int check_result(int rc, struct ocre_error *error)
 {
@@ -167,34 +129,11 @@ static bool is_allowed(void *arg)
 	return !check_result(ocre_ipc_key_check(CONFIG_OCRE_REMOTE_KEY_FILE, &client->key, &error), &error);
 }
 
-static struct ocre_platform_tls *open_tls(int s, struct client *client)
-{
-	return ocre_platform_tls_open(s, NULL, find_key, client);
-}
-
-static void forget_key(struct client *client)
-{
-	ocre_ipc_key_clear(&client->key);
-}
-
-static bool needs_tls(void)
-{
-	return true;
-}
-
-static int check_key_file(struct ocre_error *error)
-{
-	return ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, NULL, NULL, error);
-}
-
-#endif
-
 /* Returns false if we have to wait before the next try */
 static bool accept_client(struct client *client)
 {
 	struct sockaddr_storage address;
 	socklen_t len = sizeof(address);
-	struct ocre_platform_tls *tls = NULL;
 
 	const int s = accept(listener, (struct sockaddr *)&address, &len);
 	if (s < 0) {
@@ -210,9 +149,7 @@ static bool accept_client(struct client *client)
 
 	ocre_ipc_tcp_prepare(s);
 
-	if (needs_tls()) {
-		tls = open_tls(s, client);
-	}
+	struct ocre_platform_tls *tls = ocre_platform_tls_open(s, NULL, find_key, client);
 
 	client->ops = (struct ocre_bridge_ops){
 		.connect = connect_server,
@@ -224,7 +161,7 @@ static bool accept_client(struct client *client)
 
 	client->closing = false;
 
-	if (tls || !needs_tls()) {
+	if (tls) {
 		client->bridge = ocre_bridge_create(&client->ops, s, tls, NULL, get_time_ms());
 	}
 
@@ -252,7 +189,7 @@ static void free_client(struct client *client)
 {
 	ocre_bridge_destroy(client->bridge);
 	client->bridge = NULL;
-	forget_key(client);
+	ocre_ipc_key_clear(&client->key);
 }
 
 /* Do not take another request from this client */
@@ -368,7 +305,7 @@ static void *remote_thread(void *arg)
 
 static int start(struct ocre_ipc_address *address, struct ocre_error *error)
 {
-	if (check_key_file(error)) {
+	if (ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, NULL, NULL, error)) {
 		return -1;
 	}
 
@@ -412,10 +349,6 @@ void ocred_remote_start(const char *path)
 	}
 
 	fprintf(stderr, "The remote control listens on port %s of '%s'\n", address.port, address.host);
-
-	if (!needs_tls()) {
-		fprintf(stderr, "Warning: there is no key, so everybody who can reach it can control this device\n");
-	}
 }
 
 void ocred_remote_stop(void)

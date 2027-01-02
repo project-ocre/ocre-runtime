@@ -169,8 +169,6 @@ SOMETIMES = (
     ("other_interface", (*THIS_COMPUTER, "nuttx-sim", "nuttx-sim-remote"),
      "This computer can have no other one"),
     ("pins", THIS_COMPUTER, NEEDS_SIMULATED_PINS),
-    ("remote_key", REMOTE,
-     "The firmware can be built with OCRE_REMOTE_WITHOUT_KEY"),
     ("start_delay", BOARDS, "As can_crash"),
 )
 

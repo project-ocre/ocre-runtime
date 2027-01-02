@@ -309,7 +309,7 @@ config OCRE_SIGNATURE_P384
     depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
     select PSA_WANT_ALG_SHA_384
     select PSA_WANT_ECC_SECP_R1_384
-    default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE_TLS || OCRE_ONLY_SIGNED_IMAGES
+    default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE || OCRE_ONLY_SIGNED_IMAGES
     help
         Check the signatures of images that were made with a key of this type. It is the usual one. "ocre image inspect"
         then shows whose key has signed an image.
@@ -325,7 +325,7 @@ config OCRE_SIGNATURE_P521
     depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
     select PSA_WANT_ALG_SHA_512
     select PSA_WANT_ECC_SECP_R1_521
-    default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE_TLS || OCRE_ONLY_SIGNED_IMAGES
+    default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE || OCRE_ONLY_SIGNED_IMAGES
     help
         The same for keys of this type. They are larger, and the check takes longer.
 
@@ -712,21 +712,6 @@ config OCRE_REMOTE
     depends on ZEPHYR_MBEDTLS_MODULE && ZEPHYR_TF_PSA_CRYPTO_MODULE
     select NET_SOCKETS
     imply NET_TCP_KEEPALIVE
-    help
-        The firmware also listens on a TCP port, so that the "ocre" command of a computer can control the containers of
-        this device, with the options -H and -K. The connection is encrypted, and needs a key. It only listens if the
-        file with the keys is there when the device starts.
-
-if OCRE_REMOTE
-
-config OCRE_REMOTE_WITHOUT_KEY
-    bool "Allow the remote control without a key"
-    default n
-    help
-        Only for tests. There is no encryption, and everybody who can reach the device controls it.
-
-config OCRE_REMOTE_TLS
-    def_bool !OCRE_REMOTE_WITHOUT_KEY
     select PSA_CRYPTO
     select MBEDTLS
     select MBEDTLS_CIPHERSUITE_TLS1_3_AES_128_GCM_SHA256
@@ -739,6 +724,12 @@ config OCRE_REMOTE_TLS
     select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
     select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
     select ENTROPY_GENERATOR
+    help
+        The firmware also listens on a TCP port, so that the "ocre" command of a computer can control the containers of
+        this device, with the options -H and -K. The connection is encrypted, and needs a key. It only listens if the
+        file with the keys is there when the device starts.
+
+if OCRE_REMOTE
 
 config OCRE_REMOTE_ADDRESS
     string "Address"
@@ -750,7 +741,6 @@ config OCRE_REMOTE_ADDRESS
 config OCRE_REMOTE_KEY_FILE
     string "File with the keys"
     default "/lfs/ocre.key"
-    depends on OCRE_REMOTE_TLS
     help
         Each line is NAME:KEY, for one client. The key has 64 hexadecimal digits. It is read again for each connection.
 
@@ -771,10 +761,10 @@ config OCRE_REMOTE_MAX_CLIENTS
 # Each client has 5 keys in Mbed TLS while it is connected. The others are for a download with https at the same time.
 # Without a free one, the client gets the error "decrypt error".
 config MBEDTLS_PSA_KEY_SLOT_COUNT
-    default 24 if OCRE_REMOTE_TLS && OCRE_REMOTE_MAX_CLIENTS <= 2
-    default 34 if OCRE_REMOTE_TLS && OCRE_REMOTE_MAX_CLIENTS <= 4
-    default 54 if OCRE_REMOTE_TLS && OCRE_REMOTE_MAX_CLIENTS <= 8
-    default 94 if OCRE_REMOTE_TLS
+    default 24 if OCRE_REMOTE && OCRE_REMOTE_MAX_CLIENTS <= 2
+    default 34 if OCRE_REMOTE && OCRE_REMOTE_MAX_CLIENTS <= 4
+    default 54 if OCRE_REMOTE && OCRE_REMOTE_MAX_CLIENTS <= 8
+    default 94 if OCRE_REMOTE
 
 # The thread, the server, and what each client needs: the connection, 3 pipes with two ends, the connection to the server
 # with two ends, and the input for the container
@@ -878,7 +868,7 @@ endif # OCRE_DOWNLOAD_HTTPS || OCRE_SIGNATURES
 
 config OCRE_TLS_TEST_RANDOM
     bool "Allow TLS with random numbers that can be predicted, only in a simulator"
-    depends on OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE_TLS
+    depends on OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE
     depends on ARCH_POSIX || QEMU_TARGET
     depends on FAKE_ENTROPY_NATIVE_SIM || (TEST_RANDOM_GENERATOR && !CSPRNG_ENABLED)
     default n
