@@ -27,6 +27,7 @@
 #include "util/rm_rf.h"
 
 #include "fail_alloc.h"
+#include "files.h"
 #include "oci_fixture.h"
 
 #define NAME "ghcr.io/user/hello:1.0"
@@ -34,7 +35,6 @@
 static const char *const wasm_only[] = {"wasip1/wasm", NULL};
 static const char *const arm_first[] = {"wasip1/arm/v8m", "wasip1/wasm", NULL};
 
-static char dir[] = "/tmp/ocre-load-XXXXXX";
 static struct bytes tar;
 static struct ocre_oci_load_options options;
 static struct ocre_oci_info info;
@@ -84,17 +84,21 @@ int __wrap_fsync(int fd);
 int __wrap_fsync(int fd)
 {
 	struct stat st;
-	struct stat layers;
-	char path[128];
 
-	snprintf(path, sizeof(path), "%s/layers", dir);
 	TEST_ASSERT_EQUAL_INT(0, fstat(fd, &st));
 
 	if (S_ISREG(st.st_mode)) {
 		synced_files++;
-	} else if (!stat(path, &layers) && st.st_ino == layers.st_ino) {
+		return __real_fsync(fd);
+	}
+
+#ifdef O_DIRECTORY
+	struct stat layers;
+
+	if (!stat(tmp_path("layers"), &layers) && st.st_ino == layers.st_ino) {
 		layers_are_synced = true;
 	}
+#endif
 
 	return __real_fsync(fd);
 }
@@ -110,7 +114,9 @@ int __wrap_rename(const char *path, const char *new_path)
 	if (strstr(new_path, "/layers/")) {
 		layers_are_synced = false;
 	} else {
+#ifdef O_DIRECTORY /* On Zephyr, a directory cannot be opened */
 		TEST_ASSERT_TRUE_MESSAGE(layers_are_synced, new_path);
+#endif
 	}
 
 	return __real_rename(path, new_path);
@@ -120,7 +126,7 @@ int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size);
 
 int __wrap_ocre_platform_get_free_space(const char *path, uint64_t *size)
 {
-	TEST_ASSERT_EQUAL_STRING(dir, path);
+	TEST_ASSERT_EQUAL_STRING(tmp_dir, path);
 	*size = free_space;
 
 	return free_space ? 0 : -1;
@@ -174,7 +180,7 @@ int __wrap_ocre_platform_reserve_space(int fd, uint64_t size)
 
 static void set_warning(void *context, const char *text)
 {
-	TEST_ASSERT_EQUAL_PTR(dir, context);
+	TEST_ASSERT_EQUAL_PTR(tmp_dir, context);
 	TEST_ASSERT_EQUAL_STRING("", loaded);
 	TEST_ASSERT_EQUAL_STRING("", warning);
 	snprintf(warning, sizeof(warning), "%s", text);
@@ -183,15 +189,14 @@ static void set_warning(void *context, const char *text)
 static void add_loaded(void *context, const char *name, const char *digest)
 {
 	TEST_ASSERT_EQUAL_INT(0, strncmp(digest, "sha256:", 7));
-	TEST_ASSERT_EQUAL_PTR(dir, context);
+	TEST_ASSERT_EQUAL_PTR(tmp_dir, context);
 	strcat(loaded, name);
 	strcat(loaded, " ");
 }
 
 void setUp(void)
 {
-	strcpy(dir + strlen(dir) - 6, "XXXXXX");
-	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
+	tmp_dir_create();
 	fail_write = 0;
 	checks_without_memory = 0;
 	ocre_oci_keys_require(false);
@@ -204,12 +209,12 @@ void setUp(void)
 	warning[0] = '\0';
 	loaded[0] = '\0';
 	options = (struct ocre_oci_load_options){
-		.images_dir = dir,
+		.images_dir = tmp_dir,
 		.config_dir = "/does/not/exist",
 		.platforms = wasm_only,
 		.max_size = 1024 * 1024,
 		.loaded = add_loaded,
-		.context = dir,
+		.context = tmp_dir,
 	};
 }
 
@@ -218,7 +223,7 @@ void tearDown(void)
 	fail_write = 0;
 	bytes_free(&tar);
 	ocre_oci_info_clear(&info);
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+	tmp_dir_remove();
 }
 
 static int load(size_t piece)
@@ -273,24 +278,14 @@ static int count_files(const char *path)
 
 static struct bytes read_stored(const char *directory, const char *file)
 {
-	struct bytes bytes = {0};
-	char path[512];
-	char buffer[4096];
-	size_t n;
+	char name[256];
+	size_t size;
 
-	snprintf(path, sizeof(path), "%s/%s/%s", dir, directory, file);
+	snprintf(name, sizeof(name), "%s/%s", directory, file);
 
-	FILE *f = fopen(path, "rb");
+	char *data = tmp_read_all(name, &size);
 
-	TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
-
-	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0) {
-		bytes_add(&bytes, buffer, n);
-	}
-
-	fclose(f);
-
-	return bytes;
+	return bytes_take(data, size);
 }
 
 static void assert_digest_is(const char *directory, const char *file, const char *hex)
@@ -314,9 +309,9 @@ static void check_stored(const char *name, bool has_index, const char *program)
 	uint64_t size = 0;
 
 	ocre_oci_info_clear(&info);
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_oci_names_find(dir, name, digest), name);
+	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_oci_names_find(tmp_dir, name, digest), name);
 	ocre_oci_store_get_dir(digest, id);
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_read_info(dir, id, &info));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_read_info(tmp_dir, id, &info));
 	assert_digest_is(id, has_index ? "index" : "manifest", id + strlen("sha256-"));
 
 	for (int i = 0; info.layers[i]; i++) {
@@ -385,7 +380,7 @@ static void test_programs(void)
 			check_stored(NAME, images[i].has_index, "\0asm\1\0\0\0");
 			check_settings();
 			TEST_ASSERT_EQUAL_INT_MESSAGE(images[i].files + (j == 1 ? images[i].compressed : 0),
-						      count_files(dir), images[i].file);
+						      count_files(tmp_dir), images[i].file);
 			tearDown();
 			setUp();
 		}
@@ -521,7 +516,7 @@ static void test_compiled_format(void)
 	options.platforms = arm_only;
 	options.formats = wrong;
 	ASSERT_FAILS("The program is compiled for 'wamr-6', and this Ocre runs 'wamr-7'.", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 static void test_no_platform(void)
@@ -532,7 +527,7 @@ static void test_no_platform(void)
 	options.platforms = riscv;
 	TEST_ASSERT_EQUAL_INT(-1, load(4096));
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error_text, "wasip1/wasm"), error_text);
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 /* The program of another runtime engine can be anything. Without one, the engine would read what comes after it. */
@@ -581,7 +576,7 @@ static void test_program_of_another_engine(void)
 			ASSERT_WORKS(load(4096));
 		} else {
 			ASSERT_FAILS("'/run' is empty", load(4096));
-			TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+			TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 		}
 
 		tearDown();
@@ -595,7 +590,7 @@ static void test_huge_file(void)
 	tar_add(&tar, '0', "blobs/sha256/x", "");
 	tar_end(&tar);
 	ASSERT_FAILS("The file is not valid: it is too large", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 static void test_artifact(void)
@@ -613,7 +608,7 @@ static void test_zstd(void)
 {
 	tar = read_archive("buildx-zstd.tar.gz");
 	ASSERT_FAILS("is compressed with zstd", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 	TEST_ASSERT_EQUAL_STRING("", loaded);
 }
 
@@ -623,31 +618,17 @@ static void use_key(const char *name)
 {
 	ocre_oci_keys_require(true);
 
-	char path[128];
 	struct bytes key = read_data(name);
 
-	options.config_dir = dir;
-	snprintf(path, sizeof(path), "%s/trust", dir);
-	mkdir(path, 0755);
-	snprintf(path, sizeof(path), "%s/trust/key.pem", dir);
-
-	FILE *file = fopen(path, "wb");
-
-	TEST_ASSERT_NOT_NULL(file);
-	TEST_ASSERT_EQUAL_size_t(key.size, fwrite(key.data, 1, key.size, file));
-	TEST_ASSERT_EQUAL_INT(0, fclose(file));
+	options.config_dir = tmp_dir;
+	mkdir(tmp_path("trust"), 0755);
+	tmp_write("trust/key.pem", key.data, key.size);
 	bytes_free(&key);
 }
 
 static bool has_signature(void)
 {
-	struct stat st;
-	char path[256];
-
-	snprintf(path, sizeof(path), "%s/sha256-%s/signature", dir,
-		 "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d");
-
-	return !stat(path, &st);
+	return tmp_exists("sha256-383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d/signature");
 }
 
 #define NOT_SIGNED  "The image is not signed, and this Ocre only accepts signed images"
@@ -972,7 +953,7 @@ static void test_share(void)
 	options.name = "other";
 	ASSERT_WORKS(load(4096));
 	TEST_ASSERT_EQUAL_STRING(NAME " " NAME " other:latest ", loaded);
-	TEST_ASSERT_EQUAL_INT(5, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(5, count_files(tmp_dir));
 	check_stored("other:latest", false, "\0asm\1\0\0\0");
 	bytes_free(&tar);
 
@@ -984,8 +965,8 @@ static void test_share(void)
 	TEST_ASSERT_EQUAL_STRING("other:latest " NAME " ", loaded + 2 * strlen(NAME " "));
 	check_stored("other:latest", false, "\0asm\1\0\0\0");
 	check_stored("ghcr.io/user/hello:1.0", false, "\0asm\1\0\0\0");
-	TEST_ASSERT_GREATER_THAN_INT(7, count_files(dir));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
+	TEST_ASSERT_GREATER_THAN_INT(7, count_files(tmp_dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_dir, true));
 	check_stored("other:latest", false, "\0asm\1\0\0\0");
 	check_stored(NAME, false, "\0asm\1\0\0\0");
 }
@@ -997,7 +978,7 @@ static void test_name(void)
 	TEST_ASSERT_EQUAL_INT(-1, load(4096));
 	options.name = "hello@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 	ASSERT_FAILS("a name with a digest", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 /* The next ones only have what is necessary to reach the error */
@@ -1027,7 +1008,7 @@ static void test_file_without_name(void)
 
 	options.name = "hello";
 	ASSERT_FAILS("The file is not complete: sha256:" HEX_1 " is missing", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 static void test_several_images(void)
@@ -1044,7 +1025,7 @@ static void test_wrong_document(void)
 	tar_add(&tar, '0', "blobs/sha256/" HEX_1, "{}");
 	tar_end(&tar);
 	ASSERT_FAILS("The file is damaged: sha256:" HEX_1 " has another content", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 static void test_not_an_image(void)
@@ -1083,7 +1064,7 @@ static void test_not_an_image(void)
 	tar_add(&tar, '0', "./index.json", "{}");
 	tar_end(&tar);
 	ASSERT_FAILS("it has two index.json", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 /* A name in the file is never a path here */
@@ -1100,6 +1081,7 @@ static void test_paths(void)
 		"names",
 		"layers/" HEX_1,
 	};
+	struct stat st;
 
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		tar_add(&tar, '0', names[i], "evil");
@@ -1108,8 +1090,9 @@ static void test_paths(void)
 	TEST_ASSERT_EQUAL_size_t(strlen("blobs/sha256/" HEX_1), strlen(names[3]));
 	tar_end(&tar);
 	ASSERT_FAILS("it has no index.json", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
-	TEST_ASSERT_EQUAL_INT(-1, access("/tmp/ocre-load-evil", F_OK));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
+	TEST_ASSERT_EQUAL_INT(-1, stat("/tmp/ocre-load-evil", &st));
+	TEST_ASSERT_FALSE(tmp_exists("../ocre-load-evil"));
 }
 
 /* The connection was lost. No part of the image is there. */
@@ -1122,7 +1105,7 @@ static void test_not_complete(void)
 
 	for (tar.size = 0; tar.size < size - 10240; tar.size += 512) {
 		TEST_ASSERT_EQUAL_INT(-1, load(4096));
-		TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+		TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 	}
 
 	tar.size = size;
@@ -1188,7 +1171,7 @@ static void test_no_program(void)
 	options.name = "hello";
 	make_image("/hello.wasm", "readme", "app/hello.wasm");
 	ASSERT_FAILS("The image has no file '/hello.wasm'. It has: '/app/hello.wasm'", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 	bytes_free(&tar);
 
 	make_image("/hello.wasm", "readme", "app.wasm/readme");
@@ -1202,7 +1185,7 @@ static void test_no_program(void)
 
 	make_image("/readme", "readme", "hello.wasm");
 	ASSERT_FAILS("'/readme' is not a WebAssembly file", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 /* The documents are there, but a layer is not */
@@ -1222,10 +1205,10 @@ static void test_missing_layer(void)
 		}
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
-	TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_dir));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(tmp_dir, 0755));
 	ASSERT_FAILS("The file is not complete: layer 1 of the image is missing", load(4096));
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 }
 
 /* Read the file until all its parts have arrived, and count the ones that were stored. The rest is as for load(). */
@@ -1233,7 +1216,7 @@ static int count_parts(void)
 {
 	struct ocre_error error = {0};
 	struct ocre_oci_load *load = ocre_oci_load_create(&options, &error);
-	DIR *d = opendir(dir);
+	DIR *d = opendir(tmp_dir);
 	const struct dirent *entry;
 	int count = 0;
 
@@ -1245,7 +1228,7 @@ static int count_parts(void)
 			char path[512];
 			DIR *parts;
 
-			snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
+			snprintf(path, sizeof(path), "%s/%s", tmp_dir, entry->d_name);
 			parts = opendir(path);
 			TEST_ASSERT_NOT_NULL(parts);
 
@@ -1342,7 +1325,7 @@ static void test_free_space(void)
 	ocre_oci_load_destroy(file);
 	ASSERT_FAILS("There is not enough space. The image needs 8 KB, and 7 KB are free", check_error(rc, &error));
 	TEST_ASSERT_LESS_THAN_size_t(tar.size - 2048 - 1024, position);
-	TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 
 	free_space = 8192;
 	ASSERT_WORKS(load(4096));
@@ -1385,7 +1368,7 @@ static void test_same_layer(void)
 
 		/* The names, three files of each image, and the layers */
 
-		TEST_ASSERT_EQUAL_INT(1 + 9 + (compressed == 2 ? 4 : 2), count_files(dir));
+		TEST_ASSERT_EQUAL_INT(1 + 9 + (compressed == 2 ? 4 : 2), count_files(tmp_dir));
 		bytes_free(&base);
 		bytes_free(&other);
 		bytes_free(&base_gzip);
@@ -1395,45 +1378,65 @@ static void test_same_layer(void)
 	}
 }
 
-static void run(const char *format, const char *file)
-{
-	char command[512];
+static char damaged_layer[80];
 
-	snprintf(command, sizeof(command), format, dir, file);
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, system(command), command);
+static void remove_layer(void)
+{
+	tmp_unlink(damaged_layer);
+}
+
+static void append_to_layer(void)
+{
+	tmp_append(damaged_layer, "x", 1);
+}
+
+static void damage(const char *name)
+{
+	tmp_write(name, "x\n", 2);
+}
+
+static void damage_info(void)
+{
+	TEST_ASSERT_EQUAL_INT(1, tmp_for_each("sha256-*/info", damage));
+}
+
+static void remove_compressed(void)
+{
+	TEST_ASSERT_EQUAL_INT(2, tmp_for_each("layers/*.gz", tmp_unlink));
+}
+
+static void remove_directory(const char *name)
+{
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path(name)));
 }
 
 /* Something is wrong with the image that is here. The same file repairs it. */
 
 static void test_repair(void)
 {
-	static const char *const damages[] = {"rm %s/layers/%s", "echo x >> %s/layers/%s",
-					      "for f in %s/sha256-*/info; do echo x > $f; done # %s",
-					      "rm %s/layers/*.gz # %s"};
+	static void (*const damages[])(void) = {remove_layer, append_to_layer, damage_info, remove_compressed};
 
 	tar = read_archive("podman-gzip.tar.gz");
 	options.keep_compressed = true;
 	ASSERT_WORKS(load(4096));
 	check_stored(NAME, false, "\0asm\1\0\0\0");
+	snprintf(damaged_layer, sizeof(damaged_layer), "layers/%s", info.layers[0]);
 
-	const int files = count_files(dir);
-	char layer[65];
-
-	snprintf(layer, sizeof(layer), "%s", info.layers[0]);
+	const int files = count_files(tmp_dir);
 
 	for (size_t i = 0; i < sizeof(damages) / sizeof(damages[0]); i++) {
-		run(damages[i], layer);
+		damages[i]();
 		ASSERT_WORKS(load(4096));
 		check_stored(NAME, false, "\0asm\1\0\0\0");
-		TEST_ASSERT_EQUAL_INT_MESSAGE(files, count_files(dir), damages[i]);
+		TEST_ASSERT_EQUAL_INT(files, count_files(tmp_dir));
 	}
 
 	/* Another image has the same layer, and a byte of it has changed. The image that needs it has to be new,
 	 * because nobody reads all the layers only to find out that everything is right.
 	 */
 
-	run("rm -r %s/sha256-* # %s", "");
-	run("printf x | dd of=%s/layers/%s conv=notrunc 2> /dev/null", layer);
+	TEST_ASSERT_EQUAL_INT(1, tmp_for_each("sha256-*", remove_directory));
+	tmp_change(damaged_layer);
 	ASSERT_WORKS(load(4096));
 	check_stored(NAME, false, "\0asm\1\0\0\0");
 }
@@ -1447,13 +1450,13 @@ static void test_removed_meanwhile(void)
 
 	tar = read_archive("ocre-image.tar.gz");
 	ASSERT_WORKS(load(4096));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_names_find(dir, NAME, digest));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_names_find(tmp_dir, NAME, digest));
 
 	struct ocre_oci_load *again = ocre_oci_load_create(&options, &error);
 
 	TEST_ASSERT_NOT_NULL(again);
 	TEST_ASSERT_EQUAL_INT(0, ocre_oci_load_write(again, tar.data, tar.size, &error));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_remove(dir, digest, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_remove(tmp_dir, digest, NULL));
 
 	const int rc = ocre_oci_load_finish(again, &error);
 
@@ -1468,13 +1471,13 @@ static void test_removed_meanwhile(void)
 static void test_private(void)
 {
 	struct ocre_oci_load *load = ocre_oci_load_create(&options, NULL);
-	char path[128];
 	struct stat st;
 
 	TEST_ASSERT_NOT_NULL(load);
-	snprintf(path, sizeof(path), "%s/.load-0", dir);
-	TEST_ASSERT_EQUAL_INT(0, stat(path, &st));
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path(".load-0"), &st));
+#ifndef __ZEPHYR__ /* It has no users, and no permissions */
 	TEST_ASSERT_EQUAL_HEX(0700, st.st_mode & 0777);
+#endif
 	ocre_oci_load_destroy(load);
 }
 
@@ -1491,7 +1494,7 @@ static void test_damaged(void)
 		loaded[0] = '\0';
 
 		if (load(4096)) {
-			TEST_ASSERT_EQUAL_INT(0, count_files(dir));
+			TEST_ASSERT_EQUAL_INT(0, count_files(tmp_dir));
 			refused++;
 		} else {
 			check_stored(NAME, false, "\0asm\1\0\0\0");
@@ -1499,8 +1502,8 @@ static void test_damaged(void)
 		}
 
 		tar.data[i] ^= 1;
-		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
-		TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_dir));
+		TEST_ASSERT_EQUAL_INT(0, mkdir(tmp_dir, 0755));
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(10, refused);
@@ -1517,7 +1520,7 @@ static void test_no_space(void)
 	ASSERT_WORKS(load(4096));
 	bytes_free(&tar);
 
-	const int files = count_files(dir);
+	const int files = count_files(tmp_dir);
 
 	tar = read_archive("podman-gzip.tar.gz");
 	options.name = NULL;
@@ -1540,7 +1543,7 @@ static void test_no_space(void)
 
 		/* Nothing is left, also if the last write failed, which is the one of the name */
 
-		TEST_ASSERT_EQUAL_INT(files, count_files(dir));
+		TEST_ASSERT_EQUAL_INT(files, count_files(tmp_dir));
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(8, n);
@@ -1590,8 +1593,8 @@ static void test_reserve(void)
 	/* The largest part does not fit anymore */
 
 	TEST_ASSERT_GREATER_THAN_UINT64(512, needed);
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
-	TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_dir));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(tmp_dir, 0755));
 	max_reserved = 512;
 	loaded[0] = '\0';
 	ASSERT_FAILS("The image cannot be stored: No space left on device", load(tar.size));
@@ -1654,8 +1657,8 @@ static void test_no_memory(void)
 			check_settings();
 		}
 
-		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
-		TEST_ASSERT_EQUAL_INT(0, mkdir(dir, 0755));
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_dir));
+		TEST_ASSERT_EQUAL_INT(0, mkdir(tmp_dir, 0755));
 	}
 
 	TEST_ASSERT_GREATER_THAN_INT(50, n);
@@ -1663,23 +1666,7 @@ static void test_no_memory(void)
 
 static void write_stored(const char *name, const char *text)
 {
-	char path[512];
-
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
-
-	FILE *file = fopen(path, "w");
-
-	TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
-	fputs(text, file);
-	fclose(file);
-}
-
-static void make_stored_dir(const char *name)
-{
-	char path[512];
-
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
-	TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+	tmp_write(name, text, strlen(text));
 }
 
 /* What a loss of the power can leave */
@@ -1689,30 +1676,27 @@ static void test_clean(void)
 	tar = read_archive("ocre-image.tar.gz");
 	ASSERT_WORKS(load(4096));
 
-	const int files = count_files(dir);
+	const int files = count_files(tmp_dir);
 
-	make_stored_dir("sha256-" HEX_1);
+	tmp_mkdir("sha256-" HEX_1);
 	write_stored("sha256-" HEX_1 "/manifest", "{}");
 	write_stored("layers/" HEX_1, "x");
 	write_stored("layers/" HEX_1 ".gz", "x");
-	TEST_ASSERT_EQUAL_INT(files + 3, count_files(dir));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, false));
-	TEST_ASSERT_EQUAL_INT(files, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(files + 3, count_files(tmp_dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_dir, false));
+	TEST_ASSERT_EQUAL_INT(files, count_files(tmp_dir));
 
 	/* Somebody could be loading an image now. What is not ours stays. */
 
-	make_stored_dir(".load-1234567");
+	tmp_mkdir(".load-1234567");
 	write_stored(".load-1234567/x", "x");
 	write_stored(".names", "x");
 	write_stored("old.wasm", "x");
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, false));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_dir, false));
 
-	char path[512];
-
-	snprintf(path, sizeof(path), "%s/.load-1234567/x", dir);
-	TEST_ASSERT_EQUAL_INT(0, access(path, F_OK));
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
-	TEST_ASSERT_EQUAL_INT(files + 1, count_files(dir));
+	TEST_ASSERT_TRUE(tmp_exists(".load-1234567/x"));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_dir, true));
+	TEST_ASSERT_EQUAL_INT(files + 1, count_files(tmp_dir));
 	check_stored(NAME, false, "\0asm\1\0\0\0");
 }
 
@@ -1720,18 +1704,18 @@ static void test_clean(void)
 
 static void test_clean_damaged(void)
 {
-	make_stored_dir("layers");
-	make_stored_dir("sha256-" HEX_1);
+	tmp_mkdir("layers");
+	tmp_mkdir("sha256-" HEX_1);
 	write_stored("sha256-" HEX_1 "/info", "damaged");
 	write_stored("layers/" HEX_1, "x");
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
-	TEST_ASSERT_EQUAL_INT(2, count_files(dir));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_dir, true));
+	TEST_ASSERT_EQUAL_INT(2, count_files(tmp_dir));
 }
 
 static void test_clean_empty(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(dir, true));
-	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_store_clean("/tmp/ocre-load-nothing", true));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_store_clean(tmp_dir, true));
+	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_store_clean(tmp_path("nothing"), true));
 	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
 }
 
