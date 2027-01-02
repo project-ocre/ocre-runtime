@@ -77,7 +77,7 @@ With the option `packet`, one `write()` is one packet, of 1 to 1024 bytes, and e
 
 | Function  | Error        | Reason |
 |-----------|--------------|--------|
-| `open()`  | `EBUSY`      | Two containers already have the pipe open |
+| `open()`  | `EBUSY`      | Both sides of the pipe are already open. Each `open()` takes one, also two in the same container |
 | `open()`  | `EPROTOTYPE` | The other side is there, and only one of the two has the option `packet` |
 | `open()`  | `EROFS`      | For writing with `ro` |
 | `open()`  | `EACCES`     | For reading with `wo` |

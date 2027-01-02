@@ -71,7 +71,7 @@ With CMake, use the toolchain file of the WASI SDK, as the [Ocre SDK](https://gi
 
 ### AOT images
 
-A program can also be compiled to native code before it is used (AOT). It is faster, but it only runs on one type of processor. On Linux, this is always enabled. On NuttX and Zephyr, it needs `CONFIG_OCRE_WAMR_AOT=y`. It was not tested on NuttX.
+A program can also be compiled to native code before it is used (AOT). It is faster, but it only runs on one type of processor. On Linux, this is always enabled. On NuttX and Zephyr, it needs `CONFIG_OCRE_WAMR_AOT=y`. It was not tested on NuttX, and with Zephyr it is not possible on the ESP32-S3.
 
 The compiler is `wamrc`. It is a part of WAMR, the runtime engine of Ocre, and the format of its files must be the one of this version. So use the one in the `wasm-micro-runtime` directory of the repository. The options of the compiler and of the build depend on the processor. There is an [example](../building/boards/zephyr/b_u585i_iot02a.md#aot) for an Arm Cortex-M33 with Zephyr.
 
@@ -81,7 +81,12 @@ The compiled file goes into the image together with the normal one, so the image
 
 If an image has an AOT program for the device, Ocre always takes it. To get the normal one, download or load the image with its platform, for example `--platform wasip1/wasm`. Some images only have `wasip1/wasm/lime1`. If the image is already on the device with its AOT program, first remove its containers and then the image.
 
-On NuttX and Zephyr, an AOT image must not calculate forever without calling the system, for example with `sleep()`, `read()` or `write()`. `ocre stop` and `ocre kill` cannot end such a container, because the compiled code does not check if it has to end. Only a restart of the device does. `ocre pause` does not suspend it either: `ocre ps` shows it as paused, but it continues until its next call that can wait. A program that is not compiled like this does not have these limits. With the daemon and daemonless programs on Linux there are none either, because each container has its own process. In your own application on Linux, the containers are threads, and the limits are the same as on NuttX and Zephyr.
+**On NuttX and Zephyr, and in your own application on Linux, an AOT program must not calculate forever without calling the system,** for example with `sleep()`, `read()` or `write()`. There, the containers are threads, and the compiled code does not check if it has to end:
+
+- `ocre stop` and `ocre kill` cannot end such a container. Only a restart of the device, or of your application, does.
+- `ocre pause` does not suspend it. `ocre ps` shows it as paused, but it continues until its next call that can wait.
+
+The daemon and the daemonless program on Linux do not have these limits, because each container has its own process. Programs that are not compiled like this do not have them on any system.
 
 ## Arguments, environment, input and output
 
@@ -346,7 +351,7 @@ What is not supported fails, usually with `ENOSYS`.
 | `main()` returns, or `exit()` | The value that the program gives, from 0 to 255 |
 | The container could not be executed, for example because a mounted directory does not exist | 127 |
 | Error, such as an invalid memory access or `abort()` | 134 |
-| `ocre kill` | 137 |
+| `ocre kill`, or `ocre stop` if the program did not end in [its time](#stop) | 137 |
 | `ocre stop`, if the program has no [handler](#stop) for `SIGTERM` | 143 |
 
 A program that returns one of the last four values cannot be distinguished from these cases. The messages of Ocre say what happened.
