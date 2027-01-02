@@ -73,9 +73,17 @@ DIFFERENT = {
     "OCRE_REMOTE_KEY_FILE": {"default": "The usual directory of the file system"},
     "OCRE_SIGNATURE_P384": {"default": "The same condition, but Zephyr has OCRE_REMOTE_TLS for a part of it"},
     "OCRE_SIGNATURE_P521": {"default": "The same condition, but Zephyr has OCRE_REMOTE_TLS for a part of it"},
-    "OCRE_VFS_MMIO_END": {"default": "The same processors, with the names of each system"},
-    "OCRE_VFS_MMIO_START": {"default": "The same processors, with the names of each system"},
 }
+
+
+# What does not matter for the user of an option
+IGNORED = ("depends", "select", "imply", "option")
+# The options in another file would be missing here. This one is from Zephyr, and has none of Ocre.
+SOURCES = ('source "subsys/logging/Kconfig.template.log_config"',)
+
+
+def make_option():
+    return {"type": None, "title": None, "default": [], "range": [], "help": []}
 
 
 def indentation(line):
@@ -90,7 +98,8 @@ def split_help(lines):
 
 
 def parse(text):
-    """The options of Ocre in a Kconfig file, with what the user sees of them"""
+    """The options of Ocre in a Kconfig file, with what the user sees of them. It only knows the forms that our files use. With
+    another one, it fails, because without it, nobody would notice that an option is missing."""
     options = {}
     lines = iter([*text.splitlines(), "endmenu"])
     option = None
@@ -98,22 +107,31 @@ def parse(text):
     while line is not None:
         words = line.split(None, 1)
         following = None
-        if re.match(r"\s*(menu)?config \w+\s*$", line):
-            option = {"type": None, "title": None,
-                      "default": [], "range": [], "help": []}
+        if not words or words[0].startswith("#"):
+            pass
+        elif line.endswith("\\"):
+            raise ValueError(f"This continues in the next line: {line}")
+        elif re.fullmatch(r"\s*(menu)?config \w+\s*", line):
+            option = make_option()
             name = words[1].strip()
             if name in options:
                 raise ValueError(f"{name} is there twice")
             options[name] = option
-        elif words and words[0] in ("if", "endif", "menu", "endmenu", "comment", "choice", "endchoice"):
+        elif words[0] in ("if", "endif", "endmenu", "endchoice") or line.strip() in SOURCES or re.match(r"[\w-]+ :?= ", line):
+            # The last one is a variable, which is only for the conditions
             option = None
-        elif option and words and words[0] in ("bool", "int", "hex", "string", "def_bool"):
+        elif words[0] in ("menu", "comment", "choice"):
+            # They can have the same lines as an option, but are none
+            option = make_option()
+        elif option and words[0] in ("bool", "int", "hex", "string", "def_bool"):
             option["type"] = words[0].removeprefix("def_")
             if words[0] == "def_bool":
                 option["default"].append(words[1])
             elif len(words) > 1:
+                if not words[1].startswith('"'):
+                    raise ValueError(f"This is not a title: {line}")
                 option["title"] = words[1]
-        elif option and words and words[0] in ("default", "range"):
+        elif option and words[0] in ("default", "range"):
             option[words[0]].append(words[1])
         elif option and line.strip() in ("help", "---help---"):
             block = []
@@ -127,6 +145,8 @@ def parse(text):
                         break
                 block.append(following)
             option["help"] = split_help(block)
+        elif not option or words[0] not in IGNORED:
+            raise ValueError(f"This script does not know this line: {line}")
         line = following if following is not None else next(lines, None)
     for option in options.values():
         # Without any, this is the default
@@ -252,6 +272,31 @@ class ParseTest(unittest.TestCase):
             "#if CONFIG_OCRE_A /* CONFIG_OCRE_B\n * CONFIG_OCRE_C */\n// CONFIG_OCRE_D\n#ifdef CONFIG_SYSTEM_OCRE", True))
         self.assertEqual({"OCRE_A"}, used_names(
             "if(CONFIG_OCRE_A)\n  # CONFIG_OCRE_B\n", False))
+
+    def test_unknown(self):
+        """Each of these would hide an option, or what it is"""
+        option = 'config OCRE_A\n\tbool "A"\n'
+        for text in (
+                'config OCRE_A\n\tbool\n\tprompt "A"\n',
+                "config OCRE_A # A comment\n\tbool\n",
+                "config OCRE_A\n\tbool # A comment\n",
+                'config OCRE_A\n\ttristate "A"\n',
+                option + "menuconfig OCRE_B # A comment\n\tbool\n",
+                option + 'rsource "Kconfig.more"\n',
+                option + 'source "Kconfig.more"\n',
+                option + "configs\n",
+                option + "\tdepends on X && \\\n\t\tY\n",
+                'if X\n\tbool "A"\nendif\n',
+                "config\n",
+                "default y\n"):
+            with self.subTest(text), self.assertRaises(ValueError):
+                parse(text)
+
+    def test_known(self):
+        self.assertEqual(["OCRE_A", "OCRE_B"], sorted(parse(
+            'menu "M"\n\tdepends on X\nmenuconfig OCRE_A\n\tbool "A"\n\tdepends on X\n\tselect Y\n\timply Z\n'
+            'endmenu\nX := y\ncomment "C"\n\tdepends on X\nchoice OCRE_C\n\tdefault OCRE_B\n'
+            'config OCRE_B\n\tbool\nendchoice\nsource "subsys/logging/Kconfig.template.log_config"\n')))
 
     def test_twice(self):
         with self.assertRaises(ValueError):

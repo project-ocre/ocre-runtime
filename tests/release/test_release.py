@@ -727,10 +727,11 @@ class FilesTest(Test):
                 # What it refers to exists
                 pages = [text.split()[0]
                          for text in readme.split(f"/blob/v{VERSION}/")[1:]]
-                # The board, and only with a network: the SSH server and the certificates
+                # The board, and only with a network: the SSH server, the remote control and the certificates
                 board = f"docs/building/boards/{firmware.page}"
                 if firmware.network:
                     self.assertEqual([board, f"docs/using/RemoteShell.md#{firmware.system}",
+                                      "docs/using/RemoteControl.md#nuttx-and-zephyr",
                                       "src/samples/firmware/certificates.conf"], pages)
                 else:
                     self.assertEqual([f"{board}#build"], pages)
@@ -740,8 +741,10 @@ class FilesTest(Test):
                     path, _, section = page.partition("#")
                     self.assertTrue((ROOT / path).is_file(), page)
                     if section:
-                        self.assertIn(f"\n## {section}\n", (ROOT / path).read_text(
-                            encoding="utf-8").lower())
+                        titles = re.findall(
+                            r"^##+ (.+)$", (ROOT / path).read_text(encoding="utf-8"), re.MULTILINE)
+                        self.assertIn(section, [title.lower().replace(
+                            " ", "-") for title in titles])
 
         # The same files give the same archives
         before = {path: path.read_bytes() for path in self.files.iterdir()}

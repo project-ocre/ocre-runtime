@@ -122,6 +122,9 @@ jobs:
           esac
           west build -p always -d build/firmware -b ${{ matrix.board }} ocre-runtime/src/samples/firmware/zephyr -- "$@"
 
+      - name: Check that the firmware has all the features
+        run: ocre-runtime/tests/kconfig/published.py zephyr build/firmware/zephyr/.config
+
       - name: Create the SBOM and the licenses of the firmware
         # Zephyr cannot do it for the simulator
         if: ${{ !startsWith(matrix.board, 'native_sim') }}

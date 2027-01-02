@@ -21,13 +21,18 @@ import tempfile
 import time
 
 import certificates
-from terminal import (ConsoleTerminal, Ended, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxSshTerminal,
+from terminal import (ConsoleTerminal, LinuxTerminal, NuttxConsoleTerminal, NuttxSerialTerminal, NuttxSshTerminal,
                       SerialTerminal, ZephyrSshTerminal)
 
 
 # Our firmware for Zephyr keeps 256 characters of a serial port, and the one for NuttX more. What arrives after them is
 # lost, because nothing tells the other side to wait.
 SERIAL_PORT_SIZE = 240
+
+# The first and the last address for the driver mmio: the default of a firmware, and what the configurations of the test
+# allow in the simulators
+ALL_ADDRESSES = (0, 0xffffffff)
+ADDRESSES_OF_SIMULATOR = (0x40000000, 0x5fffffff)
 
 
 class Target:
@@ -136,9 +141,13 @@ class Target:
     #: It knows if the server has closed a connection with TLS, and not somebody else
     has_clean_end = False
 
-    #: The firmware has the options for the tests: more commands on NuttX, and memory that several containers share. The
-    #: one that we publish does not have them.
+    #: The firmware has the options for the tests: more commands on NuttX, and others on Zephyr. The one that we publish
+    #: does not have them.
     has_test_options = True
+
+    #: Containers can have memory in common. Without it, they are refused.
+    has_shared_memory = True
+    has_no_shared_memory = False
 
     #: The firmware has the command take_connections, and a fixed number of connections
     can_take_connections = False
@@ -173,11 +182,7 @@ class Target:
     #: The test can end it at any moment
     can_crash = True
 
-    #: What is still there after this
-    keeps_images = True
-    keeps_containers = True
-
-    #: The same for the log and the exit code of a container
+    #: After this, the log and the exit code of a container are still there
     keeps_results = True
 
     #: After a crash, how many seconds the user has until the containers start. None if there is no such time.
@@ -200,9 +205,6 @@ class Target:
 
     #: Where the test finds the servers in the containers
     address = "127.0.0.1"
-
-    #: The driver net has the files for UDP
-    has_udp = True
 
     #: The test sees the same address of a client as the container
     knows_clients = True
@@ -249,10 +251,21 @@ class Target:
     #: After a restart, the test is there before the containers start again. It has start_delay seconds for this.
     is_faster_than_start = True
 
-    #: The driver mmio, and registers that a test can use: 0x24 bytes from this address. It never reads or writes them.
+    #: The driver mmio, with addresses that a container can use
     has_mmio = False
-    #: On the board mps2, they are the LEDs, the buttons and the counters.
+
+    #: The firmware has this driver, but no address is allowed
+    has_mmio_without_addresses = False
+
+    #: Registers that a test can use: 0x24 bytes from this address. It never reads or writes them. On the board mps2, they
+    #: are the LEDs, the buttons and the counters.
     registers = 0x50302000
+
+    #: The first and the last address that the firmware allows. None: the system decides.
+    mmio_range = None
+
+    #: The console has what the firmware wrote when it started, and nobody has created a file with keys
+    has_start_messages = False
 
     #: Where the commands go, if this is a TCP address, as the option -H of "ocre"
     remote_address = None
@@ -1159,7 +1172,6 @@ class Zephyr(Target):
     has_date = False
     has_old_tls = False
     has_long_urls = False
-    keeps_containers = False
     keeps_results = False
     has_kill_without_terminal = True
     password = None
@@ -1264,6 +1276,64 @@ class Zephyr(Target):
         return path
 
 
+def read_zephyr_config(build_dir):
+    return pathlib.Path(build_dir, "zephyr", ".config").read_text(encoding="utf-8")
+
+
+def is_zephyr_in_qemu(build_dir):
+    return "CONFIG_NET_QEMU_USER=y\n" in read_zephyr_config(build_dir)
+
+
+#: What a device writes about it each time that Ocre starts, and if it listens
+STATE_OF_REMOTE_CONTROL = rb"emote control[^\n]*\n"
+PORT_OF_REMOTE_CONTROL = rb"remote control listens on port (\d+) of [^\n]*\n"
+
+
+class FilesOfUser:
+    """A real board can already have the keys and the settings of somebody. The tests write their own ones to the same files,
+    or need that there are none. So these are somewhere else during the test. If it is interrupted, they stay there, and the
+    next one puts them back at its end."""
+
+    #: Where the flash is, and the command of the shell that shows the names in a directory
+    flash = None
+    list_command = None
+
+    def find_files_of_user(self):
+        """Where each one is, and where it is during the test"""
+        return [(f"{directory}/{name}", f"{self.flash}/saved-{name}") for directory, name in (
+            (self.flash, "ocre.key"), (self.data, "trust"), (self.data, "registries"))]
+
+    def list_directory(self, path):
+        """Returns the names, or None if it is not a directory"""
+        output, success = self.console.run(f"{self.list_command} {path}")
+        # Zephyr can also show the sizes, before the names. NuttX shows the name of the directory first, with a colon.
+        return [line.split()[-1].rstrip("/") for line in output.splitlines()
+                if line.strip() and not line.endswith(":")] if success else None
+
+    def has_file(self, path):
+        directory, name = path.rsplit("/", 1)
+        return name in (self.list_directory(directory) or ())
+
+    def delete_tree(self, path):
+        raise NotImplementedError
+
+    def put_files_aside(self):
+        for path, saved in self.find_files_of_user():
+            if self.has_file(path):
+                if self.has_file(saved):
+                    # A test was interrupted, so this one is from there
+                    self.delete_tree(path)
+                else:
+                    self.move(path, saved)
+
+    def put_files_back(self):
+        for path, saved in self.find_files_of_user():
+            if self.has_file(saved):
+                if self.has_file(path):
+                    self.delete_tree(path)
+                self.move(saved, path)
+
+
 class Firmware(Zephyr):
     has_secure_random = False
 
@@ -1271,16 +1341,15 @@ class Firmware(Zephyr):
         self.build_dir = os.path.abspath(build_dir)
         self.directory_of_part = make_directory_of_part(
             self.build_dir, self.part)
-        # Inside of QEMU, this is the computer
-        with open(os.path.join(build_dir, "zephyr", ".config"), encoding="utf-8") as f:
-            config = f.read()
+        config = read_zephyr_config(build_dir)
         self.config = config
-        qemu = "CONFIG_NET_QEMU_USER=y\n" in config
+        qemu = is_zephyr_in_qemu(build_dir)
         self.has_localhost = not qemu
         # Check build.sh
         self.certificates = os.path.join(
             build_dir, "..", "build.certificates")
         self.known_hosts = os.path.join(self.directory_of_part, "known_hosts")
+        # Inside of QEMU, this is the computer
         self.server = "10.0.2.2" if qemu else "127.0.0.1"
         self.is_qemu = qemu
         self.console_size = SERIAL_PORT_SIZE if qemu else None
@@ -1301,12 +1370,11 @@ class Firmware(Zephyr):
         # The one for connections inside of the device
         self.other_interface = "lo" if qemu else None
         self.has_preemption = qemu
-        self.has_test_options = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
+        self.has_test_options = not published
         self.has_coverage = "CONFIG_COVERAGE=y\n" in config
         # The firmware for the users only trusts public authorities
         self.has_https = not published
         self.has_public_server = published
-        self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
         self.knows_clients = not qemu
         self.gpio_port = "gpio_led0" if qemu else "gpio0"
         self.led = "led0"
@@ -1314,28 +1382,31 @@ class Firmware(Zephyr):
         # On both, led0 is also the pin 0
         self.pins = {f"port={self.gpio_port},pin=0": (",out",) if qemu else ("", ",out", ",edge=both"),
                      "name=led0": (",out",)}
-        # The firmware for the users does not have the driver
-        self.has_mmio = "CONFIG_OCRE_VFS_MMIO=y\n" in config
-        self.examples = ("firmware",)
-        if qemu and self.has_mmio:
-            self.examples += ("qemu",)
-        if self.has_udp:
-            self.examples += ("udp",)
-        # The flash of QEMU is only in its memory
-        self.keeps_images = not qemu
-        self.keeps_containers = not qemu
-        self.can_change_files = not qemu
-        self.start_delay = None if qemu else 5
-        self.flash_file = None if qemu else os.path.join(
-            self.directory_of_part, "flash.bin")
-        if self.flash_file:
-            # What the last run has left, as for NuttX
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(self.flash_file)
+        # native_sim only has addresses for it in the firmware for the tests
+        self.has_mmio = qemu or not published
+        self.mmio_range = ALL_ADDRESSES if qemu else ADDRESSES_OF_SIMULATOR
+        self.has_mmio_without_addresses = not self.has_mmio
+        self.has_shared_memory = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
+        self.has_no_shared_memory = not self.has_shared_memory
+        self.has_start_messages = True
+        self.examples = ("firmware", "qemu") if qemu else ("firmware",)
+        self.start_delay = 5
+        self.flash_file = os.path.join(self.directory_of_part, "flash.bin")
+        # What the last run has left, as for NuttX
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.flash_file)
+        if qemu:
+            # It is the memory of QEMU, so it needs this size: check CMakeLists.txt of the sample
+            with open(self.flash_file, "wb") as f:
+                f.write(b"\xff" * 16 * 1024 * 1024)
 
     def start(self):
         self.console = ConsoleTerminal(
             self.build_dir, self.has_coverage, self.directory_of_part if self.part else None, self.address)
+        # Ocre starts at the same time as the shell, and always writes one line about this. It must not be a part of the
+        # first answer.
+        self.console.wait_for_message(STATE_OF_REMOTE_CONTROL)
+        self.console.forget()
         self.console_used = False
         self.start_ssh_server()
 
@@ -1360,7 +1431,9 @@ class Firmware(Zephyr):
         return self.log_in()
 
 
-class Board(Zephyr):
+class Board(FilesOfUser, Zephyr):
+    flash = "/lfs"
+    list_command = "fs ls"
     console_size = SERIAL_PORT_SIZE
     system = "zephyr-board"
     examples = ("firmware",)
@@ -1369,8 +1442,9 @@ class Board(Zephyr):
     gpio_name = None
     pins = {"name=led0": (",out",),
             "name=sw0": ("", ",edge=rising", ",edge=both")}
+    has_mmio = True
+    mmio_range = ALL_ADDRESSES
     ssh_port = 22
-    keeps_containers = True
     start_delay = 5
 
     has_localhost = False
@@ -1381,7 +1455,8 @@ class Board(Zephyr):
         self.serial = serial
         self.has_https = certificates is not None
         self.has_test_options = not published
-        self.has_mmio = not published
+        self.has_shared_memory = not published
+        self.has_no_shared_memory = published
         # The boards with a network have a port with this label, where this pin is free
         if address is not None:
             self.gpio_port = "gpio0"
@@ -1389,13 +1464,9 @@ class Board(Zephyr):
             self.has_gpio_inputs = True
             self.pulled_levels = {"pull=up": 1, "low,pull=up": 0, "pull=down": 0, "low,pull=down": 1,
                                   "low,pull=up,edge=rising": 0, "pull=up,edge=both": 1}
-        # Check build.sh
-        self.has_udp = not published and address is not None
         self.can_change_name_server = not published and address is not None
-        self.can_take_connections = self.has_udp
+        self.can_take_connections = self.can_change_name_server
         self.has_used_memory = not published
-        if self.has_udp:
-            self.examples += ("udp",)
         # The firmware for the tests also trusts the authorities of a release, if it has https
         self.has_public_server = address is not None and (
             published or certificates is not None)
@@ -1417,6 +1488,19 @@ class Board(Zephyr):
 
     def start(self):
         self.console_used = False
+
+    def stop(self):
+        """The terminals are already closed"""
+        if self.console:
+            self.console.close()
+            self.console = SerialTerminal(self.serial)
+            self.put_files_back()
+            self.console.close()
+
+    def delete_tree(self, path):
+        for name in self.list_directory(path) or ():
+            self.delete_tree(f"{path}/{name}")
+        self.delete_file(path)
 
     def connect(self):
         for _ in range(5):
@@ -1455,6 +1539,7 @@ class Board(Zephyr):
         if not self.console_used:
             self.console_used = True
             self.console = SerialTerminal(self.serial)
+            self.put_files_aside()
             return self.console
         if not self.has_connection:
             self.connect()
@@ -1509,12 +1594,14 @@ class Nuttx(Target):
         # The firmware for the users only trusts public authorities
         self.has_https = not published
         self.has_public_server = published
-        self.has_udp = "CONFIG_OCRE_VFS_NET_UDP=y\n" in config
-        self.has_mmio = "CONFIG_OCRE_VFS_MMIO=y\n" in config
+        # The simulator only has addresses for it in the firmware for the tests
+        self.has_mmio = board != "sim" or not published
+        self.mmio_range = ADDRESSES_OF_SIMULATOR if board == "sim" else ALL_ADDRESSES
+        self.has_mmio_without_addresses = not self.has_mmio
+        self.has_shared_memory = "CONFIG_OCRE_SHARED_HEAP=y\n" in config
+        self.has_no_shared_memory = not self.has_shared_memory
         self.has_old_tls = "CONFIG_MBEDTLS_SSL_PROTO_TLS1_2=y\n" in config
         self.can_change_name_server = not published
-        if self.has_udp:
-            self.examples += ("udp",)
         self.has_coverage = "CONFIG_COVERAGE_ALL=y\n" in config
         self.config = config
         self.is_qemu = board != "sim"
@@ -1573,6 +1660,9 @@ class Nuttx(Target):
     def start(self):
         self.console = NuttxConsoleTerminal(
             self.command, self.directory_of_part, self.has_coverage)
+        # As on Zephyr
+        self.console.wait_for_message(STATE_OF_REMOTE_CONTROL)
+        self.console.forget()
         self.console_used = False
         self.has_messages_in_file = False
         if not self.password:
@@ -1611,8 +1701,12 @@ class Nuttx(Target):
 
     def start_daemon(self):
         if not self.has_messages_in_file:
+            before = len(re.findall(
+                STATE_OF_REMOTE_CONTROL, self.console.raw))
             self.console.start_command("ocred &")
             self.console.expect("Ocre daemon started")
+            # This is its last message
+            self.console.wait_for_message(STATE_OF_REMOTE_CONTROL, before + 1)
             self.console.synchronize()
             return
         self.console.start_command("ocred 2> /tmp/ocred.txt &")
@@ -1782,9 +1876,12 @@ class RemoteDevice:
         """The first argument is the program of this computer, and the second one is the configuration of the device"""
         self.ocre = os.path.abspath(ocre)
         self.system += "-remote"
+        # Here, there is a file with keys
+        self.has_start_messages = False
         # They are for the shell of the device
         self.examples = ()
         self.directory = None
+        self.old_console = b""
         self.written_keys = set()
         self.remote_places = int(
             re.search("^CONFIG_OCRE_REMOTE_MAX_CLIENTS=(.*)", config, re.MULTILINE)[1])
@@ -1823,23 +1920,24 @@ class RemoteDevice:
         if not self.directory:
             self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
         super().start()
+        # The commands are in other terminals, and the firmware for the users has a log
+        self.console.read_in_background()
 
     def stop(self):
-        if self.failed and self.console:
-            # Nobody has read it during the commands
-            with contextlib.suppress(Ended):
-                self.console.wait(0.5)
         super().stop()
         if self.directory:
             shutil.rmtree(self.directory)
         if self.failed and self.console:
-            text = self.console.raw.decode(errors="replace")
+            text = (self.old_console +
+                    self.console.raw).decode(errors="replace")
             for key in self.written_keys:
                 text = text.replace(key, "KEY")
             print(f"\nThe console:\n{text}", file=sys.stderr)
 
     def crash(self, first, second):
         self.console.close()
+        # The reason of a failure can be from before the restart
+        self.old_console += self.console.raw + b"\n\n*** Restart ***\n\n"
         self.start()
         # "ocre attach" could not restore the terminal
         for terminal in (first, second):
@@ -1890,20 +1988,23 @@ class NuttxRemote(RemoteDevice, Nuttx):
             self.find_port()
 
     def start_daemon(self):
+        before = len(re.findall(PORT_OF_REMOTE_CONTROL, self.console.raw))
         super().start_daemon()
-        self.find_port()
+        # If the message goes to a file, this is the firmware for the users, where the port is always the same
+        self.find_port(before + (not self.has_messages_in_file))
 
-    def find_port(self):
-        # In the simulator, this can be another one each time
-        ports = re.findall(
-            rb"remote control listens on port (\d+)", self.console.raw)
-        assert ports, self.console.raw
+    def find_port(self, count=1):
+        # In the simulator, this can be another one each time. The daemon writes it after everything else.
+        ports = self.console.wait_for_message(PORT_OF_REMOTE_CONTROL, count)
+        self.console.forget()
         self.use_port(self.port if self.is_qemu else int(ports[-1]))
 
 
 class ZephyrRemote(RemoteDevice, Firmware):
     def __init__(self, build_dir, published, ocre):
         super().__init__(build_dir, published)
+        # Each command needs one itself
+        self.can_take_connections = False
         self.has_key_file = False
         self.prepare(ocre, self.config)
 
@@ -1925,17 +2026,20 @@ class ZephyrRemote(RemoteDevice, Firmware):
             self.console.close()
             self.start()
             return
-        ports = re.findall(
-            rb"remote control listens on port (\d+)", self.console.raw)
-        assert ports, self.console.raw
-        self.use_port(int(ports[-1]))
+        ports = self.console.wait_for_message(PORT_OF_REMOTE_CONTROL)
+        # QEMU forwards the same one
+        self.use_port(int(ports[-1]), self.address)
 
 
-class NuttxBoard(Nuttx):
+class NuttxBoard(FilesOfUser, Nuttx):
     """The same on a real board, where the images are in the flash"""
+    flash = "/data"
+    list_command = "ls"
     console_size = SERIAL_PORT_SIZE
     system = "nuttx-board"
     has_connected_button = False
+    has_mmio = True
+    mmio_range = ALL_ADDRESSES
     ssh_port = 2222
     interface = "wlan0"
     other_interface = "lo"
@@ -1955,11 +2059,9 @@ class NuttxBoard(Nuttx):
     def __init__(self, serial, address, server, certificates, connect, published):
         self.has_https = certificates is not None
         self.has_test_options = not published
-        self.has_mmio = not published
-        self.has_udp = not published
+        self.has_shared_memory = not published
+        self.has_no_shared_memory = published
         self.can_change_name_server = not published and address is not None
-        if self.has_udp:
-            self.examples += ("udp",)
         # The firmware for the tests also trusts the authorities of a release, if it has https
         self.has_public_server = address is not None and (
             published or certificates is not None)
@@ -1987,6 +2089,7 @@ class NuttxBoard(Nuttx):
     def start(self):
         self.console = NuttxSerialTerminal(self.serial)
         self.console_used = False
+        self.put_files_aside()
         if not self.has_two_terminals:
             return
         self.connect()
@@ -2041,13 +2144,19 @@ class NuttxBoard(Nuttx):
 
     def stop(self):
         """The terminals are already closed. Nobody should be able to log in after the test."""
-        if self.console:
+        if not self.console:
+            return
+        self.console.close()
+        self.console = NuttxSerialTerminal(self.serial)
+        try:
+            self.put_files_back()
+            if self.has_two_terminals and self.password:
+                self.run_on_device("userdel test")
+        finally:
             self.console.close()
-        if self.has_two_terminals and self.password:
-            console = NuttxSerialTerminal(self.serial)
-            output, success = console.run("userdel test")
-            console.close()
-            assert success, output
+
+    def delete_tree(self, path):
+        self.run_on_device(f"rm -r {path}")
 
 
 class RemoteBoard(RemoteDevice):
@@ -2094,15 +2203,19 @@ class RemoteBoard(RemoteDevice):
         """Nothing is stopped before. Returns when the console works again."""
         raise NotImplementedError
 
-    def remove_keys(self, command):
-        """Nobody should be able to control it after the test"""
+    def stop(self):
+        """Nobody should be able to control it after the test, except with the keys that it had before"""
         if self.directory:
             shutil.rmtree(self.directory)
         if self.console:
-            output, success = self.console.run(command)
-            self.console.close()
-            # If the start has failed, the file can be missing
-            assert success or not self.written_keys, output
+            try:
+                key_file = f"{self.flash}/ocre.key"
+                # If the start has failed, it can be missing
+                if self.written_keys and self.has_file(key_file):
+                    self.delete_file(key_file)
+                self.put_files_back()
+            finally:
+                self.console.close()
 
     def crash(self, first, second):
         self.restart_board()
@@ -2146,9 +2259,6 @@ class NuttxBoardRemote(RemoteBoard, NuttxBoard):
         self.console = NuttxSerialTerminal(self.serial)
         self.has_messages_in_file = False
 
-    def stop(self):
-        self.remove_keys("rm /data/ocre.key")
-
 
 class ZephyrBoardRemote(RemoteBoard, Board):
     disconnect_command = "wifi disconnect"
@@ -2166,6 +2276,7 @@ class ZephyrBoardRemote(RemoteBoard, Board):
     def start(self):
         self.directory = tempfile.mkdtemp(prefix="ocre-cli-")
         self.console = SerialTerminal(self.serial)
+        self.put_files_aside()
         self.write_device_keys(
             ("other", secrets.token_hex(32)), self.remote_key)
         # It only looks for the file when it starts
@@ -2178,6 +2289,3 @@ class ZephyrBoardRemote(RemoteBoard, Board):
         self.console.wait(1)
         self.console.close()
         self.console = SerialTerminal(self.serial)
-
-    def stop(self):
-        self.remove_keys("fs rm /lfs/ocre.key")

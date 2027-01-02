@@ -18,7 +18,7 @@ There are three ways to get it: the [firmware of a release](#the-firmware-of-a-r
 
 No image is preloaded by default. Choose them when you build it, for [NuttX](#images-for-nuttx) or for [Zephyr](#images-for-zephyr).
 
-Two features need an option that this sample does not enable: the [memory shared](../../containers/WritingContainers.md#shared-heap) between containers needs `CONFIG_OCRE_SHARED_HEAP`, and the driver [`mmio`](../../using/vfs/drivers/mmio.md) needs `CONFIG_OCRE_VFS_MMIO`.
+This sample has almost all the features of Ocre that the board can use. You can [leave out](#leave-out-a-feature) the ones that you do not want, and [switch on](#features-that-are-off) the other ones.
 
 On Linux, there is no firmware. Use the [daemon](../../using/modes/daemon.md) or [daemonless](../../using/modes/daemonless.md).
 
@@ -30,7 +30,7 @@ Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre ha
 
 The one for the [B-U585I-IOT02A](../boards/zephyr/b_u585i_iot02a.md) cannot run containers. This board has no network without an Ethernet shield, so the firmware cannot get images. It only shows that Ocre starts on your board. [Build your own](../boards/zephyr/b_u585i_iot02a.md#build), with images in it or for your shield.
 
-It is the same firmware as the one that you build, without images. The only difference is that it trusts these certificate authorities, so that `ocre pull` works with the usual registries:
+It is the same firmware as the one that you build, without images, and with the same [features](#leave-out-a-feature). The only difference is that it trusts these certificate authorities, so that `ocre pull` works with the usual registries:
 
 | Authority | Certificates | For example, who uses it |
 |-----------|--------------|--------------------------|
@@ -66,6 +66,29 @@ west build -p always -b pico_plus2/rp2350b/m33_0/w src/samples/firmware/zephyr -
 ```
 
 The files are in the Devcontainers. The build fails if one of them is missing. For the simulator and QEMU, this list is the default.
+
+## Leave out a feature
+
+A firmware without a feature needs less flash, and nobody can use it. For NuttX, write the line into a file, and give the file to the script with `-c`. For Zephyr, add the option to the end of the command that builds it, after `--`:
+
+| Feature | NuttX | Zephyr |
+|---------|-------|--------|
+| [Remote control](../../using/RemoteControl.md#nuttx-and-zephyr), which only listens if you have created a file with keys | `# CONFIG_OCRE_REMOTE is not set` | `-DCONFIG_OCRE_REMOTE=n` |
+| The registers of the device, with the driver [`mmio`](../../using/vfs/drivers/mmio.md) | `# CONFIG_OCRE_VFS_MMIO is not set` | `-DCONFIG_OCRE_VFS_MMIO=n` |
+| UDP in the driver [`net`](../../using/vfs/drivers/net.md#udp-on-nuttx-and-zephyr) | `# CONFIG_OCRE_VFS_NET_UDP is not set` | `-DCONFIG_OCRE_VFS_NET_UDP=n` |
+| [SSH](../../using/RemoteShell.md) | [Without SSH](#without-ssh) | [Two options](#shells-of-zephyr) |
+
+**With `mmio`, everybody who can create containers can control the whole chip.** All the addresses are allowed, also some that can break the board for good. Read about the [security](../../using/vfs/drivers/mmio.md#security) of this driver, which also explains how to allow fewer addresses. If you do not trust everybody with a shell on the device, or with a key for the remote control, leave it out.
+
+[Flash and memory](../FlashAndMemory.md#what-each-part-needs) has what some of them need.
+
+## Features that are off
+
+| Feature | Why it is off | How to switch it on |
+|---------|---------------|---------------------|
+| [Memory shared](../../containers/WritingContainers.md#shared-heap) between containers | No sample needs it. A container that asks for it is not created | In the same way as above: `CONFIG_OCRE_SHARED_HEAP=y` for NuttX, and `-DCONFIG_OCRE_SHARED_HEAP=y` for Zephyr |
+| [Refuse images without a signature](../../using/SignedImages.md#only-run-signed-images) | You have to choose the keys | With the keys, as its page explains |
+| [AOT images](../../containers/WritingContainers.md#aot-images), on NuttX and on the ESP32-S3 | It was not tested on NuttX, and does not work on this chip | For NuttX, `CONFIG_OCRE_WAMR_AOT=y`, as above |
 
 ## NuttX
 

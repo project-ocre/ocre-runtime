@@ -34,22 +34,16 @@ set -- "-DOCRE_HTTPS_CA_FILES=$CERTIFICATES" "$@"
 
 case "$BOARD" in
     native_sim*)
-        set -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;$CLI/firmware.conf;$CLI/remote.conf" "$@"
+        set -- "-DEXTRA_CONF_FILE=boards/overlay-nsos.conf;$CLI/firmware.conf;$CLI/native_sim.conf" "$@"
         ;;
     mps2/an521/*)
         # QEMU
-        set -- "-DEXTRA_CONF_FILE=$CLI/firmware.conf;$CLI/qemu.conf" "$@"
+        set -- "-DEXTRA_CONF_FILE=$CLI/firmware.conf" "$@"
         ;;
     *)
         # The image is in the firmware, because a board can have no network
         mkdir -p build.images
         python3 "$CLI/test_cli.py" image build.images/cli.tar
-
-        # The firmware does not have the files for UDP yet. B-U585I-IOT02A has no network.
-        case "$BOARD" in
-            b_u585i_iot02a*) ;;
-            *) set -- -DCONFIG_OCRE_VFS_NET_UDP=y "$@" ;;
-        esac
 
         set -- "-DEXTRA_CONF_FILE=$CLI/board.conf" "-DOCRE_PRELOADED_IMAGES=$PWD/build.images/cli.tar" "$@"
         ;;

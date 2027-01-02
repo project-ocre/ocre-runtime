@@ -114,7 +114,7 @@ These are its own options:
 
 ### Remote control
 
-`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. Besides the network, it needs the encryption, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). With the same options as there, add:
+`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. Our firmware has it. In your own one, it is off by default. Besides the network, it needs the encryption, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). With the same options as there, add:
 
 ```text
 CONFIG_OCRE_REMOTE=y
@@ -272,11 +272,7 @@ By default, the downloads only support http. With `CONFIG_OCRE_DOWNLOAD_HTTPS=y`
 | `CONFIG_MBEDTLS_SSL_PROTO_TLS1_2` | Older [servers](#servers). Without it, only TLS 1.3 |
 | `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` | `2048` saves memory. A longer request, for example with the token of a registry, is sent in several parts |
 
-This has a cost: on the Pico Plus 2 W, https needs 151 KB of flash and 10 KB of static RAM, together with the check of [signatures](#signatures). During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3. If you do not need it, disable it in our firmware with a file for `-c` that has this line:
-
-```text
-# CONFIG_OCRE_DOWNLOAD_HTTPS is not set
-```
+This has a cost: on the Pico Plus 2 W, https needs 151 KB of flash and 10 KB of static RAM, together with the check of [signatures](#signatures). During a download, it needs up to 90 KB of the heap, and half of the 8 KB of a stack in `ocred` (`CONFIG_OCRE_COMMAND_STACK_SIZE`), measured on an ESP32-S3.
 
 #### Trusted certificates
 
@@ -331,7 +327,7 @@ The default options of Mbed TLS in NuttX have the usual algorithms, with RSA key
 |--------|---------|-------------|
 | `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | 65536 | Size in bytes |
 
-It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
+Our firmware does not have it, unless you [switch it on](../samples/firmware.md#features-that-are-off). It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
 
 ### Threads
 

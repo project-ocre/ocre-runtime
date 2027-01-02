@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -133,6 +134,11 @@ static int check_key_file(struct ocre_error *error)
 	return 0;
 }
 
+static bool has_key_file(void)
+{
+	return true;
+}
+
 #else
 
 /* Returns the result of the function, and tells the user why the file cannot be used */
@@ -185,6 +191,20 @@ static bool needs_tls(void)
 static int check_key_file(struct ocre_error *error)
 {
 	return ocre_ipc_key_read(CONFIG_OCRE_REMOTE_KEY_FILE, NULL, NULL, error);
+}
+
+/* Our firmware has the remote control, and most users never create the file. So this is not an error. */
+static bool has_key_file(void)
+{
+	struct stat st;
+
+	if (stat(CONFIG_OCRE_REMOTE_KEY_FILE, &st) && errno == ENOENT) {
+		fprintf(stderr, "The remote control is off, because there is no file '%s'\n",
+			CONFIG_OCRE_REMOTE_KEY_FILE);
+		return false;
+	}
+
+	return true;
 }
 
 #endif
@@ -404,6 +424,10 @@ void ocred_remote_start(const char *path)
 
 	server_path = path;
 	listener = -1;
+
+	if (!has_key_file()) {
+		return;
+	}
 
 	if (ocre_ipc_address_parse(CONFIG_OCRE_REMOTE_ADDRESS, &address, &error) || start(&address, &error)) {
 		fprintf(stderr, "There is no remote control: %s\n", error.text);

@@ -74,7 +74,7 @@ These are its own options:
 
 ### Remote control
 
-`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. It is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 17 KB of flash and 2 KB of RAM more, without the clients.
+`CONFIG_OCRE_REMOTE` lets the `ocre` command of a computer [control the containers](../../using/RemoteControl.md#nuttx-and-zephyr) over the network. Our firmware has it. In your own one, it is off by default. It needs `CONFIG_NET_TCP`, and a source of random numbers in the hardware, as the [downloads with https](#downloads-with-https). It enables what it needs of Mbed TLS. In a firmware that already has these downloads, it needs about 14 KB of flash and 2 KB of RAM more, without the clients.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -112,7 +112,7 @@ This has a cost, which was measured with our firmware. The RAM is always used, a
 
 | | Pico Plus 2 W | ESP32-S3 |
 |---|---|---|
-| Flash | About 35 KB | About 70 KB |
+| Flash | About 30 KB | About 70 KB |
 | Internal RAM | About 27 KB | About 27 KB |
 | Time to create the key, which is random | 1 minute, in one test | Between 2 and 5 minutes, in three tests |
 
@@ -156,11 +156,13 @@ Mbed TLS checks the [signatures](../../using/SignedImages.md) of the images. It 
 
 This is how much flash the signatures need, measured with our firmware for the Pico Plus 2 W:
 
-| | With https | Without https |
-|---|---|---|
-| Both types | 15 KB | 31 KB |
-| Only P-384 | 8 KB | 25 KB |
-| Only P-521 | 15 KB | 26 KB |
+| Types | Flash |
+|-------|-------|
+| Both | 14 KB |
+| Only P-384 | 7 KB |
+| Only P-521 | 14 KB |
+
+It is more in a firmware without [https](#downloads-with-https) and the [remote control](#remote-control), because they use the same parts of Mbed TLS.
 
 They need almost no static RAM. A check needs up to 7 KB of the C library heap, and about 2 KB of the stack. [This is how long it takes](../../using/SignedImages.md#create-a-key-pair).
 
@@ -245,7 +247,7 @@ On Arm boards, AOT images also need changes in the memory protection unit and th
 |--------|---------|-------------|
 | `CONFIG_OCRE_SHARED_HEAP_BUF_SIZE` | 65536 | Size in bytes |
 
-It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
+Our firmware does not have it, unless you [switch it on](../samples/firmware.md#features-that-are-off). It is allocated for each context, when a container needs it. To give the registers of a device to a container, use the driver [`mmio`](../../using/vfs/drivers/mmio.md).
 
 ### Threads
 

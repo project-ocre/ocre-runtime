@@ -206,7 +206,7 @@ An image with virtual files runs on Linux, NuttX and Zephyr without a change, an
 | [`stream`](drivers/stream.md#differences-between-the-systems) | Yes | Yes, 1 KB can wait, 15 clients | The same | The same, or a server with more clients |
 | [`tcp_client`](drivers/tcp_client.md#differences-between-the-systems) | Yes | Yes, 5 sockets | Yes, 5 sockets, no `shutdown()` | A program that ends its request with `shutdown()` |
 | [`tcp_server`](drivers/tcp_server.md#differences-between-the-systems) | Yes | Yes, 4 clients, only IPv4 | Yes, 4 clients, no `shutdown()` | A server with more clients |
-| [`net`](drivers/net.md#differences-between-the-systems) | Yes | Yes, with the limits of `tcp_client` and `tcp_server` on NuttX. UDP is not enabled by default | Yes, with the limits of `tcp_client` and `tcp_server` on Zephyr. UDP is not enabled by default | The same, or a program that uses UDP |
+| [`net`](drivers/net.md#differences-between-the-systems) | Yes | Yes, with the limits of `tcp_client` and `tcp_server` on NuttX. UDP if it is enabled | Yes, with the limits of `tcp_client` and `tcp_server` on Zephyr. UDP if it is enabled | The same, or a program that uses UDP |
 | [`timer`](drivers/timer.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`timerfd`](drivers/timerfd.md#differences-between-the-systems) | Yes | Yes, precise to a tick | The same | Nothing, except for very short times |
 | [`messages`](drivers/messages.md#differences-between-the-systems) | Yes | Yes | Yes | Nothing |
@@ -258,7 +258,7 @@ They can be used together. A container can also have virtual files without any c
 
 ## NuttX and Zephyr
 
-Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. They have the same names on both systems. Without it, a container with virtual files is not created. Only [directories](drivers/bind.md#only-directories) that can be written also work without it. The [firmware](../../building/samples/firmware.md) samples enable it.
+Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. They have the same names on both systems. Without it, a container with virtual files is not created. Only [directories](drivers/bind.md#only-directories) that can be written also work without it. The [firmware](../../building/samples/firmware.md) samples enable all of them.
 
 | Option | Default |
 |--------|---------|
@@ -277,6 +277,7 @@ Each driver has an option, and there is one for all of them, `CONFIG_OCRE_VFS`. 
 | `CONFIG_OCRE_VFS_STREAM_SIZE`, `CONFIG_OCRE_VFS_STREAM_QUEUE` | 1024 bytes for each direction of a connection, and 4 clients that wait for each server. Check the [limits](drivers/stream.md#differences-between-the-systems) |
 | `CONFIG_OCRE_VFS_GPIO` | With `CONFIG_DEV_GPIO` on NuttX, and with `CONFIG_GPIO` on Zephyr |
 | `CONFIG_OCRE_VFS_MMIO` | No. Check its [risks](drivers/mmio.md#security) first |
+| `CONFIG_OCRE_VFS_MMIO_START`, `CONFIG_OCRE_VFS_MMIO_END` | `0x0` and `0xffffffff`: all addresses are [allowed](drivers/mmio.md#security) |
 | `CONFIG_OCRE_VFS_MAX_FILES` | 16 virtual files open at the same time, for each container |
 
 ### NuttX

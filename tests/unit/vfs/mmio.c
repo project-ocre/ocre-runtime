@@ -275,10 +275,12 @@ static void test_end_of_memory(void)
 	mmio_start = 0x1000;
 	mmio_end = UINTPTR_MAX;
 
-	/* This one does not exist with 32 bits. Nobody has the registers at 0x1000 yet. */
+	/* This one does not exist with 32 bits. With 64 bits, it is not the same as 0x1000, which is also free. */
 
-	TEST_ASSERT_TRUE(UINTPTR_MAX > UINT32_MAX ||
-			 !ocre_vfs_create((const char *[]){"/d=mmio,addr=0x100001000,size=4", NULL}, NULL, NULL, NULL));
+	struct ocre_vfs *high =
+		ocre_vfs_create((const char *[]){"/d=mmio,addr=0x100001000,size=4", NULL}, NULL, NULL, NULL);
+
+	TEST_ASSERT_TRUE((UINTPTR_MAX > UINT32_MAX) == (high != NULL));
 
 	struct ocre_vfs *last = ocre_vfs_create((const char *[]){devices[0], NULL}, NULL, NULL, NULL);
 	struct ocre_vfs *first =
@@ -288,6 +290,51 @@ static void test_end_of_memory(void)
 	TEST_ASSERT_NULL(ocre_vfs_create((const char *[]){devices[1], NULL}, NULL, NULL, NULL));
 	ocre_vfs_destroy(first);
 	ocre_vfs_destroy(last);
+	ocre_vfs_destroy(high);
+
+	/* One register more */
+
+	snprintf(devices[0], sizeof(devices[0]), "mmio,addr=0x%jx,size=8", (uintmax_t)UINTPTR_MAX - 3);
+	TEST_ASSERT_FALSE(mounted_create(devices[0]));
+}
+
+/* What a firmware for a 32-bit processor allows by default. No register is used. */
+static void test_all_addresses(void)
+{
+	static const struct {
+		const char *device;
+		bool valid;
+	} cases[] = {
+		{"mmio,addr=0,size=4", true},
+		{"mmio,addr=0xfffffffc,size=4", true},
+		{"mmio,addr=0xfffffffe,size=2,width=2", true},
+		{"mmio,addr=0xffffffff,size=1,width=1", true},
+		{"mmio,addr=0,size=0xffffffff,width=1", true},
+		{"mmio,addr=4,size=0xfffffffc", true},
+		/* One register more */
+		{"mmio,addr=0xfffffffc,size=8", false},
+		{"mmio,addr=0xfffffffe,size=4,width=2", false},
+		{"mmio,addr=0xffffffff,size=2,width=1", false},
+		{"mmio,addr=8,size=0xfffffffc", false},
+		/* The sum is 0 or more again, with 32 and with 64 bits */
+		{"mmio,addr=0x10,size=0xfffffff0", true},
+		{"mmio,addr=0x10,size=0xfffffff4", false},
+		{"mmio,addr=0x10,size=0xfffffffffffffff0", false},
+		{"mmio,addr=0x10,size=0xfffffffffffffffc", false},
+		/* The first 32 bits are never left out */
+		{"mmio,addr=0x100000000,size=4", false},
+		{"mmio,addr=0x140000000,size=4", false},
+		{"mmio,addr=0,size=0x100000004", false},
+		{"mmio,addr=0x10000000000000000,size=4", false},
+	};
+
+	mmio_start = 0;
+	mmio_end = UINT32_MAX;
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		TEST_ASSERT_EQUAL_INT_MESSAGE(cases[i].valid, mounted_create(cases[i].device), cases[i].device);
+		mounted_destroy();
+	}
 }
 
 /* The program knows the width of the registers, so it has to be the same */
@@ -335,6 +382,7 @@ int main(void)
 	RUN_TEST(test_files);
 	RUN_TEST(test_one_owner);
 	RUN_TEST(test_end_of_memory);
+	RUN_TEST(test_all_addresses);
 	RUN_TEST(test_protocol);
 
 	return UNITY_END();

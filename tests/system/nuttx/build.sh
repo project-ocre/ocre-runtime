@@ -48,8 +48,8 @@ if [ "$SUITE" = cli ]; then
     # The others download it. A real board could have no network.
     case "$BOARD" in
         sim | qemu-*)
-            HTTPS="-c $HERE/../../../src/samples/firmware/nuttx/remote.conf -c $HERE/configs/remote.conf $HTTPS"
-            [ "$BOARD" != sim ] || HTTPS="$HTTPS -c $HERE/configs/remote-sim.conf"
+            HTTPS="-c $HERE/configs/remote.conf $HTTPS"
+            [ "$BOARD" != sim ] || HTTPS="$HTTPS -c $HERE/configs/cli-sim.conf"
             ;;
         *)
             IMAGES="$BUILD_DIR/cli.tar"

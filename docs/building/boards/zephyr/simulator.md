@@ -153,4 +153,4 @@ CI uses `native_sim` for the [system tests on Zephyr](../../../contributing/test
 
 - The simulator only runs on Linux.
 - There is no hardware: no sensors, and no LED and button except for the simulated pins.
-- There is no source of random numbers, so others can predict them. With https, somebody in the network could then read and change what you download, and others can also predict the key of the SSH server. So only use both for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`.
+- There is no source of random numbers, so others can predict them. With https and the [remote control](../../../using/RemoteControl.md), somebody in the network could then read and change everything, and others can also predict the key of the SSH server. So only use these for tests. The driver [`random`](../../../using/vfs/drivers/random.md) only works with `nowait`.

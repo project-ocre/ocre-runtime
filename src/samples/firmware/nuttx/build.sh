@@ -140,13 +140,17 @@ done
 # The options
 
 CONFIG="$BUILD_DIR/extra.conf"
+USER_CONFIG="$BUILD_DIR/user.conf"
 IMAGES="$BUILD_DIR/images.c"
 
-cat "$HERE/prj.conf" "$HERE/webclient.conf" "$HERE/ssh.conf" > "$CONFIG"
+# The files of this sample
+PARTS="prj.conf webclient.conf ssh.conf"
 if [ -f "$HERE/boards/$BOARD.conf" ]; then
-    ! grep -q "^CONFIG_OCRE_DOWNLOAD_HTTPS=y" "$HERE/boards/$BOARD.conf" || cat "$HERE/https.conf" >> "$CONFIG"
-    cat "$HERE/boards/$BOARD.conf" >> "$CONFIG"
+    # The remote control needs the same from the hardware
+    ! grep -q "^CONFIG_OCRE_DOWNLOAD_HTTPS=y" "$HERE/boards/$BOARD.conf" || PARTS="$PARTS https.conf remote.conf"
+    PARTS="$PARTS boards/$BOARD.conf"
 fi
+: > "$USER_CONFIG"
 
 COUNT=0
 NAMES=
@@ -191,7 +195,8 @@ while getopts "i:c:t:a:" OPTION; do
 "
             COUNT=$((COUNT + 1))
             ;;
-        c) cat "$OPTARG" >> "$CONFIG" ;;
+        # The last line can be without an end, and the next file must not continue it
+        c) { cat "$OPTARG" && echo; } >> "$USER_CONFIG" ;;
         t) CERTIFICATES="$CERTIFICATES $(cd "$(dirname "$OPTARG")" && pwd)/$(basename "$OPTARG")" ;;
         a)
             # Without a match, the pattern itself is the name. A new category also has files, such as its
@@ -214,11 +219,55 @@ done
 printf 'const struct ocre_firmware_image ocre_firmware_images[] = {\n%s\t{0}};\n' "$NAMES" >> "$IMAGES"
 cmp -s "$IMAGES" "$FIRMWARE/images.c" || cp "$IMAGES" "$FIRMWARE/images.c"
 
-# The last value of an option counts
+# The last value of an option counts, so the ones of the user are at the end. A comment can also have the name of an option.
+
+write_config() {
+    (cd "$HERE" && for PART in $PARTS; do cat "$PART"; done) > "$CONFIG"
+    cat "$USER_CONFIG" >> "$CONFIG"
+}
+
+last_value() {
+    grep -E "^($1=.*|# $1 is not set)\$" "$CONFIG" | tail -n 1
+}
 
 is_enabled() {
-    grep "$1[ =]" "$CONFIG" | tail -n 1 | grep -q "=y"
+    [ "$(last_value "$1")" = "$1=y" ]
 }
+
+is_disabled() {
+    [ "$(last_value "$1")" = "# $1 is not set" ]
+}
+
+# If somebody has disabled the downloads, https, the remote control or SSH with -c, the options that it needs are not
+# there. So do not use our file with them. What the user has written always stays.
+
+leave_out() {
+    PARTS="$(echo " $PARTS " | sed "s| $1 | |")"
+    write_config
+}
+
+leave_out_unless() {
+    FILE="$1"
+    shift
+    for OPTION in "$@"; do
+        ! is_enabled "$OPTION" || return 0
+    done
+
+    leave_out "$FILE"
+}
+
+write_config
+leave_out_unless webclient.conf CONFIG_NETUTILS_WEBCLIENT
+# It is a part of ocred, which needs the downloads
+if is_disabled CONFIG_SYSTEM_OCRE_DAEMON || is_disabled CONFIG_NETUTILS_WEBCLIENT; then
+    leave_out remote.conf
+else
+    leave_out_unless remote.conf CONFIG_OCRE_REMOTE
+fi
+# The signatures of the images and the remote control also need Mbed TLS
+leave_out_unless https.conf CONFIG_OCRE_DOWNLOAD_HTTPS CONFIG_OCRE_ONLY_SIGNED_IMAGES CONFIG_OCRE_SIGNATURE_P384 \
+    CONFIG_OCRE_SIGNATURE_P521 CONFIG_OCRE_REMOTE
+leave_out_unless ssh.conf CONFIG_NETUTILS_DROPBEAR
 
 # In a simulator, https should work without more options. Its memory is large enough for all the authorities of a release.
 # For a board, the user chooses them.
@@ -245,25 +294,6 @@ fi
 
 [ -z "$CERTIFICATES" ] || echo "CONFIG_OCRE_HTTPS_CA_FILES=\"${CERTIFICATES# }\"" >> "$CONFIG"
 
-# If somebody has disabled the downloads, https or SSH with -c, the options that it needs are not there
-
-remove_unless() {
-    FILE="$1"
-    shift
-    for OPTION in "$@"; do
-        ! is_enabled "$OPTION" || return 0
-    done
-
-    grep -vxFf "$HERE/$FILE" "$CONFIG" > "$CONFIG.new"
-    mv "$CONFIG.new" "$CONFIG"
-}
-
-remove_unless webclient.conf CONFIG_NETUTILS_WEBCLIENT
-# The signatures of the images and the remote control also need Mbed TLS
-remove_unless https.conf CONFIG_OCRE_DOWNLOAD_HTTPS CONFIG_OCRE_ONLY_SIGNED_IMAGES CONFIG_OCRE_SIGNATURE_P384 \
-    CONFIG_OCRE_SIGNATURE_P521 CONFIG_OCRE_REMOTE
-remove_unless ssh.conf CONFIG_NETUTILS_DROPBEAR
-
 add_options
 
 # Configuration. If neither it nor the options that exist have changed, do not touch it, because NuttX would build
@@ -281,7 +311,7 @@ if [ ! -f nuttx/.config ] || ! cmp -s configured.new configured; then
     [ ! -f nuttx/.config ] || make -C nuttx distclean > configure.log
 
     # Only the last value of each option
-    awk '/^CONFIG_|^# CONFIG_.* is not set/ { match($0, /CONFIG_[A-Za-z0-9_]*/)
+    awk '/^CONFIG_|^# CONFIG_[A-Za-z0-9_]* is not set$/ { match($0, /CONFIG_[A-Za-z0-9_]*/)
         value[substr($0, RSTART, RLENGTH)] = $0 } END { for (name in value) print value[name] }' extra.conf > expected.conf
 
     # A board has several configurations in NuttX. A line of its file tells which one is the base. The last one counts,
@@ -290,9 +320,22 @@ if [ ! -f nuttx/.config ] || ! cmp -s configured.new configured; then
     (cd nuttx && ./tools/configure.sh -l "$BOARD:${BASE:-nsh}" && cat ../expected.conf >> .config &&
         make olddefconfig) >> configure.log 2>&1 || { cat configure.log; exit 1; }
 
+    # If an option is disabled, the ones that belong to it do not exist. The beginning of their name is the same, as for
+    # CONFIG_OCRE_VFS and CONFIG_OCRE_VFS_MMIO. This is only for our files: an option of the user always has to be there.
+    belongs_to_disabled() {
+        ! grep -qxF "$2" user.conf || return 1
+        PARENT="$1"
+        while [ "${PARENT%_*}" != "$PARENT" ]; do
+            PARENT="${PARENT%_*}"
+            ! grep -qxF "# $PARENT is not set" expected.conf || return 0
+        done
+        return 1
+    }
+
     while IFS= read -r LINE; do
         NAME="$(echo "$LINE" | grep -o 'CONFIG_[A-Za-z0-9_]*')"
-        if ! grep -qxF "$LINE" nuttx/.config && { [ "${LINE#\#}" = "$LINE" ] || grep -q "^$NAME=" nuttx/.config; }; then
+        if ! grep -qxF "$LINE" nuttx/.config && { [ "${LINE#\#}" = "$LINE" ] || grep -q "^$NAME=" nuttx/.config; } &&
+            ! belongs_to_disabled "$NAME" "$LINE"; then
             echo "NuttX did not accept: $LINE"
             exit 1
         fi

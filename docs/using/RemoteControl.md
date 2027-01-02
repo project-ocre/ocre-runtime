@@ -86,12 +86,9 @@ The log has a line for each client that was refused, with its address: `journalc
 
 ### NuttX and Zephyr
 
-The firmware needs the option `CONFIG_OCRE_REMOTE`, which is off by default, and a source of random numbers in the hardware. For our [firmware](../building/samples/firmware.md):
+Our [firmware](../building/samples/firmware.md) has the remote control, unless you [leave it out](../building/samples/firmware.md#leave-out-a-feature). Your own one needs an option, for [NuttX](../building/application/NuttxConfiguration.md#remote-control) or for [Zephyr](../building/application/ZephyrConfiguration.md#remote-control), and a source of random numbers in the hardware.
 
-- **NuttX:** add `-c src/samples/firmware/nuttx/remote.conf` to the command that builds it. This is for the boards with https.
-- **Zephyr:** add `-DCONFIG_OCRE_REMOTE=y` to the end of the command that builds it, after `--`.
-
-Then put the key into the flash of the device. It only listens if this file is there when it starts:
+Put the key into the flash of the device, in the file `/data/ocre.key` with NuttX, and `/lfs/ocre.key` with Zephyr. The device only listens if this file is there when it starts. Without it, nobody can connect, and the device shows `The remote control is off, because there is no file '...'`. This is how to create it:
 
 - **NuttX:** type the line of the file `ocre.key` in the serial console:
 

@@ -115,7 +115,13 @@ Then connect to the port of your computer:
 ssh -p 2222 USER@127.0.0.1
 ```
 
-It is the same for a container that is a server.
+It is the same for a container that is a server, and for the [remote control](../../../using/RemoteControl.md#nuttx-and-zephyr), which has the port 7376. Its key is in the flash, so this also needs [a file for the flash](#keep-the-flash). To forward both ports:
+
+```sh
+-netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:2222,hostfwd=tcp:127.0.0.1:7376-:7376
+```
+
+Then control it from your computer with `ocre -H tcp://127.0.0.1:7376 -K ocre.key ps`.
 
 ## Test
 

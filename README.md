@@ -74,7 +74,7 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 | **What a container can use** | | | |
 | Files, mounts and named volumes | ✅ | ✅ | ✅ |
 | Network | ✅ | ✅ | ✅ |
-| [Memory shared](docs/containers/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ [^option] | ✅ [^option] |
+| [Memory shared](docs/containers/WritingContainers.md#shared-heap) with other containers | ✅ | ✅ [^shared] | ✅ [^shared] |
 | **[Virtual files](docs/using/vfs/README.md#the-drivers)**, some of them experimental | | | |
 | Files: [`null`](docs/using/vfs/drivers/null.md), [`random`](docs/using/vfs/drivers/random.md), and [`bind`](docs/using/vfs/drivers/bind.md) for a file or a directory of the host, and on Linux and NuttX also a device | ✅ | ✅ | ✅ |
 | Connections between containers: [`pipe`](docs/using/vfs/drivers/pipe.md) and [`stream`](docs/using/vfs/drivers/stream.md) | ✅ | ✅ | ✅ |
@@ -95,7 +95,9 @@ Our mission is to make it as easy to develop and securely deploy apps for the bi
 
 [^aot]: Except for a program that is compiled ahead of time, while it only calculates. Check [AOT images](docs/containers/WritingContainers.md#aot-images).
 
-[^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample does not enable.
+[^option]: It needs a build option, which the [firmware](docs/building/samples/firmware.md) sample enables.
+
+[^shared]: It needs a build option, which the [firmware](docs/building/samples/firmware.md#features-that-are-off) sample does not enable.
 
 Images are built, pushed and pulled as for Docker and Podman, and can have other files next to the program. But the program must be WebAssembly with WASI. Ocre does not run programs for Linux. [All the differences](docs/using/DifferencesFromDocker.md) are on one page.
 

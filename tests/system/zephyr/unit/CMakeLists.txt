@@ -33,7 +33,7 @@ target_sources(app
     ${UNIT}/ocre/ocre_fixture.c
     ${UNIT}/ocre/oci/oci_fixture.c
     ${UNIT}/vfs/mounted.c
-    # The firmware has no remote control, so it also does not have these
+    # The firmware of this test has no remote control, so it also does not have these
     ${OCRE_ROOT}/src/ipc/address.c
     ${OCRE_ROOT}/src/ipc/key.c
     ${OCRE_ROOT}/src/ipc/protocol.c

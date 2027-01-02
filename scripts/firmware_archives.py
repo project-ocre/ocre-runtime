@@ -90,6 +90,10 @@ This page explains it:
 
 {url}/docs/using/RemoteShell.md#{system}
 
+Another computer can also control the containers. Nobody can do this until you create a key for it:
+
+{url}/docs/using/RemoteControl.md#nuttx-and-zephyr
+
 For downloads with https, the firmware trusts the certificate authorities of GitHub and of other large
 services. For another one, build your own firmware. This is the list:
 

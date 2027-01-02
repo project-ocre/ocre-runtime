@@ -139,7 +139,6 @@ jobs:
 
       # With the same firmware, and the ocre command of this computer
       - name: Run test with the remote control
-        if: startsWith(matrix.board, 'native_sim')
         env:
           OCRE_CLI_TIMEOUT: 1200
         run: |

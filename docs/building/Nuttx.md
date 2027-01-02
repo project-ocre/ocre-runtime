@@ -142,12 +142,12 @@ The build script makes the configuration again when one of its files changes, an
 
 1. The configuration of the board in NuttX, which the line `# NuttX configuration: NAME` of the board chooses, or `nsh`
 2. `prj.conf`, `webclient.conf` and `ssh.conf`, for all the boards
-3. `https.conf`, if the file of the board enables the downloads with https
+3. `https.conf` and `remote.conf`, if the file of the board enables the downloads with https
 4. The file of the board, in the directory `boards`
 5. The files of `-c`
 6. The certificates of `-t`, or the [default](samples/firmware.md#https-with-nuttx) for the simulator and QEMU, and what the script of the board adds
 
-If a file of `-c` disables the downloads, https or SSH, the script also removes the options of `webclient.conf`, `https.conf` or `ssh.conf`.
+If a file of `-c` disables the downloads, https, the remote control or SSH, the script does not use `webclient.conf`, `https.conf`, `remote.conf` or `ssh.conf`, and leaves out the lines of its other files that need this feature. All the lines of your own files stay. If NuttX does not accept one of them, the build fails.
 
 ### Build-time variables
 
