@@ -156,8 +156,10 @@ static int ask_password(const struct ocre_shell_session *session, char *password
 	size_t len = 0;
 	struct ocre_platform_terminal terminal;
 
-	ocre_shell_message(session, "Password: ");
+	/* First this. Otherwise, the terminal shows a password that is typed at once, and Ctrl-C ends the program */
+
 	ocre_platform_terminal_open(&terminal, session->io->in);
+	ocre_shell_message(session, "Password: ");
 
 	while (terminal.input >= 0 && !ret) {
 		char key;

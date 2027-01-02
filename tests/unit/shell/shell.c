@@ -1532,6 +1532,8 @@ struct typist {
 	const char *keys;
 	int user; /* The side of the terminal with the keyboard */
 	int terminal;
+	int messages; /* What the program writes */
+	int filled;   /* How many bytes are already there */
 };
 
 /* Nobody types a password before the terminal is ready. Until then, the terminal itself would use some of the keys. */
@@ -1539,12 +1541,19 @@ static void *type_keys(void *arg)
 {
 	struct termios settings;
 	const struct typist *typist = arg;
+	char messages[1];
+	int tries = 5000;
 
-	while (!tcgetattr(typist->terminal, &settings) && (settings.c_lflag & (ECHO | ICANON | ISIG))) {
+	while (!tcgetattr(typist->terminal, &settings) && (settings.c_lflag & (ECHO | ICANON | ISIG)) && --tries) {
 		__real_poll(NULL, 0, 1); /* usleep() is the one of fake_ocre.c */
 	}
 
-	return write(typist->user, typist->keys, strlen(typist->keys)) < 0 ? NULL : arg;
+	/* Only what is there to fill it, and not the question that comes then */
+
+	for (int i = 0; i < typist->filled; i += read(typist->messages, messages, 1) > 0) {
+	}
+
+	return write(typist->user, typist->keys, strlen(typist->keys)) < 0 || !tries ? NULL : arg;
 }
 
 /* Log in at a terminal where the user types these keys. Returns the exit status. */
@@ -1552,6 +1561,7 @@ static int log_in_at_terminal(const char *keys)
 {
 	int rc;
 	struct ocre_shell_io io = terminal_io;
+	int messages[2];
 	const int user = posix_openpt(O_RDWR | O_NOCTTY);
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, user);
@@ -1559,17 +1569,30 @@ static int log_in_at_terminal(const char *keys)
 	io.in = open(ptsname(user), O_RDWR | O_NOCTTY);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, io.in);
 
+	/* There is no room for a message yet. So the terminal has to be ready before the question for the password. */
+
+	TEST_ASSERT_EQUAL_INT(0, pipe(messages));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(messages[0], F_SETFL, O_NONBLOCK) || fcntl(messages[1], F_SETFL, O_NONBLOCK));
+	int filled = 0;
+	while (write(messages[1], "", 1) > 0) {
+		filled++;
+	}
+	TEST_ASSERT_EQUAL_INT(0, fcntl(messages[1], F_SETFL, 0));
+	io.err = messages[1];
+
 	void *typed;
 	pthread_t thread;
 	struct termios old, after;
-	struct typist typist = {.keys = keys, .user = user, .terminal = io.in};
+	struct typist typist = {
+		.keys = keys, .user = user, .terminal = io.in, .messages = messages[0], .filled = filled};
 
 	TEST_ASSERT_EQUAL_INT(0, tcgetattr(io.in, &old));
 	TEST_ASSERT_TRUE(old.c_lflag & ECHO);
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, type_keys, &typist));
 
 	fake.calls[0] = '\0';
-	rc = run_with(io, 5, (char *[]){"ocre", "login", "-u", "me", "ghcr.io", NULL});
+	reset_options();
+	rc = ocre_shell(fake_context, &io, 5, (char *[]){"ocre", "login", "-u", "me", "ghcr.io", NULL});
 
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, &typed));
 	TEST_ASSERT_NOT_NULL(typed);
@@ -1579,8 +1602,14 @@ static int log_in_at_terminal(const char *keys)
 	TEST_ASSERT_EQUAL_INT(0, tcgetattr(io.in, &after));
 	TEST_ASSERT_EQUAL_HEX(old.c_lflag, after.c_lflag);
 	TEST_ASSERT_EQUAL_HEX(old.c_iflag, after.c_iflag);
-	TEST_ASSERT_EQUAL_STRING_LEN("Password: \n", captured_stderr, 11);
 
+	char text[64] = "";
+
+	TEST_ASSERT_GREATER_THAN_INT(0, read(messages[0], text, sizeof(text) - 1));
+	TEST_ASSERT_EQUAL_STRING_LEN("Password: \n", text, 11);
+
+	close(messages[0]);
+	close(messages[1]);
 	close(io.in);
 	close(user);
 
