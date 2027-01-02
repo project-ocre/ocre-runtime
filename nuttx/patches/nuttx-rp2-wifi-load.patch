@@ -1,0 +1,471 @@
+drivers/wireless/bcm43xxx: Keep the network alive under load.
+
+Three corrections for the Wi-Fi chip CYW43439. If many packets arrive at the same
+time, the answers to them took all the buffers, and the network stopped for up to
+a minute. The driver also sent when the chip had no room, and waited too long for
+the chip to wake up.
+
+https://github.com/apache/nuttx/pull/24359
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+From 723630b542fd354cd57bd26d5c976a7ec25ecf03 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sun, 27 Dec 2026 19:12:54 +0100
+Subject: [PATCH 1/3] drivers/wireless/bcm43xxx: Limit the replies that wait to
+ be sent.
+
+The network sends a reply, for example an ICMP error, in the buffer of the
+received frame.  The limit of half the pool for the frames to send does not
+count these buffers.  When frames came faster than the replies left, the
+replies took all the buffers.  Nothing could be received then, and the
+credit to send more comes with the received frames.
+
+Count the replies, and drop a reply when a quarter of the pool holds
+replies.  The network's own frames still take up to a half, so at least one
+buffer remains to receive with a pool of 3 or more.  This holds for SDIO and
+gSPI.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ .../wireless/ieee80211/bcm43xxx/bcmf_gspi.h   |  3 +++
+ .../ieee80211/bcm43xxx/bcmf_interface.c       |  6 +++++
+ .../ieee80211/bcm43xxx/bcmf_interface.h       |  1 +
+ .../wireless/ieee80211/bcm43xxx/bcmf_sdio.h   |  3 +++
+ .../wireless/ieee80211/bcm43xxx/bcmf_sdpcm.c  | 24 +++++++++++++++++++
+ 5 files changed, 37 insertions(+)
+
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.h b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.h
+index dacea2a5cf..5882cd6c27 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.h
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.h
+@@ -74,6 +74,7 @@
+  *  struct list_node       tx_queue;       --- Queue of frames to transmit
+  *  struct list_node       rx_queue;       --- Queue of frames for receiving
+  *  volatile int           tx_queue_count; --- Count of items in TX queue
++ *  int                    reply_count;    --- Count of replies in TX queue
+  *  bool                   rx_waiting;     --- Receiver waits for a frame
+  */
+ 
+@@ -104,6 +105,8 @@ typedef struct bcmf_gspi_dev_s
+   struct list_node tx_queue;       /* Queue of frames to transmit */
+   struct list_node rx_queue;       /* Queue of frames used to receive */
+   volatile int tx_queue_count;     /* Count of items in TX queue */
++  int reply_count;                 /* Received frames that carry a reply
++                                    * (under queue_lock) */
+   bool rx_waiting;                 /* A frame waits in the chip for a
+                                     * free buffer (under queue_lock) */
+ } bcmf_gspi_dev_t;
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c
+index 44c2161fc8..993ec84580 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c
+@@ -83,6 +83,11 @@ void bcmf_interface_free_frame(FAR struct bcmf_dev_s  *priv,
+       ibus->tx_queue_count--;
+     }
+ 
++  if (iframe->reply)
++    {
++      ibus->reply_count--;
++    }
++
+   /* The bus thread left a frame in the chip for want of a buffer: wake
+    * it to read the frame now.
+    */
+@@ -169,5 +174,6 @@ bcmf_interface_frame_t
+   iframe->header.base = iframe->data;
+   iframe->header.data = iframe->data;
+   iframe->tx          = tx;
++  iframe->reply       = false;
+   return iframe;
+ }
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h
+index ce590f31cd..99a4aecac5 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h
+@@ -78,6 +78,7 @@ typedef struct bcmf_interface_frame_s
+ {
+   struct bcmf_frame_s header;
+   bool                tx;
++  bool                reply;    /* A received frame that carries a reply */
+   struct list_node    list_entry;
+   uint8_t             pad[CONFIG_IEEE80211_BROADCOM_DMABUF_ALIGNMENT -
+                           FIRST_WORD_SIZE]
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdio.h b/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdio.h
+index bda258f1b2..ff45a1f3bf 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdio.h
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdio.h
+@@ -82,6 +82,7 @@
+  *  struct list_node       tx_queue;       --- Queue of frames to transmit
+  *  struct list_node       rx_queue;       --- Queue of frames for receiving
+  *  volatile int           tx_queue_count; --- Count of items in TX queue
++ *  int                    reply_count;    --- Count of replies in TX queue
+  */
+ 
+ struct bcmf_sdio_dev_s
+@@ -115,6 +116,8 @@ struct bcmf_sdio_dev_s
+   struct list_node tx_queue;       /* Queue of frames to transmit */
+   struct list_node rx_queue;       /* Queue of frames used to receive */
+   volatile int tx_queue_count;     /* Count of items in TX queue */
++  int reply_count;                 /* Received frames that carry a reply
++                                    * (under queue_lock) */
+   bool rx_waiting;                 /* A frame waits in the chip for a
+                                     * free buffer (under queue_lock) */
+ };
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdpcm.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdpcm.c
+index 70cc0e9d22..a0de6b0c54 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdpcm.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_sdpcm.c
+@@ -55,6 +55,14 @@
+ #define SDPCM_EVENT_CHANNEL   1  /* Asynchronous event frame id */
+ #define SDPCM_DATA_CHANNEL    2  /* Data frame id */
+ 
++/* The network sends a reply in the buffer of the received frame.  At most
++ * a quarter of the buffers hold such replies.  The network's own frames take
++ * up to a half, so buffers to receive remain.
++ */
++
++#define SDPCM_MAX_REPLIES \
++  ((CONFIG_IEEE80211_BROADCOM_FRAME_POOL_SIZE + 3) / 4)
++
+ /****************************************************************************
+  * Private Types
+  ****************************************************************************/
+@@ -474,6 +482,22 @@ int bcmf_sdpcm_queue_frame(FAR struct bcmf_dev_s *priv,
+       DEBUGPANIC();
+     }
+ 
++  if (!control && !iframe->tx)
++    {
++      if (ibus->reply_count >= SDPCM_MAX_REPLIES)
++        {
++          nxmutex_unlock(&ibus->queue_lock);
++
++          /* Drop the reply: its buffer is needed to receive */
++
++          bcmf_interface_free_frame(priv, iframe);
++          return -ENOBUFS;
++        }
++
++      iframe->reply = true;
++      ibus->reply_count++;
++    }
++
+   list_add_tail(&ibus->tx_queue, &iframe->list_entry);
+ 
+   nxmutex_unlock(&ibus->queue_lock);
+-- 
+2.98.0
+
+
+From 9026256d9a3aafbcd9867c46c7fff58fb18b32e3 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sun, 27 Dec 2026 19:12:54 +0100
+Subject: [PATCH 2/3] drivers/wireless/bcm43xxx: Send on gSPI only when the
+ chip can take it.
+
+The chip gives the driver credit: a sequence number that the frames sent
+must not reach.  Without credit, bcmf_gspi_send_f2_frame() waited 10 ms and
+sent the frame anyway, and it did not look at the ready bit of the status.
+On a CYW43439 with many frames to read, the ready bit stayed clear and the
+credit did not move from the first frame sent without credit on, until the
+last frame was read.  With one frame read for each 10 ms sleep, this took
+more than 40 s.
+
+Send only when the chip is ready and gives credit.  Look at the send queue
+after each frame read, not only when no frame can be read: a chip that
+always has a frame would hold up the sender.  Without credit, wait for the
+next frame, which carries new credit.  If none comes for 20 ms and
+the chip is ready with no frame to read, send without credit, as before.
+After 200 ms send one frame in any case.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ .../wireless/ieee80211/bcm43xxx/bcmf_gspi.c   | 88 ++++++++++++++-----
+ .../ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c   |  8 --
+ 2 files changed, 68 insertions(+), 28 deletions(-)
+
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c
+index 695bc7429e..a209a08510 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c
+@@ -60,6 +60,8 @@
+ #define BCMF_GSPI_READY_TRYS            10
+ #define BCMF_GSPI_THREAD_NAME           "bcmf-gspi-thread"
+ #define BCMF_GSPI_LOWPOWER_TIMEOUT_TICK SEC2TICK(2)
++#define BCMF_GSPI_CREDIT_TIMEOUT_TICK   MSEC2TICK(20)
++#define BCMF_GSPI_FORCE_WAITS           10
+ 
+ #ifdef CONFIG_IEEE80211_INFINEON_CYW43439
+ extern const struct bcmf_chip_data g_cyw43439_config_data;
+@@ -344,6 +346,36 @@ static int bcmf_gspi_thread_isr(int isr, FAR void *context, FAR void *arg)
+   return OK;
+ }
+ 
++/****************************************************************************
++ * Name: bcmf_gspi_can_send
++ *
++ * Description:
++ *   Tell if a frame may be sent: the chip is ready, and tx_seq is below the
++ *   credit.  The sequence numbers have 8 bits and wrap around.  "waits" is
++ *   the number of waits without a received frame.  After one, a chip that is
++ *   ready and has no frame to read gets frames without credit.  After
++ *   BCMF_GSPI_FORCE_WAITS any chip gets one, so that the driver does not
++ *   wait forever.
++ *
++ ****************************************************************************/
++
++static bool bcmf_gspi_can_send(FAR bcmf_gspi_dev_t *gbus, uint32_t status,
++                               int waits)
++{
++  if (waits >= BCMF_GSPI_FORCE_WAITS)
++    {
++      return true;
++    }
++
++  if ((status & CYW_REG_STATUS_F2_RECEIVE_RDY) == 0)
++    {
++      return false;
++    }
++
++  return (int8_t)(gbus->max_seq - gbus->tx_seq) > 0 ||
++         (waits > 0 && (status & CYW_REG_STATUS_F2_PKT_AVAIL) == 0);
++}
++
+ /****************************************************************************
+  * Name: bcmf_gspi_thread
+  ****************************************************************************/
+@@ -358,6 +390,8 @@ static int bcmf_gspi_thread(int argc, FAR char **argv)
+   int                    ret;
+   int                    length;
+   bool                   wait_for_event;
++  bool                   wait_for_credit;
++  int                    credit_waits = 0;
+   bool                   enter_low_power = false;
+ 
+   priv = (FAR struct bcmf_dev_s *)((uintptr_t)strtoul(argv[1], NULL, 16));
+@@ -376,7 +410,8 @@ static int bcmf_gspi_thread(int argc, FAR char **argv)
+     {
+       /* Preset the wait for event flag in case we have nothing to do */
+ 
+-      wait_for_event = true;
++      wait_for_event  = true;
++      wait_for_credit = false;
+ 
+       /* Get the device status */
+ 
+@@ -436,6 +471,7 @@ static int bcmf_gspi_thread(int argc, FAR char **argv)
+           if (ret == OK)
+             {
+               wait_for_event = false;
++              credit_waits   = 0;
+             }
+           else
+             {
+@@ -443,32 +479,31 @@ static int bcmf_gspi_thread(int argc, FAR char **argv)
+             }
+         }
+ 
+-      if (wait_for_event)
+-        {
+-          /* Send the frame */
++      /* Send the queued frames, also between the frames read */
+ 
+-          do
++      while (!list_is_empty(&gbus->tx_queue))
++        {
++          if (!bcmf_gspi_can_send(gbus, status, credit_waits))
+             {
+-              ret = bcmf_gspi_send_f2_frame(priv);
+-              status = bcmf_gspi_read_reg_32(gspi,
+-                                             gspi_f0_bus, CYW_REG_STATUS);
++              wait_for_credit = true;
++              break;
+             }
+-          while (ret == OK && (status & CYW_REG_STATUS_F2_RECEIVE_RDY));
+ 
+-          if (ret == OK)
++          if (credit_waits >= BCMF_GSPI_FORCE_WAITS)
+             {
+-              wait_for_event = false;
++              credit_waits = 1;
+             }
+-          else
++
++          ret = bcmf_gspi_send_f2_frame(priv);
++          if (ret != OK)
+             {
+-              if (ret != -ENODATA)
+-                {
+-#ifdef CONFIG_DEBUG_WIRELESS_ERROR
+-                  wlerr("error sending f2 frame: %d\n", ret);
+-#endif
+-                  nxsched_usleep(10 * 1000);
+-                }
++              wlerr("error sending f2 frame: %d\n", ret);
++              wait_for_credit = true;
++              break;
+             }
++
++          wait_for_event = false;
++          status = bcmf_gspi_read_reg_32(gspi, gspi_f0_bus, CYW_REG_STATUS);
+         }
+ 
+       /* No more transfer requests.  Wait for something to happen. */
+@@ -479,7 +514,20 @@ static int bcmf_gspi_thread(int argc, FAR char **argv)
+ 
+           gspi->interrupt_enable(gspi, true);
+ 
+-          if (enter_low_power)
++          if (wait_for_credit)
++            {
++              /* The credit comes in the header of a received frame */
++
++              ret = nxsem_tickwait_uninterruptible(
++                            &gbus->thread_signal,
++                            BCMF_GSPI_CREDIT_TIMEOUT_TICK);
++
++              if (ret == -ETIMEDOUT)
++                {
++                  credit_waits++;
++                }
++            }
++          else if (enter_low_power)
+             {
+               enter_low_power = false;
+ 
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
+index 65847146ee..cbd4a677f9 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
+@@ -327,14 +327,6 @@ int bcmf_gspi_send_f2_frame(FAR struct bcmf_dev_s *priv)
+       return -ENODATA;
+     }
+ 
+-  if (gbus->tx_seq == gbus->max_seq)
+-    {
+-      /* TODO handle this case */
+-
+-      wlwarn("No credit to send frame\n");
+-      nxsched_usleep(10 * 1000);
+-    }
+-
+   if (nxmutex_lock(&gbus->queue_lock) < 0)
+     {
+       DEBUGPANIC();
+-- 
+2.98.0
+
+
+From c05beae6d2d628b794fb231536ed4fb5a3fd8101 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Tue, 29 Dec 2026 09:08:59 +0100
+Subject: [PATCH 3/3] drivers/wireless/bcm43xxx: Wake the chip faster with
+ gSPI.
+
+After two seconds without traffic, the driver lets the chip sleep.  To wake
+it, bcmf_gspi_bus_sleep() and bcmf_gspi_kso_enable() asked for it, and then
+slept 100 ms before they looked for the first time.  So the first frame
+after a pause was about 100 ms late.
+
+Look at once, and then after each millisecond, or after each tick if that is
+longer.  In bcmf_gspi_kso_enable(), wait for both bits.  With one bit, the
+first look would only see the bit that was just written.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ .../wireless/ieee80211/bcm43xxx/bcmf_gspi.c   | 29 ++++++++++++-------
+ 1 file changed, 18 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c
+index a209a08510..896932fb1c 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi.c
+@@ -60,6 +60,7 @@
+ #define BCMF_GSPI_READY_TRYS            10
+ #define BCMF_GSPI_THREAD_NAME           "bcmf-gspi-thread"
+ #define BCMF_GSPI_LOWPOWER_TIMEOUT_TICK SEC2TICK(2)
++#define BCMF_GSPI_WAKEUP_TRYS           1000
+ #define BCMF_GSPI_CREDIT_TIMEOUT_TICK   MSEC2TICK(20)
+ #define BCMF_GSPI_FORCE_WAITS           10
+ 
+@@ -181,6 +182,8 @@ static inline void bcmf_gspi_write_reg_8(FAR gspi_dev_t       *gspi,
+ 
+ static int bcmf_gspi_kso_enable(FAR bcmf_gspi_dev_t *gbus, bool enable)
+ {
++  const uint8_t   awake = SBSDIO_FUNC1_SLEEPCSR_KSO_MASK |
++                          SBSDIO_FUNC1_SLEEPCSR_DEVON_MASK;
+   FAR gspi_dev_t *gspi = gbus->gspi;
+   uint8_t         value;
+   int             loops;
+@@ -199,24 +202,27 @@ static int bcmf_gspi_kso_enable(FAR bcmf_gspi_dev_t *gbus, bool enable)
+     {
+       wlinfo("enable\n");
+ 
+-      loops = 200;
++      /* The chip is awake when both bits are set.  This takes about a
++       * millisecond, so look at once and then often.  A bus that is not
++       * ready reads as 0xff.
++       */
++
++      loops = BCMF_GSPI_WAKEUP_TRYS;
+       while (--loops > 0)
+         {
+           bcmf_gspi_write_reg_8(gspi,
+                                 gspi_f1_backplane,
+                                 SBSDIO_FUNC1_SLEEPCSR,
+-                                  SBSDIO_FUNC1_SLEEPCSR_KSO_MASK
+-                                | SBSDIO_FUNC1_SLEEPCSR_DEVON_MASK);
+-
+-          nxsched_usleep(100 * 1000);
++                                awake);
+ 
+           value = bcmf_gspi_read_reg_8(gspi, 1, SBSDIO_FUNC1_SLEEPCSR);
+ 
+-          if ((value & (SBSDIO_FUNC1_SLEEPCSR_KSO_MASK |
+-                        SBSDIO_FUNC1_SLEEPCSR_DEVON_MASK)) != 0)
++          if ((value & awake) == awake && value != 0xff)
+             {
+               break;
+             }
++
++          nxsched_usleep(1000);
+         }
+ 
+       if (loops <= 0)
+@@ -274,7 +280,7 @@ static int bcmf_gspi_bus_sleep(FAR bcmf_gspi_dev_t *gbus, bool sleep)
+     {
+       wlinfo("disable\n");
+ 
+-      loops = 200;
++      loops = BCMF_GSPI_WAKEUP_TRYS;
+       while (--loops > 0)
+         {
+           /* Request HT Avail */
+@@ -285,9 +291,6 @@ static int bcmf_gspi_bus_sleep(FAR bcmf_gspi_dev_t *gbus, bool sleep)
+                                   SBSDIO_HT_AVAIL_REQ
+                                 | SBSDIO_FORCE_HT);
+ 
+-          /* Wait for High Throughput clock */
+-
+-          nxsched_usleep(100 * 1000);
+           value = bcmf_gspi_read_reg_8(gspi, 1, SBSDIO_FUNC1_CHIPCLKCSR);
+ 
+           if (value & SBSDIO_HT_AVAIL)
+@@ -296,6 +299,10 @@ static int bcmf_gspi_bus_sleep(FAR bcmf_gspi_dev_t *gbus, bool sleep)
+ 
+               break;
+             }
++
++          /* Wait for High Throughput clock */
++
++          nxsched_usleep(1000);
+         }
+ 
+       if (loops <= 0)
+-- 
+2.98.0
+

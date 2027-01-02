@@ -1,0 +1,267 @@
+drivers/wireless/bcm43xxx: Make room for the answer to a received frame.
+
+Under load, the Wi-Fi chip CYW43439 puts more in front of a packet. The network writes its answer behind it, and then the
+answer did not fit in the buffer. So the whole device stopped.
+
+It needs nuttx-rp2-wifi-load.patch.
+
+https://github.com/apache/nuttx/pull/24736
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+From ff669d698cc605806035212675e8d5d291f3b7d8 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 00:27:55 +0100
+Subject: [PATCH 1/3] drivers/wireless/bcm43xxx: Make room for the answer to a
+ received frame.
+
+On a Pimoroni Pico Plus 2 W, the device stopped with a hard fault in
+bcmf_bdc_transmit_frame() under a high network load.
+
+The network writes its answer to the buffer of the packet that it has
+received.  The CYW43439 can put more in front of a received packet than
+the headers of a frame that is sent: up to 218 bytes were seen under load,
+instead of 18.  Then a full TCP segment as the answer did not fit behind
+it, and its end went over the header of the next buffer of the pool.
+
+Move the packet to where the one of a frame that is sent begins, before
+the network gets it.  There, the longest answer fits.  This also keeps
+the offset of the data small, which only has 8 bits in the header of a
+frame.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ .../wireless/ieee80211/bcm43xxx/bcmf_netdev.c | 27 +++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_netdev.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_netdev.c
+index 2fb62f8fdf..851a965611 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_netdev.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_netdev.c
+@@ -52,6 +52,7 @@
+ #include "bcmf_driver.h"
+ #include "bcmf_cdc.h"
+ #include "bcmf_bdc.h"
++#include "bcmf_interface.h"
+ #include "bcmf_ioctl.h"
+ #include "bcmf_netdev.h"
+ 
+@@ -225,6 +226,7 @@ static int bcmf_transmit(FAR struct bcmf_dev_s *priv,
+ static void bcmf_receive(FAR struct bcmf_dev_s *priv)
+ {
+   struct bcmf_frame_s *frame;
++  unsigned int offset;
+ 
+   do
+     {
+@@ -278,6 +280,31 @@ static void bcmf_receive(FAR struct bcmf_dev_s *priv)
+           priv->bc_dev.d_len -= 4;
+         }
+ 
++      /* The network writes its answer to the same buffer, and the answer can
++       * be longer than this packet.  The chip can put more in front of a
++       * packet than the headers of a frame that is sent.  So move the packet
++       * to where the one of such a frame begins: there is room for the
++       * longest answer.
++       */
++
++      offset = frame->data - frame->base;
++
++      if (frame->len < offset + ETH_HDRLEN)
++        {
++          NETDEV_RXDROPPED(&priv->bc_dev);
++          priv->bus->free_frame(priv, frame);
++          continue;
++        }
++
++      if (offset > HEADER_SIZE)
++        {
++          memmove(frame->base + HEADER_SIZE, frame->data,
++                  frame->len - offset);
++
++          frame->len -= offset - HEADER_SIZE;
++          priv->bc_dev.d_buf = frame->data = frame->base + HEADER_SIZE;
++        }
++
+       /* We only accept IP packets of the configured type and ARP packets */
+ 
+ #ifdef CONFIG_NET_IPv4
+-- 
+2.98.0
+
+
+From c57eecb5744f1388c65b9021c87a4eee86a97fa3 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 00:27:56 +0100
+Subject: [PATCH 2/3] drivers/wireless/bcm43xxx: Compare a gSPI frame with the
+ real buffer.
+
+The driver read frames of up to GSPI_MAX_FRAME (2048) bytes, but a buffer
+of the frame pool only has room for MAX_NETDEV_PKTSIZE and the headers,
+which can be 1534 bytes.
+
+Give each buffer at least the size of the longest frame, and compare the
+length with the size of the buffer.  The default is now 1536 bytes, the
+limit that the driver of the Pico SDK also has.  The longest of 73000
+frames from a CYW43439 had this size, a full Ethernet packet.
+
+Also drop a frame if its header says that it is longer than what the chip
+has sent.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ drivers/wireless/ieee80211/bcm43xxx/Kconfig            | 10 ++++++----
+ .../wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c   |  9 +++++++++
+ drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c   |  2 +-
+ drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h   |  6 +++++-
+ 4 files changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/Kconfig b/drivers/wireless/ieee80211/bcm43xxx/Kconfig
+index 9fe1c1f2b2..1ccc56d0e0 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/Kconfig
++++ b/drivers/wireless/ieee80211/bcm43xxx/Kconfig
+@@ -154,12 +154,14 @@ config IEEE80211_BROADCOM_FULLMAC_GSPI
+ 		FullMAC-compliant devices using gSPI bus.
+ 
+ config IEEE80211_BROADCOM_FULLMAC_GSPI_MAX_FRAME
+-	int "Broadcom FullMAC driver on gSPI bus"
+-	default 2048
++	int "Longest frame on the gSPI bus"
++	default 1536
+ 	depends on IEEE80211_BROADCOM_FULLMAC_GSPI
+ 	---help---
+-		This is the maximum frame size for data transfers
+-		with the chip.
++		The longest frame that the driver reads from the chip,
++		in bytes.  Each buffer of the frame pool has at least
++		this size.  Longer frames are dropped.  The CYW43439
++		sends a full Ethernet packet in a frame of 1536 bytes.
+ 
+ config IEEE80211_BROADCOM_SCHED_PRIORITY
+ 	int "Broadcom BCMF daemon thread schedule priority"
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
+index cbd4a677f9..5dff6ab38c 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
+@@ -220,6 +220,15 @@ int bcmf_gspi_read_f2_frame(FAR struct bcmf_dev_s *priv, int frame_length)
+       return -EINVAL;
+     }
+ 
++  if (header->size > frame_length)
++    {
++      /* The header gives more data than the chip has sent */
++
++      wlerr("Invalid size %d > %d\n", header->size, frame_length);
++      ret = -EINVAL;
++      goto exit_free_frame;
++    }
++
+   /* Process and validate header */
+ 
+   ret = process_f2_frame_header(gbus, header);
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c
+index 993ec84580..eaf2e9bc15 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.c
+@@ -167,7 +167,7 @@ bcmf_interface_frame_t
+     }
+ 
+ #if defined(CONFIG_IEEE80211_BROADCOM_FULLMAC_GSPI)
+-  iframe->header.len  = CONFIG_IEEE80211_BROADCOM_FULLMAC_GSPI_MAX_FRAME;
++  iframe->header.len  = BCMF_FRAME_BUFSIZE;
+ #else
+   iframe->header.len  = BCMF_FRAME_MAXLEN;
+ #endif
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h
+index 99a4aecac5..e547d039f6 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_interface.h
+@@ -31,6 +31,7 @@
+ 
+ #include <nuttx/config.h>
+ #include <nuttx/nuttx.h>
++#include <sys/param.h>
+ 
+ #if defined(CONFIG_IEEE80211_BROADCOM_FULLMAC_SDIO)
+ #include "bcmf_sdio.h"
+@@ -47,6 +48,7 @@
+ /* The longest frame, and the size of a frame buffer.  An SDIO transfer
+  * moves whole blocks: a frame is read to data[FIRST_WORD_SIZE] and sent
+  * from data[0], so the buffer goes on to the end of the last block.
++ * A gSPI transfer moves whole 32-bit words.
+  */
+ 
+ #define BCMF_FRAME_MAXLEN  (HEADER_SIZE + MAX_NETDEV_PKTSIZE + \
+@@ -57,7 +59,9 @@
+                               ALIGN_UP(BCMF_FRAME_MAXLEN, \
+                                        BCMF_SDIO_BLOCK_SIZE))
+ #else
+-#  define BCMF_FRAME_BUFSIZE BCMF_FRAME_MAXLEN
++#  define BCMF_FRAME_BUFSIZE \
++     ALIGN_UP(MAX(BCMF_FRAME_MAXLEN, \
++                  CONFIG_IEEE80211_BROADCOM_FULLMAC_GSPI_MAX_FRAME), 4)
+ #endif
+ 
+ /****************************************************************************
+-- 
+2.98.0
+
+
+From ab268b08ac22fb23f79a7b7a08ba466dd3ba0890 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 00:27:56 +0100
+Subject: [PATCH 3/3] drivers/wireless/bcm43xxx: Free the buffer of a gSPI
+ frame without data.
+
+bcmf_gspi_read_f2_frame() did not give the buffer back to the pool if the
+checksum of a frame was wrong, or if the frame only updated the flow
+control.  Without free buffers, the driver does not receive anymore.
+
+A frame that only updates the flow control has exactly the size of the
+header, so do not refuse this size.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
+index 5dff6ab38c..c0789fc375 100644
+--- a/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
++++ b/drivers/wireless/ieee80211/bcm43xxx/bcmf_gspi_f2_frame.c
+@@ -156,7 +156,7 @@ int bcmf_gspi_read_f2_frame(FAR struct bcmf_dev_s *priv, int frame_length)
+ 
+   /* Request free frame buffer */
+ 
+-  if (frame_length <= sizeof(f2_frame_header_t))
++  if (frame_length < sizeof(f2_frame_header_t))
+     {
+       return -EINVAL;
+     }
+@@ -216,8 +216,8 @@ int bcmf_gspi_read_f2_frame(FAR struct bcmf_dev_s *priv, int frame_length)
+ 
+       bcmf_hexdump((FAR uint8_t *)header, MIN(header->size, 64), 0);
+ 
+-      f2_frame_rx_fail(gbus, false);
+-      return -EINVAL;
++      ret = -EINVAL;
++      goto exit_abort;
+     }
+ 
+   if (header->size > frame_length)
+@@ -243,7 +243,8 @@ int bcmf_gspi_read_f2_frame(FAR struct bcmf_dev_s *priv, int frame_length)
+     {
+       /* Flow control update packet with no data */
+ 
+-      return OK;
++      ret = OK;
++      goto exit_free_frame;
+     }
+ 
+   /* Update frame structure */
+-- 
+2.98.0
+
