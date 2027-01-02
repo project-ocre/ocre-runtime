@@ -49,7 +49,7 @@ int main(void)
 }
 ```
 
-Compile it, for example with the OCI image of the [WASI SDK](https://github.com/WebAssembly/wasi-sdk). Then make an [image](../containers/BuildingImages.md#with-ocre-image) of it, give it to Ocre, and run it:
+Compile it, for example with the OCI image of the [WASI SDK](https://github.com/WebAssembly/wasi-sdk). Then make an image of it with [`ocre-image`](../containers/BuildingImages.md#with-ocre-image), which is a single file that you can download alone. Give the image to Ocre, and run it:
 
 ```sh
 docker run --rm -v "$PWD:/work:z" -w /work ghcr.io/webassembly/wasi-sdk:wasi-sdk-29 \

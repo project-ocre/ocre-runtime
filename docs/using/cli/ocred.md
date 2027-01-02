@@ -48,7 +48,7 @@ Whoever can connect to the control socket has the permissions of the daemon. So 
 
 | Signal | What it does |
 |--------|--------------|
-| `SIGTERM`, `SIGINT` | Stops all the containers, and then the daemon. A container that does not end by itself is killed after 10 seconds |
+| `SIGTERM`, `SIGINT` | Stops all the containers, and then the daemon. A container that does not end by itself is killed after 10 seconds. A second signal ends the daemon at once, and the containers still end in this time |
 | `SIGHUP` | With `-l`, opens the log file again. Without it, ends the daemon at once, as after a crash: the containers keep running |
 
 ## Environment
@@ -71,7 +71,7 @@ These are the defaults of the package:
 | `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
 | `/etc/ocre/trust` | The [trusted keys](../SignedImages.md#trust-a-key) for signed images. It does not have to exist |
 
-In a [build from the source](../modes/daemon.md#build-it-from-the-source), they are `./src/ocre/var/lib/ocre` and `/tmp/ocre.sock`.
+In a [build from the source](../modes/daemon.md#build-it-from-the-source), they are `./src/ocre/var/lib/ocre` and `/tmp/ocre.sock`, and `./src/ocre/etc/ocre` takes the place of `/etc/ocre`.
 
 ## See also
 

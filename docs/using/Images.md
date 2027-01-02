@@ -198,7 +198,7 @@ Several options are separated by a comma, and `,`, `=` and `\` in a value have a
 
 | System | Where the file is |
 |---|---|
-| Linux | `/etc/ocre/registries` |
+| Linux | `/etc/ocre/registries`. If you have built Ocre yourself, `src/ocre/etc/ocre/registries` in the directory of the build |
 | NuttX and Zephyr | `registries` in the working directory, such as `/data/ocre/registries` |
 
 Ocre reads the file for each download, so a change needs no restart. If a line is not valid, all the downloads fail, and the message has the number of the line: `Line 2 of '/etc/ocre/registries' is not valid: 'docker.io'`.
@@ -292,7 +292,7 @@ Without `-o`, it writes to the standard output, but not to a terminal.
 With the [remote control](RemoteControl.md#images), the file is on your computer, and the image comes from the device.
 
 - The digest stays the same.
-- If the image had several platforms, only the one that is here is in the file. The list in the file still has the others, so some tools refuse it. The same is true for the signatures of an image, which are also in the file. For Podman, use `podman pull oci-archive:hello.tar:1.0`, with the tag at the end, and not `podman load`.
+- The file only has the platform that is here, but its list still names the others. It also has the signatures of the image. Some tools refuse such a file. For Podman, use `podman pull oci-archive:hello.tar:1.0`, with the tag at the end, and not `podman load`.
 - If the image was compressed, Linux keeps the compressed file for this. A board has no space for it, and refuses: `The layers were compressed. Build the image with 'compression=uncompressed' to save it`.
 
 **Docker needs the [containerd image store](https://docs.docker.com/engine/storage/containerd/)** for images with WebAssembly. A new installation of Docker 29 uses it. The older image store refuses all images that are not for Linux or Windows.
@@ -314,7 +314,7 @@ hello-world:latest      5be0a1c94d27  wasip1/wasm  19 KB  1970-01-01
 <none>                  9b0c5e2a7d31  wasip1/wasm  27 KB  2026-12-20
 ```
 
-`<none>` is an old version that a container still uses. `CREATED` is what the image says. `ocre-image` writes `1970-01-01`, so that the same files always make the same image.
+`<none>` is an old version that has lost its name. It stays until you [remove it](#remove-an-image). `CREATED` is what the image says. `ocre-image` writes `1970-01-01`, so that the same files always make the same image.
 
 `ocre image inspect` shows everything that an image says, also before you run it:
 
@@ -324,6 +324,7 @@ ocre image inspect ghcr.io/user/hello:1.0
 
 ```text
 name: ghcr.io/user/hello:1.0
+signature: /etc/ocre/trust/my-company.pem
 digest: sha256:4f1d6c1fb1a6b7e3a5d0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6
 platform: wasip1/wasm
 runtime: wamr/wasip1
@@ -338,8 +339,6 @@ env: MODE=auto
 need: led=/dev/led=pin,out,optional
 need: server=/dev/server=connection,about=Where to send the values
 label: org.opencontainers.image.version=1.0
-signature: /etc/ocre/trust/my-company.pem
-warning: The protocol 'pin' is experimental
 ```
 
 The page of the command has [all the fields](cli/ocre.md#ocre-image-inspect).
@@ -425,7 +424,7 @@ If you give something, it must be what the program expects. Otherwise the contai
 
 | Message | What to do |
 |---|---|
-| `The image needs 'connection' in '/dev/server', and the driver 'net' gives 'network' ('server')` | Use a driver of this [protocol](vfs/protocols/README.md#the-protocols). The last word is the name of the need |
+| `The image needs 'connection' in '/dev/server', and the driver 'net' gives 'network,connect,listen,udp' ('server')` | Use a driver of this [protocol](vfs/protocols/README.md#the-protocols). The last word is the name of the need |
 | `The image needs 'pin,out' in '/dev/led', and these options of the driver 'gpio' give 'pin,in' ('led')` | The driver is right, but not its options. The page of the protocol says which ones fit |
 | `The image needs a newer Ocre: it does not know the protocol 'http' ('api')` | Update Ocre, or [switch the need off](#switch-off-a-need). The message can also name a word of the protocol, such as `'connection,tls'` |
 
@@ -472,11 +471,11 @@ An image that Ocre cannot run is refused when it is pulled or loaded. These are 
 | `The image does not say which program to run. Add to the Containerfile: ENTRYPOINT ["/hello.wasm"]` | Do this, and build the image again |
 | `The image runs a shell, '/bin/sh -c'. Write the entrypoint as a list: ENTRYPOINT ["/hello.wasm"]` | The same. Without the brackets, Docker adds a shell, and there is none |
 | `The image has no file '/hello.wasm'. It has: '/app/hello.wasm'` | Correct the path in `ENTRYPOINT` or in `COPY` |
-| `The image has too many files. This Ocre can use 256` | Put fewer files in it, or build the firmware with a larger [limit](../building/application/NuttxConfiguration.md#images) |
+| `The image has too many files. This Ocre can use 256` | Put fewer files in it, or build the firmware with a larger limit, for [NuttX](../building/application/NuttxConfiguration.md#images) or [Zephyr](../building/application/ZephyrConfiguration.md#images) |
 | `The image is not signed, and this Ocre only accepts signed images` | Ask the author for a signed image, or [sign it](SignedImages.md#sign-an-image) with your own key |
 | `Only signed images are accepted, but there is no key in '/etc/ocre/trust'` | [Add a key](SignedImages.md#trust-a-key), or start Ocre without the option for signed images only |
 | `The image is signed with a key that this Ocre does not trust` | Check where the image comes from. If you trust the author, [add the key](SignedImages.md#trust-a-key). A key of the type P-256 [does not work](SignedImages.md#create-a-key-pair) |
-| `Layer 1 is compressed with zstd. Build the image with 'compression=gzip' or 'compression=uncompressed'` | Do this. It is an option of the [output](../containers/BuildingImages.md#with-a-containerfile). A firmware can also be [built without gzip](../building/application/NuttxConfiguration.md#images). The message is then nearly the same |
+| `Layer 1 is compressed with zstd. Build the image with 'compression=gzip' or 'compression=uncompressed'` | Do this. It is an option of the [output](../containers/BuildingImages.md#with-a-containerfile). A firmware can also be built without gzip, for [NuttX](../building/application/NuttxConfiguration.md#images) and for [Zephyr](../building/application/ZephyrConfiguration.md#images). The message is then nearly the same |
 | `Layer 1 has the type '...', which Ocre does not read` | The image is in another format. For example, a component (WASI preview 2) can have its own type. Look for another image, or [build it](../containers/BuildingImages.md) |
 | `This is not an image of a container, but '...'` | A registry can also store other things, such as signatures. Check the name |
 | `There is no runtime engine 'wasmtime/wasip1'` | The image was made for exactly this engine. The message comes when the container is created. `-r` with another one tries it anyway |

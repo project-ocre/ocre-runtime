@@ -248,7 +248,7 @@ The options are the same as for [`container create`](#ocre-container-create), wh
 
 With `-d`, this prints the ID of the container, and succeeds as soon as the container is started. Without `-d`, it waits until the container has ended, and its [exit status](#exit-status) is the one of the container.
 
-Ctrl-C kills a container without `-d`. It reads what you type, and Ctrl-D at the start of a line ends its input. If you type a line before it has ended, this line can still go to it, and not to the shell.<!-- only: nuttx --> On NuttX, [Ctrl-D does not end the input](../modes/monolithic.md#ctrl-c-and-ctrl-d) here.<!-- end --><!-- only: zephyr --> On Zephyr, there are [some differences](../modes/monolithic.md#input-and-output).<!-- end -->
+A container without `-d` reads what you type. Ctrl-C kills it, and Ctrl-D at the start of a line ends its input. Wait for the prompt before you type the next command: until the container has ended, it can still get the line.<!-- only: nuttx --> On NuttX, [Ctrl-D does not end the input](../modes/monolithic.md#ctrl-c-and-ctrl-d) here.<!-- end --><!-- only: zephyr --> On Zephyr, there are [some differences](../modes/monolithic.md#input-and-output).<!-- end -->
 
 ### ocre container start
 
@@ -368,7 +368,7 @@ ocre run -d -i -n my_cat cat
 ocre attach my_cat
 ```
 
-The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, the container gets all of it as it is, without any special keys. On Linux, the output then also has what was sent, because the input of the container is a terminal. If the container does not read, the keys to leave and Ctrl-C still work, but only the first 64 KB or more that you type are kept for it on Linux.
+The standard output and the standard error are separate, so for example `ocre attach web 2> errors.txt` works. If the input is not a terminal, the container gets all of it as it is, without any special keys. At the end of a file or a pipe, `ocre attach` does not end: it shows the output until the container ends. On Linux, the output then also shows the input, as a terminal does. If the container does not read, the keys to leave and Ctrl-C still work, but only the first 64 KB or more that you type are kept for it on Linux.
 
 <!-- only: nuttx, zephyr -->
 
@@ -449,13 +449,15 @@ When called without arguments, lists all images. When called with an image, show
 
 | Column | What it is |
 |--------|------------|
-| `NAME` | The name with the tag. If an image has several names, there is a line for each one. `<none>` is an old version that has lost its name, and that a container still uses |
+| `NAME` | The name with the tag. If an image has several names, there is a line for each one. `<none>` is an old version that has lost its name |
 | `DIGEST` | The digest of the image |
 | `PLATFORM` | The [platform](../../containers/ImageFormat.md#platform) of the program that is here |
 | `SIZE` | What its layers need in the storage. A layer that several images have counts for each of them |
 | `CREATED` | The date in the image, or `-` if it has none |
 
-In a script, use [`--porcelain`](#output-for-programs).
+Images of an older version of Ocre are at the end, in a list of their own. They cannot be used, only removed with [`ocre image rm`](#ocre-image-rm).
+
+In a script, use [`--porcelain`](#output-for-programs). It is not possible together with the other options.
 
 ### ocre image pull
 
@@ -465,7 +467,7 @@ Usage: `ocre image pull [--plain-http] [--platform PLATFORM] NAME`
 
 Options:
 
-- `--plain-http`: Uses http and not https. Without it, only `localhost` and the addresses that begin with `127.` use http.
+- `--plain-http`: Uses http and not https. Without it, only `localhost`, `[::1]` and the addresses that begin with `127.` use http.
 - `--platform PLATFORM`: Downloads the program for another platform, such as `wasip1/arm/v8m`, to save it for another device. If the image is already here with another program, this is refused: remove the image first.
 
 The name must be a [full name](../Images.md#full-names-and-local-names), such as `ghcr.io/user/hello:1.0`, except if there is a [default registry](../Images.md#a-default-registry). If the image is already here, this only checks if the tag has moved, and downloads what is new. [Download an image](../Images.md#download-an-image) explains what happens with the old version, and with the space.
@@ -660,6 +662,7 @@ It prints one line for each value, as `FIELD: VALUE`. A field that is a list is 
 | Field | What it is |
 |-------|------------|
 | `name` | All the names of the image |
+| `signature` | The file of the [trusted key](../SignedImages.md#trust-a-key) that has signed the image, or `firmware` for a key in the firmware. It is missing if there is no valid signature, or no trusted key |
 | `digest` | Its digest, complete |
 | `platform` | The platform of the program that is here |
 | `runtime` | The [runtime engine](../../containers/ImageFormat.md#the-runtime-engine) that a new container gets without `-r`. If this Ocre has none for it, the field is missing |
@@ -674,8 +677,7 @@ It prints one line for each value, as `FIELD: VALUE`. A field that is a list is 
 | `port` | The ports of `EXPOSE`, such as `80/tcp` |
 | `need` | What it [needs](../Images.md#what-an-image-needs), as `NAME=TEXT`. The text is the one of the [label](../../containers/ImageFormat.md#the-labels-of-a-need) |
 | `label` | All the other labels, as `NAME=VALUE` |
-| `signature` | The file of the [trusted key](../SignedImages.md#trust-a-key) that has signed the image, or `firmware` for a key in the firmware. It is missing if there is no valid signature, or no trusted key |
-| `warning` | What `ocre create` would say, what is wrong with the trusted keys, and what is still experimental |
+| `warning` | What `ocre create` would say, and what is wrong with the trusted keys |
 
 A line feed in a value is written as `\n`, `\` as `\\`, and every other control character with its number, such as `\x1b`. A script can use this output: a new version can add fields, but the existing ones stay. The texts of `warning` can change.
 
@@ -842,9 +844,9 @@ What a command returns to the shell, for example in `$?`<!-- only: zephyr -->, o
 | Value | Meaning |
 |-------|---------|
 | 0 | The command succeeded. |
-| 1 | The command failed. If its output cannot be written, for example because the disk is full, this is also an error. `create` and `run -d` have then still created the container. |
+| 1 | The command failed. If it cannot write its own output, such as the list of `ocre ps`, for example because the disk is full, this is also an error. For the output of a container, this is not checked. `create` and `run -d` have then still created the container. |
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
-| 130 | The user ended the command with Ctrl-C. |
+| 130 | The user ended the command with Ctrl-C. Not for [`attach`](#ocre-container-attach): it is 0 in a terminal, and 1 if the input is not a terminal. |
 
 `run` and `start` wait for a container that is not detached (without `-d`). Then they return how the container ended, with the same numbers as [`container wait`](#ocre-container-wait) prints:
 
@@ -963,7 +965,7 @@ Daemon: <!-- only: website -->
 | `/etc/ocre/registries` | [Mirrors, certificates and http](../Images.md#certificates-mirrors-and-http) of registries. It does not have to exist |
 | `/etc/ocre/trust` | The [trusted keys](../SignedImages.md#trust-a-key) for signed images. It does not have to exist |
 
-In a [build from the source](../modes/daemon.md#build-it-from-the-source), the default control socket is `/tmp/ocre.sock`.
+In a [build from the source](../modes/daemon.md#build-it-from-the-source), the default control socket is `/tmp/ocre.sock`, and `./src/ocre/etc/ocre` takes the place of `/etc/ocre`.
 
 <!-- end -->
 
@@ -978,7 +980,7 @@ Daemonless: <!-- only: website -->
 | `/etc/ocre/trust` | The [trusted keys](../SignedImages.md#trust-a-key) for signed images. It does not have to exist |
 | `$XDG_RUNTIME_DIR/containers/auth.json`, `~/.docker/config.json` | The [passwords](../Images.md#a-private-registry) that Podman and Docker have saved |
 
-In a [build from the source](../modes/daemonless.md#working-directory), the default working directory is `./src/ocre/var/lib/ocre`.
+In a [build from the source](../modes/daemonless.md#working-directory), the default working directory is `./src/ocre/var/lib/ocre`, and `./src/ocre/etc/ocre` takes the place of `/etc/ocre`.
 
 <!-- end -->
 

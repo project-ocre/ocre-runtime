@@ -326,7 +326,7 @@ packages/build.sh rpm
 
 The packages are in `build/packages`, each one with its [SBOM](../contributing/Sbom.md), which lists what is in it. Only `ocre-keys` has none, because it has no program, and it is for all the processors. The other ones are for the processor of your computer. For another one, add for example `linux/arm64`.
 
-If the source code is not the one of a release, their version has the time and the commit, such as `0.9.0~git202612301200.1a2b3c4`. It is older than `0.9.0`, so the release replaces them. The changelog decides this: it has a section for the version only since the commit of the release. So if you change the source code of a release, the packages would keep its version. Before you build them, set the next version in `src/common/version.h`.
+If the source code is not the one of a release, their version has the time and the commit, such as `0.9.0~git202612301200.1a2b3c4`. The release `0.9.0` then replaces them. **If you change the source code of a release,** first set the next version in `src/common/version.h`. Otherwise the packages have the same version as the ones of the release.
 
 The script first makes the manual pages from the documentation, in `build/man`. [Render the documentation](../contributing/RenderDocs.md#manual-pages) explains how.
 

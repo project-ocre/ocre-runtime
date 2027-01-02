@@ -37,13 +37,13 @@ There are three ways: push it to [a registry](#from-a-registry), load the file [
 
 ### From a registry
 
-This is the usual way, as with Docker: the device needs no computer next to it, and gets updates in the same way. The name of the image must begin with your registry. [Log in](../containers/BuildingImages.md#push-it-to-a-registry), and push it with your own name instead of the one in the file:
+This is the usual way, as with Docker: the device needs no computer next to it, and gets updates in the same way. The name of the image must begin with your registry. [Log in](../containers/BuildingImages.md#push-it-to-a-registry), and push it with your own name instead of the one in the file. [`ocre-image`](../containers/BuildingImages.md#with-ocre-image) is a single file, which you can download alone:
 
 ```sh
 ocre-image push filesystem.tar ghcr.io/user/filesystem:1.0
 ```
 
-Then each device can download it. It needs a network and, for https, the [certificates](../building/samples/firmware.md#the-firmware-of-a-release) of the registry, which our packages and the firmware of a release have. If the image is private, use [`ocre login`](cli/ocre.md#ocre-login) there first:
+Then each device can download it. It needs a network and, for https, the certificate of the authority that the registry uses. Linux has the usual ones in the package `ca-certificates`, and the [firmware of a release](../building/samples/firmware.md#the-firmware-of-a-release) has some of them. If the image is private, use [`ocre login`](cli/ocre.md#ocre-login) there first:
 
 ```sh
 ocre pull ghcr.io/user/filesystem:1.0
