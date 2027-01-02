@@ -24,10 +24,13 @@ shift
 
 # In QEMU, the board for the command line is another one, because it needs a network
 if [ $# -eq 0 ]; then
+    SUITES=$("$DIRECTORY/../suites.py" list nuttx) || exit 1
+
+    # shellcheck disable=SC2086 # these are several arguments
     case "$BOARD" in
-        mps2-an521) set -- lib ocre context container client_context client_container client_input_output input_output vfs programs download unit ;;
+        mps2-an521) set -- $SUITES ;;
         qemu-armv7a) set -- cli cli-remote ;;
-        *) set -- lib ocre context container client_context client_container client_input_output input_output vfs programs download unit cli cli-remote ;;
+        *) set -- $SUITES cli cli-remote ;;
     esac
 fi
 

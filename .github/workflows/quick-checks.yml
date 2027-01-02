@@ -84,6 +84,12 @@ jobs:
       - name: Test the script for the list of the unit tests
         run: python3 tests/unit/test_boards.py
 
+      - name: Check where the test programs run
+        run: python3 tests/system/suites.py check
+
+      - name: Test the script that checks where the test programs run
+        run: python3 tests/system/test_suites.py
+
       - name: Test the script for the trusted certificates
         run: python3 tests/unit/platform/test_ca_certificates.py
 

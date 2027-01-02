@@ -147,7 +147,7 @@ These are the tests:
 - `vfs`: the virtual files and the POSIX timers of the Ocre SDK. `build.sh` also builds the programs of its containers, with the WASI SDK. In QEMU, there are fewer [random calls](#random-calls), as on Zephyr
 - `programs`: programs that use Ocre one after the other
 - `download`: the download of images, from a server in the same device
-- `unit`: the [unit tests that also run on the boards](UnitTests.md#nuttx-and-zephyr)
+- `unit`: the [unit tests](UnitTests.md#nuttx-and-zephyr)
 
 And these are the boards:
 
@@ -191,7 +191,7 @@ Replace `context` with `container`, `input_output`, `lib`, `ocre`, `shell`, `uni
 - `tests/system/zephyr/input_output` - Tests the redirection of the standard streams of the containers
 - `tests/system/zephyr/shell` - Tests the `ocre` command of the monolithic mode, with several shells at the same time
 - `tests/system/zephyr/vfs` - Tests the [virtual files](../../using/vfs/README.md) and the POSIX timers of the Ocre SDK
-- `tests/system/zephyr/unit` - The [unit tests that also run on the boards](UnitTests.md#nuttx-and-zephyr)
+- `tests/system/zephyr/unit` - The [unit tests](UnitTests.md#nuttx-and-zephyr)
 
 To run the test:
 
@@ -225,7 +225,7 @@ Zephyr does not exit when the tests finish. To stop automatically, in QEMU or in
 tests/system/zephyr/run.py
 ```
 
-To build and run several of them, one after the other, as CI does:
+To build and run several of them, one after the other, as CI does. Without names, it runs all of them, but not the [end-to-end tests](EndToEndTests.md), which have their own commands:
 
 ```sh
 tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre context
@@ -239,6 +239,39 @@ They can also be built for the `b_u585i_iot02a` and `esp32s3_devkitc/esp32s3/pro
 ### Details
 
 Each test is a separate program. Run the build command for one test at a time, then execute `west build -t run` to run that specific test.
+
+## Where each test program runs
+
+Every test program runs on Linux, NuttX and Zephyr, in the simulators and in QEMU. Those that only use the API also run with the clients: the daemon, daemonless, and `ocred` of NuttX. Each exception is in `tests/system/suites.py`, with its reason:
+
+```python
+("programs", LINUX + ZEPHYR, "Only on NuttX, several programs have the same variables"),
+```
+
+The names are the ones of the files and directories in `tests/system`. This command compares them with what CI really starts, which is in the `CMakeLists.txt` of the three directories for Linux, and in the workflows of NuttX and Zephyr:
+
+```sh
+tests/system/suites.py check
+```
+
+It needs no build, and CI runs it for each pull request. It fails if a test program does not run somewhere and there is no reason, and also if a reason is not right anymore. In the workflows, `exclude:` and `if: false` are not allowed, because they could hide a suite. For example, for a new file `tests/system/network.c`:
+
+```text
+CI does not run 'network' on nuttx (sim). If this is right, add the reason to suites.py.
+```
+
+### Add a test program
+
+Most of the time, a new case in one of the existing files is enough. It runs everywhere without any other change. For a new file `tests/system/NAME.c`, with a `main()` as the others:
+
+1. Linux: add `NAME` to `OCRE_TESTS`, and `test_NAME.testpass` to `run-systests`, in `tests/system/posix/CMakeLists.txt`. If it only uses the API, do the same in `posix-ipc` and `posix-daemonless`.
+2. NuttX: add `NAME` to `suites` in `.github/workflows/nuttx-systests.yml`, for the simulator and for QEMU. `client_NAME` is the same file with the client. There is nothing to add in `tests/system/nuttx`.
+3. Zephyr: create `tests/system/zephyr/NAME` with the files of another suite there, and add `NAME` to `suites` in `.github/workflows/zephyr-systests.yml`.
+4. If it cannot run somewhere, add the reason to `SKIPS` in `suites.py`. That it fails there is not a reason.
+
+Without arguments after the board, the scripts `run_suites.sh` of NuttX and Zephyr run everything that is not an exception. The one of Zephyr does not run `cli`.
+
+If only one case cannot run on a system, use `SKIPPED_TEST()` with the reason, as in the [unit tests](UnitTests.md#exceptions). Then it is in the results as ignored. Do not put its `RUN_TEST()` into an `#ifdef`, because nobody would see that it is missing: `suites.py check` refuses it.
 
 ## Examples of the documentation
 
