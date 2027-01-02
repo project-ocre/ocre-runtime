@@ -13,8 +13,11 @@
 
 #include <unity.h>
 
+#include <ocre/platform/config.h>
+
 #include "fail_alloc.h"
 #include "mounted.h"
+#include "shared_time.h"
 #include "worker.h"
 
 #define MS	  INT64_C(1000000)
@@ -42,11 +45,11 @@ int __real_clock_gettime(clockid_t clock, struct timespec *now);
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 {
-	int64_t more = __atomic_load_n(&added, __ATOMIC_SEQ_CST);
+	int64_t more = shared_time_get(&added);
 	const int rc = __real_clock_gettime(clock, now);
 
 	if (clock == CLOCK_REALTIME) {
-		more += __atomic_load_n(&date_added, __ATOMIC_SEQ_CST);
+		more += shared_time_get(&date_added);
 	}
 
 	const int64_t sum = now->tv_sec * S + now->tv_nsec + more;
@@ -59,7 +62,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 
 static void pass(int64_t ms)
 {
-	__atomic_add_fetch(&added, ms * MS, __ATOMIC_SEQ_CST);
+	shared_time_add(&added, ms * MS);
 }
 
 static int64_t now_of(clockid_t clock)
@@ -409,7 +412,7 @@ static void test_date(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_vfs_poll(file, &timeout));
 		TEST_ASSERT_TRUE(cases[i].moves ? timeout == S : timeout > 3000 * S);
 
-		date_added = 3600 * S;
+		shared_time_set(&date_added, 3600 * S);
 		expect_state(file, (cases[i].moves ? 600 : 3600) * S, 600 * S);
 
 		if (cases[i].moves) {
@@ -420,7 +423,7 @@ static void test_date(void)
 
 		/* And back */
 
-		date_added = 0;
+		shared_time_set(&date_added, 0);
 		expect_nothing(file);
 		expect_state(file, (cases[i].moves ? 4200 : 3600) * S, 600 * S);
 		ocre_vfs_close(file);
@@ -538,7 +541,7 @@ static void test_change_while_waiting(void)
 	TEST_ASSERT_EQUAL_INT(40, set_with(file, ABSOLUTE, 3601 * S, 0, S, 0));
 	worker_start(&worker, read_one, file);
 	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
-	__atomic_store_n(&date_added, 3600 * S, __ATOMIC_SEQ_CST);
+	shared_time_set(&date_added, 3600 * S);
 	TEST_ASSERT_EQUAL_INT(1, worker_join(&worker));
 	ocre_vfs_close(file);
 }

@@ -16,6 +16,7 @@
 
 #include "fail_alloc.h"
 #include "mounted.h"
+#include "shared_time.h"
 #include "worker.h"
 
 #define MS	    INT64_C(1000000)
@@ -42,7 +43,7 @@ int __real_clock_gettime(clockid_t clock, struct timespec *now);
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 {
-	const int64_t more = __atomic_load_n(&added, __ATOMIC_SEQ_CST);
+	const int64_t more = shared_time_get(&added);
 	int rc = 0;
 
 	if (__atomic_load_n(&running, __ATOMIC_SEQ_CST) || (clock != CLOCK_MONOTONIC && clock != CLOCK_REALTIME)) {
@@ -64,7 +65,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now)
 
 static void pass(int64_t ms)
 {
-	__atomic_add_fetch(&added, ms * MS, __ATOMIC_SEQ_CST);
+	shared_time_add(&added, ms * MS);
 }
 
 void setUp(void)
