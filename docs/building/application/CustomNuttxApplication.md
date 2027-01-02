@@ -23,16 +23,18 @@ apps
 nuttx
 ```
 
-**Ocre needs a version of NuttX that is newer than the release 13.1.** [Changes in NuttX](../../contributing/ChangesInNuttx.md) has the versions that we test, and what is missing without our patches.
-
-Get this repository, and apply its patches to NuttX once:
+**Ocre needs a version of NuttX that is newer than the release 13.1, and our patches.** They are for one version of NuttX, so use the same one as our [build script](../Nuttx.md#the-build-script). Then get this repository, and apply the patches once:
 
 ```sh
 cd ~/nuttxspace
+git -C nuttx checkout f9ce00c3ef591ce397af4d27e1663da659c3ebb3
+git -C apps checkout 60f23844dd763f4d5507932cc2f21899a03d0789
 git clone --recursive https://github.com/project-ocre/ocre-runtime.git
 git -C nuttx apply "$PWD"/ocre-runtime/nuttx/patches/nuttx-*.patch
 git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 ```
+
+With another version, `git apply` can fail, and then it changes nothing. [Changes in NuttX](../../contributing/ChangesInNuttx.md) has what each patch is for, so you can choose the ones that your device needs.
 
 Copy the application of Ocre to the NuttX applications, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
 

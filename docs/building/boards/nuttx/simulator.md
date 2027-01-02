@@ -12,7 +12,7 @@ You do not need a board to try Ocre on NuttX. The simulator of NuttX is `sim`, a
 | Name in NuttX | `sim` |
 | What it is | A program for Linux. The [NuttX documentation](https://nuttx.apache.org/docs/latest/platforms/sim/sim/boards/sim/index.html) has more about it |
 | Samples | [`firmware`](../../samples/firmware.md), [`mini`](../../samples/mini.md#nuttx) and [`demo`](../../samples/demo.md#nuttx) |
-| Memory | The one of your computer |
+| Memory | 64 MB for everything. `free` shows how much is left |
 | Images, volumes and containers | A flash of 16 MB with littlefs, in the file `flash.bin` |
 | Network | The one of your computer |
 

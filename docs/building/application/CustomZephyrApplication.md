@@ -9,7 +9,9 @@ This page shows how to add the [Ocre Library](OcreLibrary.md) to an application 
 
 ## Add Ocre to the build
 
-Assuming you have a working Zephyr build workspace, for example:
+You need a workspace with our version of Zephyr, which is Zephyr 4.5.1 with [our changes](../../contributing/ChangesInZephyr.md). [Zephyr module](../Zephyr.md#zephyr-module) explains how to create one. If you already have a workspace, use the same branch of Zephyr there, and install the Python package `littlefs-python` in its virtual environment. Ocre needs it to create the file system with the images.
+
+For example, this is such a workspace:
 
 ```sh
 cd ~/zephyrproject
@@ -58,6 +60,8 @@ With `EXTRA_ZEPHYR_MODULES`, some defaults of Ocre for the crypto library do not
 
 Then build your application as usual.
 
+The simulator, `native_sim`, needs two changes, which the samples also have: a [larger storage partition](ZephyrConfiguration.md#storage), and `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=10485760`, because its `malloc()` only has 16 KB. If you have added a file for the partition, build with `-p always` once, so that `west` finds it.
+
 ## Use Ocre from your application
 
 Include `<ocre/ocre.h>`, and call the functions of the library. [Ocre Library](OcreLibrary.md#a-first-container) explains them. They are the same on all the systems.
@@ -70,7 +74,20 @@ The build can put [images](OcreLibrary.md#images) into the storage partition, wi
 
 The [`ocre` command](../../using/modes/monolithic.md) of the Zephyr shell has two parts, as on Linux and NuttX. A thread of your application is the server: it has the context with the containers. The command only sends requests to it. So a command that waits, such as `ocre wait`, never blocks the other shells, and your application can use the same context.
 
-1. Enable `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`.
+1. Enable `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`, in addition to `OcreCore`. Also increase the limits of Zephyr, because the server and its commands need more than the defaults. This is enough for 4 containers and 4 commands at the same time, and leaves a few for your application:
+
+   ```text
+   CONFIG_SHELL=y
+   CONFIG_OCRE_SHELL=y
+   CONFIG_SHELL_STACK_SIZE=8192
+   CONFIG_POSIX_THREAD_THREADS_MAX=10
+   CONFIG_MAX_PTHREAD_MUTEX_COUNT=16
+   CONFIG_MAX_PTHREAD_COND_COUNT=8
+   CONFIG_HEAP_MEM_POOL_SIZE=81920
+   CONFIG_ZVFS_OPEN_MAX=54
+   ```
+
+   Otherwise, already the first `ocre run` can fail with `Not enough space`. [Limits](ZephyrConfiguration.md#limits) explains each number.
 
 2. Add the command to the shell:
 

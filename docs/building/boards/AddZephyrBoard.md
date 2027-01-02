@@ -22,25 +22,15 @@ On Zephyr, the runtime engine supports many different architectures, including A
 
 ### Memory
 
-Ocre runtime itself requires little RAM memory to work. By default, it adds 32KB to the system heap of Zephyr, and it also needs memory for the stacks and for `malloc(3)`. Containers, on the other hand might require much more memory depending on the application.
+Ocre itself needs little RAM. It adds 32 KB to the system heap of Zephyr, or 56 KB with the `ocre` command. Containers can need much more. [Memory](../application/ZephyrConfiguration.md#memory) has the numbers that we have measured.
 
-In some systems, there is an external PSRAM chip with some extra RAM memory mapped to the system's address space. This provides usually a lot more memory than the internal RAM (commonly 8MB), however this memory is slow compared to the internal RAM and usually cannot be used for drivers or special functionality (i.e. atomic variables, etc.).
-
-Some of the example boards are:
+Some boards have an external RAM (PSRAM). It is slower than the internal one, but much larger, usually 8 MB. With `CONFIG_SHARED_MULTI_HEAP=y`, Ocre puts the images and the memory of the containers there. Enable this option if your board has such a RAM, and if Zephyr has a driver for it. [External RAM](../application/ZephyrConfiguration.md#external-ram) explains it. These boards are examples:
 
 - [Pimoroni Pico Plus 2 W](zephyr/pico_plus2_w.md)
 - [B-U585I-IOT02A](zephyr/b_u585i_iot02a.md)
 - [ESP32-S3-DevKitC](zephyr/esp32s3_devkitc.md)
 
-but there are a few more that are still not supported in Zephyr.
-
-On these platforms, it is common for Zephyr to be built with the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) functionality which allows the application to choose which heap to use for different purposes.
-
-Ocre uses `malloc()` for its own data. The memory of the containers is in the external RAM if `CONFIG_SHARED_MULTI_HEAP` is enabled. Otherwise, it also comes from `malloc()`.
-
-Make sure that if your board contains multi tiered memory (i.e. an external PSRAM chip), `CONFIG_SHARED_MULTI_HEAP` is properly set up and configured in Zephyr, so we can make use of all the extra RAM available to the system.
-
-For more information, check Zephyr's [Memory Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/heap.html) documentation.
+The documentation of Zephyr has more about the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html), and about its [heaps](https://docs.zephyrproject.org/latest/kernel/memory_management/heap.html) in general.
 
 ### Storage
 
@@ -52,9 +42,7 @@ partitions in Zephyr for most boards. The samples make use of fstab functionalit
 
 Note that each littlefs directory requires two littlefs blocks, so make sure that you will have plenty of littlefs blocks in this partition.
 
-In some platforms, the `storage_partition` is in the same (usually internal) Flash memory that has the Zephyr OS and the application firmware itself. On other platforms, the `storage_partition` is in a separate Flash memory partition accessed through a separate SPI flash controller. Ocre supports both scenarios, as long as the `storage_partition` is usable in Zephyr.
-
-Make sure you have a `storage_partition` defined in your board's device tree overlay files. And that Zephyr can mount this partition, read and write to it.
+The devicetree of your board needs a partition with the label `storage_partition`. It can be in the same flash as the firmware, or in another one. Zephyr must be able to read and write it.
 
 For debugging storage issues in Zephyr, it is useful to use the [shell-fs Zephyr sample](https://github.com/zephyrproject-rtos/zephyr/tree/main/samples/subsys/shell/fs).
 
@@ -90,15 +78,19 @@ Any network configuration and management is out of scope for Ocre runtime.
 
 We aim to provide all the [samples for Zephyr](../../containers/samples/README.md#firmware-samples) for each board. The page of each one explains how to use it.
 
-Some of these samples might require special configuration for your board. These are added to the overlay files in the samples directories.
+A board needs up to two files in the directory `boards` of each sample, such as `src/samples/mini/zephyr/boards`. Their name is the one of the board in Zephyr, with `_` instead of `/`, for example `esp32s3_devkitc_esp32s3_procpu`:
 
-This is also the place to put board-configuration specifics that are not included in Zephyr upstream.
+- `<board>.overlay`, for the devicetree: the `storage_partition`, the source of random numbers, and the external RAM, if Zephyr does not have them yet.
+- `<board>.conf`, for the options: for example the network, and `CONFIG_OCRE_MERGE_HEX=y` for a [`merged.hex`](#mergedhex-mechanism).
 
-Check the ocre-runtime repository for files in `src/samples/*/zephyr/boards` and check some of the currently supported boards.
+The files of the supported boards are examples. Begin with the [mini](../samples/mini.md) sample, which needs no network:
 
-Add your board files in case you require any special configuration for each of these samples.
+```sh
+west build -p always -b <board> src/samples/mini/zephyr
+west flash
+```
 
-You can now proceed to build each of the Ocre samples for your new board. Check their documentation for more information.
+When you see its output in the console, go on with the [firmware](../samples/firmware.md) sample.
 
 If you have your own application, you can add Ocre to it, see [Zephyr application](../application/CustomZephyrApplication.md) for more information.
 

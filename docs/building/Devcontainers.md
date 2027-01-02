@@ -23,7 +23,7 @@ Select "Reopen in Container" in the pop-up notification or select "Reopen in con
 
 Then select `linux`, `nuttx` or `zephyr` from the command palette. The container will be built and started.
 
-More information can be found at [VS code extension](https://code.visualstudio.com/docs/devcontainers/containers).
+More information can be found at [VS Code extension](https://code.visualstudio.com/docs/devcontainers/containers).
 
 ### devcontainer-cli
 
@@ -35,9 +35,9 @@ npm install -g @devcontainers/cli
 
 Open a terminal in the root of this repository.
 
-Build the devcontainer. This needs to be done only once.
+The next commands are for the devcontainer `linux`. For another one, replace `linux` in the path with `nuttx` or `zephyr`.
 
-The next steps are for Linux. For the other systems, replace `.devcontainer/linux/devcontainer.json` with `.devcontainer/nuttx/devcontainer.json` or with `.devcontainer/zephyr/devcontainer.json`.
+Build the devcontainer. You only need to do this once:
 
 ```sh
 devcontainer build --workspace-folder . --config .devcontainer/linux/devcontainer.json
@@ -68,6 +68,8 @@ For Zephyr, you get a shell like:
 ```
 
 Note the Python venv is already activated.
+
+On macOS and Windows, a devcontainer cannot reach a board that is connected with USB. Build in the devcontainer, and write the file to the board from your computer. The page of each board has the command.
 
 ## Next step
 

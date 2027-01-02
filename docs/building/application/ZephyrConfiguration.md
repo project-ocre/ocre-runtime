@@ -57,7 +57,7 @@ By default, containers can only [compute, read the clocks, get random numbers, a
 
 ### The ocre command
 
-`CONFIG_OCRE_SHELL` does not add the command to the Zephyr shell. [Custom Zephyr application](CustomZephyrApplication.md#the-ocre-command) has the few lines that do it. These options of Zephyr make it work well. The `firmware` sample has the first two:
+`CONFIG_OCRE_SHELL` does not add the command to the Zephyr shell. [Zephyr application](CustomZephyrApplication.md#the-ocre-command) has the few lines that do it. These options of Zephyr make it work well. The `firmware` sample has the first two:
 
 | Option | Why |
 |--------|-----|
@@ -125,16 +125,14 @@ These options have a default that is usually right:
 
 ### Networking
 
-`CONFIG_OCRE_NETWORKING` needs `CONFIG_NETWORKING`, and at least one of `CONFIG_NET_IPV4` and `CONFIG_NET_IPV6`:
+`CONFIG_OCRE` always enables `CONFIG_NETWORKING`, and then Zephyr also enables IPv6, but not IPv4. For the network in the containers, add:
 
 ```text
-CONFIG_NETWORKING=y
 CONFIG_NET_IPV4=y
-CONFIG_NET_IPV6=y
 CONFIG_OCRE_NETWORKING=y
 ```
 
-Zephyr enables IPv6 by default together with `CONFIG_NETWORKING`, but not IPv4. If you do not need IPv6, set `CONFIG_NET_IPV6=n` to save memory. The [functions for sockets](../../containers/WritingContainers.md#functions-for-sockets) only allow IPv4 addresses. So with IPv6 alone, a container can only use the [virtual files](../../using/vfs/drivers/net.md) for the network. If both are missing, the build prints a warning, and the containers have no network.
+If you do not need IPv6, set `CONFIG_NET_IPV6=n` to save memory, also if your containers have no network at all. The [functions for sockets](../../containers/WritingContainers.md#functions-for-sockets) only allow IPv4 addresses. So with IPv6 alone, a container can only use the [virtual files](../../using/vfs/drivers/net.md) for the network. If both are missing, the build prints a warning, and the containers have no network.
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The application has to do it, for example with `CONFIG_NET_DHCPV4`. Ocre does not wait for the network either. The `firmware` sample has a complete example, with larger stacks and buffers for the network.
 
@@ -355,9 +353,9 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 
 | Option | Default | Needed |
 |--------|---------|--------|
-| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | One for each running container, plus the POSIX threads of your application. Also 1 for each `ocre` command that runs at the same time. Also 1 for all the connections of `tcp_client`, `tcp_server` and `net` together, 1 for each path of `tcp_client` while the address of a name is looked up, and up to `CONFIG_OCRE_VFS_NET_LOOKUPS` (2) for each path of `net` |
-| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | One for each container and 5 for Ocre (6 with logs), with one context, plus the ones of your application. Also 1 for images from a registry. Also 1 for the server of the `ocre` command, and 1 for each command that runs. So the default is only enough for one container. Also 3 for each container with virtual files, 2 for all the files of `tcp_client`, `tcp_server` and `net` together, 1 for all the ones of `messages`, 1 for all the ones of `stream` and `pipe`, 1 for all the ones of `gpio` with `edge`, and 1 for all the ones of `mmio` |
-| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | One for each container and 1 for Ocre. Also 2 for the server of the `ocre` command. Also 1 for each container with virtual files, and 1 for all the files of `tcp_client`, `tcp_server` and `net` together |
+| `CONFIG_POSIX_THREAD_THREADS_MAX` | 5 | The threads in the [next table](#threads-mutexes-and-condition-variables) |
+| `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | The mutexes in the next table. The default is only enough for one container with logs, or for two without them |
+| `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | The condition variables in the next table |
 | `CONFIG_OCRE_CONTAINER_THREADS` | 4 | The [threads](#threads) that the containers create with `pthread_create()` |
 | `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container, and for each `ocre` command that runs at the same time. These threads stay for the next commands, so the first command needs this memory once. With the `ocre` command, also once for its server. Add one more, because Zephyr cannot use the place of a stack again for another one of the same size if there is nothing free next to it. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB, or 56 KB with the `ocre` command. With stacks of 8 KB, this is enough for 3 containers, or for 4 commands and one container |
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`, or if it is not detached and was started in a shell. Each `ocre` command that runs uses 9, and the server uses 2 |
@@ -369,14 +367,36 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_FS_LITTLEFS_NUM_DIRS` | 4 | The directories that are open in littlefs, including the root directories and the mounts |
 | `CONFIG_OCRE_MAX_COMMANDS` | 4 | The `ocre` commands that run at the same time in all the shells, also the ones that wait for a container |
 
-For example, this is enough to run 8 containers without virtual files at the same time:
+### Threads, mutexes and condition variables
+
+Add the lines that are true for your firmware, and what your own application uses:
+
+| What | Threads | Mutexes | Condition variables |
+|------|---------|---------|---------------------|
+| Ocre, with one context | 0 | 3, or 4 with [logs](#logs-of-the-containers) | 0 |
+| Each container | 1 while it runs | 1 | 1 |
+| Each container with virtual files, in addition | 0 | 3 | 1 |
+| The server of the `ocre` command | 0 | 1 | 2 |
+| Each `ocre` command that runs at the same time | 1 | 1 | 0 |
+| Images from a registry | 0 | 1 | 0 |
+| `tcp_client`, `tcp_server` and `net`, for all their files together | 1 | 2 | 1 |
+| Each path of `tcp_client`, while the address of a name is looked up | 1 | 0 | 0 |
+| Each path of `net`, while addresses are looked up | Up to `CONFIG_OCRE_VFS_NET_LOOKUPS` (2) | 0 | 0 |
+| `messages`, for all its files together | 0 | 1 | 0 |
+| `stream` and `pipe`, for all their files together | 0 | 1 | 0 |
+| `gpio` with `edge`, for all its files together | 0 | 1 | 0 |
+| `mmio`, for all its files together | 0 | 1 | 0 |
+
+For example, this is exactly enough for 8 containers with logs and without virtual files, which run at the same time. Then the next one fails with `Not enough space`:
 
 ```text
-CONFIG_POSIX_THREAD_THREADS_MAX=10
-CONFIG_MAX_PTHREAD_MUTEX_COUNT=14
-CONFIG_MAX_PTHREAD_COND_COUNT=10
+CONFIG_POSIX_THREAD_THREADS_MAX=8
+CONFIG_MAX_PTHREAD_MUTEX_COUNT=12
+CONFIG_MAX_PTHREAD_COND_COUNT=8
 CONFIG_HEAP_MEM_POOL_SIZE=73728
 ```
+
+With the `ocre` command, 4 commands at the same time and images from a registry, add 4 threads, 6 mutexes, 2 condition variables, and the stacks of 5 more threads in the heap.
 
 **The capability `networking` needs virtual files:** with `CONFIG_OCRE_VFS_NET`, each container with this capability also has the virtual file `/net`. So it needs what the table says for a container with virtual files, also if it only uses the functions for sockets.
 
@@ -387,6 +407,8 @@ CONFIG_HEAP_MEM_POOL_SIZE=73728
 The images and the files of the containers are in the working directory, which is `CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY` (`/lfs/ocre`) if the application gives `NULL` to `ocre_create_context()`. The parent directory has to exist, so a file system must be mounted in `/lfs`.
 
 1. Define a partition with the label `storage_partition` in the devicetree. Many boards already have it. If not, or to change its size, use an overlay. There are examples in the `boards` directory of the samples.
+
+   Look at its size: an image, one container and the directories of Ocre need about 80 KB, even with a small program such as `hello-world`. littlefs also needs free space to write, so make it larger than this. For example, `native_sim` only has 16 KB. Then copy the overlay of this board from `src/samples/mini/zephyr/boards` to the directory `boards` of your application.
 
 2. Mount it when the board starts. Copy `fstab.overlay` from one of the samples to your application, and add it in `CMakeLists.txt`, before `find_package(Zephyr)`:
 
@@ -417,8 +439,10 @@ The commands say why they fail, and in your own application, the [last parameter
 | Problem | Possible reason |
 |---------|-----------------|
 | Crash in `ocre_initialize()` | `CONFIG_SHARED_MULTI_HEAP=y`, but there is no external RAM. Or the stack of the thread is too small |
-| `Failed to create directory ...` when the context is created | The file system is not mounted, or the parent of the working directory does not exist |
-| `Failed to initialize the container: ...` | The log has `Failed to initialize mutex: rc=12`: increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT`. Or `Failed to initialize stop conditional variable: rc=12`: increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
+| `Failed to create directory ...` when the context is created | The file system is not mounted, or the parent of the working directory does not exist. With `No space left on device`, the [storage partition](#storage) is too small |
+| `LFS_ERR_NOSPC` in the build | The storage partition is too small for the images |
+| `The program has ... KB, and no free block of memory is large enough` | The program does not fit in the [memory](#memory) |
+| `Failed to initialize the container: Not enough space` | The log has `Failed to initialize mutex: rc=12`: increase `CONFIG_MAX_PTHREAD_MUTEX_COUNT`. Or `Failed to initialize stop conditional variable: rc=12`: increase `CONFIG_MAX_PTHREAD_COND_COUNT` |
 | `Failed to create the thread of the container, probably there is not enough memory: ...` | The log has `Failed to create thread: rc=11`: increase `CONFIG_POSIX_THREAD_THREADS_MAX`. With `rc=22`, there is no memory for the stack: increase `CONFIG_HEAP_MEM_POOL_SIZE` |
 | `WAMR Zephyr thread create failed: worker pool exhausted` | The containers use all their [threads](#threads). Increase `CONFIG_OCRE_CONTAINER_THREADS` |
 | `WAMR Zephyr thread create failed: pool is not prepared` | `CONFIG_OCRE_CONTAINER_THREADS` is 0 |

@@ -242,4 +242,4 @@ The samples use the Ocre application, and can be used for demonstration or as a 
 
 ## Your own application
 
-To run containers from your own program, or to add the `ocre` command to your own NuttX system, check [Custom NuttX Application](application/CustomNuttxApplication.md).
+To run containers from your own program, or to add the `ocre` command to your own NuttX system, check [NuttX application](application/CustomNuttxApplication.md).

@@ -23,8 +23,10 @@ The same for NuttX is [`sim`](../nuttx/simulator.md).
 Follow [Building for Zephyr](../../Zephyr.md) to have a working build environment. Then build the [firmware](../../samples/firmware.md) sample, from the root of the repository, with an image to try it:
 
 ```sh
-west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DOCRE_SDK_PRELOADED_IMAGES=hello-world
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf -DOCRE_SDK_PRELOADED_IMAGES=hello-world
 ```
+
+The file `overlay-nsos.conf` is for the [network](#network).
 
 [Images for Zephyr](../../samples/firmware.md#images-for-zephyr) has more about the images. The build writes them to `build/flash.bin`, which is the flash of the simulation.
 
@@ -66,19 +68,19 @@ There is no real LED or button, but there is a port `gpio0` with simulated [pins
 
 ## Network
 
-Only the `firmware` sample has a network. There are two ways, and you choose one when you build it:
+Only the `firmware` sample has a network. There are two ways, and you choose one when you build it. Without one of them, there is only the interface `lo`: a container can use the server of another one, but nothing outside of the simulator.
 
-| | TAP | NSOS (native sockets) |
+| | NSOS (native sockets) | TAP |
 |---|---|---|
-| What it is | A virtual Ethernet interface on your computer. With it, the simulation can communicate with the real network | The simulation uses the sockets of your computer, and so its network, directly |
-| Options | `CONFIG_ETH_NATIVE_TAP=y`. This is the default, so no other file is needed | `CONFIG_NET_SOCKETS` and `CONFIG_NET_SOCKETS_OFFLOAD`, in the file `boards/overlay-nsos.conf` of the sample |
-| Build | With the command [above](#build) | With `-DEXTRA_CONF_FILE=boards/overlay-nsos.conf` |
-| Your computer needs | The interface `zeth`. The [networking documentation of Zephyr](https://docs.zephyrproject.org/latest/connectivity/networking/index.html) explains how to create it | Nothing |
+| What it is | The simulation uses the sockets of your computer, and so its network, directly. This is the easiest way | A virtual Ethernet interface on your computer. With it, the simulation has its own network interface, as a board |
+| Options | `CONFIG_NET_NATIVE_OFFLOADED_SOCKETS`, in the file `boards/overlay-nsos.conf` of the sample | `CONFIG_ETH_DRIVER`, which also enables `CONFIG_ETH_NATIVE_TAP` |
+| Build | With `-DEXTRA_CONF_FILE=boards/overlay-nsos.conf`, as [above](#build) | With `-DCONFIG_ETH_DRIVER=y` instead |
+| Your computer needs | Nothing | The interface `zeth`. The [networking documentation of Zephyr](https://docs.zephyrproject.org/latest/connectivity/networking/index.html) explains how to create it |
 
-To build it with NSOS, from the root of the repository:
+To build it with TAP, from the root of the repository:
 
 ```sh
-west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+west build -p always -b native_sim/native/64 src/samples/firmware/zephyr/ -- -DCONFIG_ETH_DRIVER=y
 ```
 
 When it runs, check the network in its console:
@@ -87,34 +89,41 @@ When it runs, check the network in its console:
 ocre:~$ net iface
 ```
 
-With TAP, the output is like this:
+With NSOS, there is the interface `lo`, and one with the address of your computer:
 
 ```text
-Interface eth0 (0x4ba390) (Ethernet) [1]
-===================================
-Link addr : 02:00:5E:00:53:31
-MTU       : 1500
-Flags     : AUTO_START,IPv4,IPv6
-Device    : zeth0 (0x4b8b50)
-Status    : oper=UP, admin=UP, carrier=ON
-```
-
-And with NSOS:
-
-```text
-Interface net0 (0x4c1988) (<unknown type>) [1]
+Interface net0 (0x55e9e8) (<unknown type>) [2]
 =========================================
 MTU       : 1500
 Flags     : AUTO_START,IPv4
-Device    : nsos_socket (0x4c0008)
+Device    : nsos_socket (0x55c490)
 Status    : oper=UP, admin=UP, carrier=ON
-IPv4 unicast addresses (max 1):
-    192.0.2.1/255.255.255.0 overridable preferred infinite
+IPv4 unicast addresses (max 4):
+    192.168.1.20/255.255.255.0 manual preferred infinite
+```
+
+And with TAP:
+
+```text
+Interface eth0 (0x56ede8) (Ethernet) [1]
+===================================
+Link addr : 02:00:5E:00:53:3B
+MTU       : 1500
+Flags     : AUTO_START,IPv4,IPv6
+Device    : zeth0 (0x56c998)
+Status    : oper=UP, admin=UP, carrier=ON
+```
+
+With TAP, it has no IPv4 address yet. Give it one in the network of `zeth`. For example, if `zeth` has the address `192.0.2.2` on your computer:
+
+```text
+ocre:~$ net ipv4 add 1 192.0.2.1 255.255.255.0
+ocre:~$ net ipv4 gateway 1 192.0.2.2
 ```
 
 With NSOS, a web server on your computer has the address `127.0.0.1`.
 
-In both ways, it can also use the servers in the internet, with their names, if the network leads there. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so images can come from `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
+With NSOS, it can also use the servers in the internet, with their names. With TAP, this needs a network that leads there, and a DNS server: if `zeth` is in a network with DHCP, `net dhcpv4 client start 1` gets both, and the address. With https, it trusts the [authorities of a release](../../samples/firmware.md#the-firmware-of-a-release), so images can come from `ghcr.io`, for example. To trust others, [choose them](../../samples/firmware.md#https-with-zephyr) when you build it. **https is not secure here,** as the simulator says when it starts: check the [limitations](#limitations).
 
 ```text
 ocre:~$ ocre run ghcr.io/project-ocre/samples/hello-world:0.9
@@ -129,6 +138,8 @@ ocre:~$ ocre load http://127.0.0.1:8000/hello.tar
 A registry on your computer also works, such as [`ocre-image serve`](../../../containers/BuildingImages.md#a-registry-for-tests).
 
 For a second terminal, use the [SSH server](../../../using/RemoteShell.md#zephyr). With NSOS, its port is a port of your computer, so it is 2222 and not 22. There is no IPv6 with NSOS, because the server would use this port twice.
+
+The `mini` and `demo` samples do not use the network, but Zephyr looks for the interface `zeth` when they start. If your computer does not have it, they print `Cannot create zeth`, and run anyway. This is the same for your own application, if it does not choose NSOS.
 
 ## Memory
 

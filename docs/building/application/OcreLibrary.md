@@ -89,7 +89,7 @@ This is what it does:
 
 1. `ocre_initialize()` prepares the library. Call it once, before everything else. `NULL` means that there is no [custom runtime engine](CustomRuntime.md).
 2. `ocre_create_context()` opens a [working directory](../../how-it-works/StateInformation.md), with the images and the files of the containers. `NULL` is the default one of the system.
-3. `ocre_context_load_image()` stores the [image](#images) of the file `hello.tar` in the working directory, with the name `hello:1.0`. It is still there the next time, so this is only necessary once. An application with a network can also [download it from a registry](#images), with `ocre_context_pull_image()`.
+3. `ocre_context_load_image()` stores the [image](#images) of the file `hello.tar` in the working directory, with the name `hello:1.0`. It is still there the next time, so this is only necessary once. On NuttX and Zephyr, use the complete path of the file, such as `/data/hello.tar` or `/lfs/hello.tar`. On Zephyr, the build can also [put the image into the storage](../Zephyr.md#build-time-variables), and then this part is not needed. An application with a network can also [download it from a registry](#images), with `ocre_context_pull_image()`.
 4. `ocre_context_create_container()` creates a container of this image.
 5. `ocre_container_start()` starts it. This container is not detached, so this function returns when the container has ended.
 6. `ocre_container_wait()` tells how it ended. The third argument is only to [cancel the call](#cancel-a-call-that-waits), and -1 means never.

@@ -145,7 +145,7 @@ The firmware has an SSH server, for the shell over the network. The firmware of 
 
 #### Without SSH
 
-The server needs about 180 KB of flash, and [memory](../application/NuttxConfiguration.md#ssh) while it runs. If you do not want it in the firmware, write this line in a file, and give the file to the script with `-c`:
+The server needs about 175 KB of flash, and [memory](../application/NuttxConfiguration.md#ssh) while it runs. If you do not want it in the firmware, write this line in a file, and give the file to the script with `-c`:
 
 ```text
 # CONFIG_NETUTILS_DROPBEAR is not set

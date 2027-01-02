@@ -78,9 +78,12 @@ If there are several serial ports, choose one with `--esp-device /dev/ttyUSB0`.
 If `west` is in a Devcontainer that cannot access the board, use [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/) directly on your computer:
 
 ```sh
-pip install esptool
-esptool --baud 921600 write-flash 0x0 build/zephyr/merged.bin
+python3 -m venv ~/esptool-venv
+~/esptool-venv/bin/pip install esptool
+~/esptool-venv/bin/esptool --baud 921600 write-flash 0x0 build/zephyr/merged.bin
 ```
+
+Its own virtual environment is necessary because Ubuntu and Debian do not let `pip` change the Python packages of the system.
 
 This is also faster, because it compresses the data.
 
@@ -179,7 +182,7 @@ The chip has internal RAM, and the module can have a larger external one, which 
 
 So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. In the `firmware` sample, `CONFIG_HEAP_MEM_POOL_SIZE` reserves 96 KB of it for the stacks. This was enough for 8 containers of a small test program, with the Wi-Fi connected and while a user of SSH had a second shell. Another one then fails with `Failed to create the thread of the container`, and the others continue to run. Containers that open many files or connections can reach [other limits](../../application/ZephyrConfiguration.md#limits) before.
 
-About 70 KB of the internal RAM are left for everything else. TLS, which https and SSH need, does not use them: it is in the external RAM, with [`CONFIG_OCRE_TLS_EXTERNAL_RAM`](../../application/ZephyrConfiguration.md#downloads-with-https). So a download with https also works while 8 containers run.
+About 50 KB of the internal RAM are left for everything else. TLS, which https and SSH need, does not use them: it is in the external RAM, with [`CONFIG_OCRE_TLS_EXTERNAL_RAM`](../../application/ZephyrConfiguration.md#downloads-with-https). So a download with https also works while 8 containers run.
 
 With a module without external RAM, only the `mini` sample can be used. There, everything is in the internal RAM.
 
