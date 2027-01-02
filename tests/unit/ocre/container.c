@@ -53,7 +53,15 @@ int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(
 		stack_size = size;
 	}
 
-	return __real_pthread_create(thread, attr, func, arg);
+	const int rc = __real_pthread_create(thread, attr, func, arg);
+
+	/* On a small board, there is not always enough memory for another one */
+
+	if (rc) {
+		__atomic_sub_fetch(&threads, 1, __ATOMIC_SEQ_CST);
+	}
+
+	return rc;
 }
 
 int __wrap_pthread_join(pthread_t thread, void **result)
