@@ -123,14 +123,12 @@ ocre -H tcp://192.0.2.7:7376 -K ocre.key ps
 
 ## Without a key
 
-This is only for tests, in a network where you trust everybody:
+This is only for the daemon on Linux, and only for tests, in a network where you trust everybody:
 
 ```sh
 ocred -H /run/ocre/ocre.sock -H tcp://192.0.2.7:7376 --allow-tcp-without-key
 ocre -H tcp://192.0.2.7:7376 --allow-tcp-without-key ps
 ```
-
-A firmware needs `CONFIG_OCRE_REMOTE_WITHOUT_KEY`.
 
 There is no encryption and no password. **Everybody who can reach this port controls the daemon**, and everybody in between can read and change everything, also the environment variables of the containers.
 

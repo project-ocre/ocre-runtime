@@ -282,8 +282,6 @@ TESTS = (
          only=(LINUX, NUTTX), code="src/platform/posix/terminal.c"),
     Test("tls", "posix-ipc/tls.c",
          board_sources=("src/ipc/channel.c", "tests/unit/posix-ipc/tls_client_mbedtls.c")),
-    Test("tls_none", "platform/tls_none.c",
-         sources=("src/platform/common/tls_none.c",)),
     Test("transport", "posix-ipc/transport.c"),
     Test("user_directory", "programs/user_directory.c", sources=("src/programs/daemonless/user_directory.c",),
          options=("UID_MAP_FILE=\"uid_map\"",), replaces=("getpwuid",),

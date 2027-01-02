@@ -190,14 +190,8 @@ CSRCS += $(SRC)/platform/nuttx/local_server.c $(SRC)/platform/nuttx/peer.c
 
 ifeq ($(CONFIG_OCRE_REMOTE),y)
 CSRCS += $(foreach name,channel key tcp,$(SRC)/ipc/$(name).c)
-CSRCS += $(SRC)/programs/common/bridge.c $(SRC)/programs/monolithic/remote.c
+CSRCS += $(SRC)/programs/common/bridge.c $(SRC)/programs/monolithic/remote.c $(SRC)/platform/common/tls_mbedtls.c
 CFLAGS += -DOCRE_IPC_STREAM_WINDOW=2048 -DOCRE_IPC_STREAM_CHUNK=1024
-
-ifeq ($(CONFIG_OCRE_REMOTE_WITHOUT_KEY),y)
-CSRCS += $(SRC)/platform/common/tls_none.c
-else
-CSRCS += $(SRC)/platform/common/tls_mbedtls.c
-endif
 
 # The virtual files for the network have it too
 ifeq ($(filter %/keep_alive.c,$(CSRCS)),)

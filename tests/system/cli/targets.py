@@ -1788,8 +1788,7 @@ class RemoteDevice:
         self.written_keys = set()
         self.remote_places = int(
             re.search("^CONFIG_OCRE_REMOTE_MAX_CLIENTS=(.*)", config, re.MULTILINE)[1])
-        if "CONFIG_OCRE_REMOTE_WITHOUT_KEY=y\n" not in config:
-            self.remote_key = ("test", secrets.token_hex(32))
+        self.remote_key = ("test", secrets.token_hex(32))
         # It is known when the device is running
         self.remote_address = "tcp://127.0.0.1:1"
 

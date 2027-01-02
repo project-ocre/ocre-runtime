@@ -30,7 +30,7 @@ if(CONFIG_OCRE_DOWNLOAD_HTTPS AND CONFIG_MBEDTLS_PSA_STATIC_KEY_SLOTS)
         "To only use it when there is a key, set CONFIG_MBEDTLS_PSA_STATIC_KEY_SLOTS=n.")
 endif()
 
-if(CONFIG_OCRE_REMOTE_TLS)
+if(CONFIG_OCRE_REMOTE)
     math(EXPR OCRE_KEY_SLOTS "5 * ${CONFIG_OCRE_REMOTE_MAX_CLIENTS} + 14")
     if(CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT LESS OCRE_KEY_SLOTS)
         message(WARNING "There are not enough places for the keys of all the remote commands, so some of them can fail. "

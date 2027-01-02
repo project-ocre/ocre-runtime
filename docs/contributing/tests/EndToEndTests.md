@@ -138,7 +138,7 @@ ocre-runtime/tests/system/cli/build.sh native_sim/native/64
 ocre-runtime/tests/system/cli/test_cli.py firmware build --remote ocre-runtime/build/client/src/programs/daemon/ocre
 ```
 
-The test creates a new key each time, and writes it in the console. If the firmware was built with `CONFIG_OCRE_REMOTE_WITHOUT_KEY`, there is no key. For this, add the options to the command that builds it: `build/sim-cli -c FILE` for NuttX, and `-DCONFIG_OCRE_REMOTE_WITHOUT_KEY=y` for Zephyr.
+The test creates a new key each time, and writes it in the console.
 
 A [real board](#on-a-real-board) can do it too, if it has a network. Add the remote control when you build the firmware. For NuttX:
 

@@ -89,12 +89,7 @@ if(CONFIG_OCRE_GPIO_LED_STRIP)
 endif()
 
 # The encryption of the remote control
-if(CONFIG_OCRE_REMOTE_WITHOUT_KEY)
-    target_sources(OcrePlatform
-        PRIVATE
-        ../common/tls_none.c
-    )
-elseif(CONFIG_OCRE_REMOTE)
+if(CONFIG_OCRE_REMOTE)
     target_sources(OcrePlatform
         PRIVATE
         ../common/tls_mbedtls.c

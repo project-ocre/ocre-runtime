@@ -128,7 +128,6 @@ In a firmware that already has these downloads, it needs about 17 KB of flash an
 | `CONFIG_OCRE_REMOTE_KEY_FILE` | `/data/ocre.key` | The file with the keys of the clients. If it is not there when `ocred` starts, there is no remote control |
 | `CONFIG_OCRE_REMOTE_ADDRESS` | `tcp://0.0.0.0:7376` | Where `ocred` listens |
 | `CONFIG_OCRE_REMOTE_MAX_CLIENTS` | 2 | How many remote commands can run at the same time, from 1 to 16. They also count for `CONFIG_OCRE_MAX_COMMANDS`. Each one needs memory for the encryption: `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`, `CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN` and about 20 KB more |
-| `CONFIG_OCRE_REMOTE_WITHOUT_KEY` | `n` | **Everybody who can reach the device controls it.** Only for tests. Then it does not need the encryption |
 
 ### SSH
 

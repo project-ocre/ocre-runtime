@@ -102,7 +102,7 @@ config OCRE_HTTPS_CA_FILES
 
 config OCRE_SIGNATURE_P384
 	bool "Signatures of the type ECDSA P-384"
-	default y if OCRE_DOWNLOAD_HTTPS || (OCRE_REMOTE && !OCRE_REMOTE_WITHOUT_KEY) || OCRE_ONLY_SIGNED_IMAGES
+	default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE || OCRE_ONLY_SIGNED_IMAGES
 	default n
 	depends on CRYPTO_MBEDTLS && MBEDTLS_ECDSA_C
 	depends on MBEDTLS_ECP_DP_SECP384R1_ENABLED && MBEDTLS_SHA384_C
@@ -120,7 +120,7 @@ config OCRE_SIGNATURE_P384
 
 config OCRE_SIGNATURE_P521
 	bool "Signatures of the type ECDSA P-521"
-	default y if OCRE_DOWNLOAD_HTTPS || (OCRE_REMOTE && !OCRE_REMOTE_WITHOUT_KEY) || OCRE_ONLY_SIGNED_IMAGES
+	default y if OCRE_DOWNLOAD_HTTPS || OCRE_REMOTE || OCRE_ONLY_SIGNED_IMAGES
 	default n
 	depends on CRYPTO_MBEDTLS && MBEDTLS_ECDSA_C
 	depends on MBEDTLS_ECP_DP_SECP521R1_ENABLED && MBEDTLS_SHA512_C
@@ -232,29 +232,19 @@ config OCRE_START_DELAY
 
 		On NuttX, the time begins when ocred starts.
 
-config OCRE_REMOTE_WITHOUT_KEY
-	bool "Allow the remote control without a key"
-	default n
-	depends on NET_TCP
-	---help---
-		Only for tests. There is no encryption, and everybody who can reach
-		the device controls it.
-
-		On NuttX, OCRE_REMOTE then does not need Mbed TLS.
-
 config OCRE_REMOTE
 	bool "Remote control"
 	default n
 	depends on NET_TCP
-	depends on OCRE_REMOTE_WITHOUT_KEY || (CRYPTO_MBEDTLS && MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_PROTO_TLS1_3)
-	depends on OCRE_REMOTE_WITHOUT_KEY || MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
-	depends on OCRE_REMOTE_WITHOUT_KEY || DEV_URANDOM_ARCH || DEV_URANDOM_RANDOM_POOL || OCRE_TLS_TEST_RANDOM
+	depends on CRYPTO_MBEDTLS && MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_PROTO_TLS1_3
+	depends on MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
+	depends on DEV_URANDOM_ARCH || DEV_URANDOM_RANDOM_POOL || OCRE_TLS_TEST_RANDOM
 	select PIPES
 	select NET_TCPBACKLOG if !NET_TCP_NO_STACK
 	select NET_TCP_KEEPALIVE if !NET_TCP_NO_STACK
 	# A download and the remote control can use TLS at the same time, in different threads
-	select MBEDTLS_THREADING_C if !OCRE_REMOTE_WITHOUT_KEY
-	select MBEDTLS_THREADING_PTHREAD if !OCRE_REMOTE_WITHOUT_KEY
+	select MBEDTLS_THREADING_C
+	select MBEDTLS_THREADING_PTHREAD
 	---help---
 		The firmware also listens on a TCP port, so that the "ocre" command
 		of a computer can control the containers of this device, with the
@@ -276,7 +266,6 @@ config OCRE_REMOTE_ADDRESS
 config OCRE_REMOTE_KEY_FILE
 	string "File with the keys"
 	default "/data/ocre.key"
-	depends on !OCRE_REMOTE_WITHOUT_KEY
 	---help---
 		Each line is NAME:KEY, for one client. The key has 64 hexadecimal
 		digits. It is read again for each connection.
