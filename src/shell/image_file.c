@@ -145,12 +145,13 @@ static int save_to_file(const struct ocre_shell_session *session, const char *co
 		fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
 	} else {
 		/* Somebody else can save to the same file now, or something is left from an earlier try. A random name
-		 * would not work on a device without random numbers.
+		 * would not work on a device without random numbers. Zephyr ignores O_EXCL and opens what is left, so
+		 * empty it.
 		 */
 
 		for (int i = 0; i < 100; i++) {
 			snprintf(path, size, "%s.partial-%d", file, i);
-			fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+			fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC, 0666);
 			if (fd >= 0 || errno != EEXIST) {
 				break;
 			}
