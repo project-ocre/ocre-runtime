@@ -24,6 +24,8 @@ Currently it will run containers of these images, in this order:
 It requires the [state information](../../how-it-works/StateInformation.md) directory
 to load the images from.
 
+[Flash and memory](../FlashAndMemory.md) has how much it needs on each board.
+
 ## Building and running
 
 Instructions for building on the different platforms are provided below:

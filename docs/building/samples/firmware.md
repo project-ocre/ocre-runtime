@@ -22,6 +22,8 @@ Two features need an option that this sample does not enable: the [memory shared
 
 On Linux, there is no firmware. Use the [daemon](../../using/modes/daemon.md) or [daemonless](../../using/modes/daemonless.md).
 
+[Flash and memory](../FlashAndMemory.md) has how much it needs on each board.
+
 ## The firmware of a release
 
 Each [release](https://github.com/project-ocre/ocre-runtime/releases) of Ocre has this sample ready to flash, in one `.zip` file for each system and board: `ocre-firmware-VERSION-SYSTEM-BOARD.zip`. Its `README.txt` explains how to flash it.

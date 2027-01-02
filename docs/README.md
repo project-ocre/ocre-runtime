@@ -130,6 +130,7 @@ For integrators: build Ocre, and make it a part of your own product. The [firmwa
 - [Building for Linux](building/Linux.md): the tools, the build, its options, and how it works
 - [Building for NuttX](building/Nuttx.md): the same for NuttX
 - [Building for Zephyr](building/Zephyr.md): the same for Zephyr
+- [Flash and memory](building/FlashAndMemory.md): how much our samples need on each board, and what each part costs
 
 The Pico Plus 2 W and the ESP32-S3-DevKitC-1 work with both systems, so you can choose. Each one has a page for [NuttX](#nuttx-boards) and one for [Zephyr](#zephyr-boards).
 

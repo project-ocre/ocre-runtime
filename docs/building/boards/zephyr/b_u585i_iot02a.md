@@ -190,7 +190,7 @@ The chip has 768 KB of internal RAM, and the board has 8 MB of external RAM, whi
 | External RAM | The images that are loaded, the linear memory of the containers, the other data of the runtime engine for them, and their logs |
 | Internal RAM | The firmware, the network, the lists and settings of Ocre, and the stacks, with 8 KB for each container that runs and for each `ocre` command that runs at the same time |
 
-So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. On the [Pico Plus 2 W](pico_plus2_w.md#memory), the same size was enough for 13 containers of a small test program. After this, more than 500 KB of the internal RAM are left for everything else, so there is room for a larger value.
+So there is a lot of room for the memory of the containers, and **the internal RAM limits how many of them can run at the same time**. `CONFIG_HEAP_MEM_POOL_SIZE` reserves 128 KB of it for the stacks. On the [Pico Plus 2 W](pico_plus2_w.md#memory), the same size was enough for 13 containers of a small test program. After this, about 450 KB of the internal RAM are left for everything else, so there is room for a larger value.
 
 The `mini` and `demo` samples do not enable the external RAM on this board. With them, everything is in the internal RAM.
 
@@ -245,13 +245,7 @@ The `firmware` sample already has all three for this board.
 
 ## Size of the samples
 
-| Sample | Flash | RAM |
-|--------|-------|-----|
-| `mini` | About 277 KB | About 84 KB |
-| `demo` | About 312 KB | About 89 KB |
-| `firmware`, with https and the [certificates of a release](../../samples/firmware.md#the-firmware-of-a-release) | About 788 KB | About 151 KB |
-
-This is the static memory. [How much is needed](../../application/ZephyrConfiguration.md#how-much-is-needed) explains what else is necessary.
+[Flash and memory](../../FlashAndMemory.md) has the flash and the RAM of each sample for this board. [How much is needed](../../application/ZephyrConfiguration.md#how-much-is-needed) explains what else is necessary.
 
 ## Test
 

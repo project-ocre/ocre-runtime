@@ -185,6 +185,8 @@ With a module without external RAM, only the `mini` sample can be used. There, e
 
 [Memory](../../application/ZephyrConfiguration.md#memory) explains how much a container needs, and how to measure it.
 
+[Flash and memory](../../FlashAndMemory.md) has what the firmware itself needs, for all the samples.
+
 ## LED
 
 The LED of the board is a WS2812, which can have any color. For a container, it is a [pin](../../../using/vfs/drivers/gpio.md) with the name `led0`, that is on or off. It is then white, and not very bright. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:

@@ -16,6 +16,8 @@ If there is already an image with the name `sample`, for example from an older v
 
 It is possible to change which image is inside. Check [Customization](#customization).
 
+[Flash and memory](../FlashAndMemory.md) has how much it needs on each board.
+
 ## Building and running
 
 Instructions for building on the different platforms are provided below:

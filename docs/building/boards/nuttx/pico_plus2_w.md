@@ -142,6 +142,8 @@ NuttX can also use both together as one heap, with `CONFIG_RP23XX_PSRAM_HEAP_SIN
 
 How much a container needs depends on its image. To reduce it, check [Writing containers](../../../containers/WritingContainers.md#memory). The command `free` shows both heaps: `Umem` is the external RAM, and `Kmem` the internal one.
 
+[Flash and memory](../../FlashAndMemory.md) has what the firmware itself needs, for all the samples.
+
 ## LED and button
 
 For a container, they are [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:

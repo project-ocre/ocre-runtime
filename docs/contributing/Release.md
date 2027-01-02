@@ -36,6 +36,8 @@ Open a pull request with these changes:
 
 3. In `nuttx/ocre/Kconfig`, the default of `SYSTEM_OCRE_VERSION`, which is `"main"`: the tag of the release, such as `"v0.9.0"`. So a NuttX that downloads the sources gets the same version as its application.
 
+4. In [Flash and memory](../building/FlashAndMemory.md), the numbers of the samples, and their date. Measure them with this version.
+
 Check it before you push. This also shows the text of the release:
 
 ```sh
