@@ -243,6 +243,12 @@ west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/z
 ocre-runtime/tests/system/cli/test_cli.py firmware --published build
 ```
 
+CI also checks that the firmware for each board, also for the real ones, has the features of Ocre, so that nobody switches one off without noticing it. The script reads the configuration of the build. It has a list of the options that have to be off, with the reasons:
+
+```sh
+tests/kconfig/published.py nuttx build/firmware/.config
+```
+
 On a real board, do the test with the firmware of a release, or with the one from CI. The board needs a network, because there is no image in this firmware:
 
 ```sh

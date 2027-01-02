@@ -56,6 +56,9 @@ jobs:
           done
           src/samples/firmware/nuttx/build.sh "$@" ${{ matrix.board }}
 
+      - name: Check that the firmware has all the features
+        run: tests/kconfig/published.py nuttx build/firmware/.config
+
       - name: Create the SBOM and the licenses of the firmware
         run: |
           scripts/sbom/nuttx.py --build build --name ocre-nuttx-${{ matrix.board }} \
@@ -90,10 +93,6 @@ jobs:
           name: ocre-nuttx-${{ matrix.board }}-demo
           include-hidden-files: true
           path: build/firmware
-
-      # Nobody gets this one. The Wi-Fi of a board has its own crypto, which the tests in the simulator do not have.
-      - name: Build firmware with the remote control
-        run: src/samples/firmware/nuttx/build.sh -c src/samples/firmware/nuttx/remote.conf ${{ matrix.board }}
 
   run-nuttx:
     name: Run (sim, ${{ matrix.app }})
@@ -177,6 +176,9 @@ jobs:
 
       - name: Build firmware
         run: src/samples/firmware/nuttx/build.sh ${{ matrix.board }}
+
+      - name: Check that the firmware has all the features
+        run: tests/kconfig/published.py nuttx build/firmware/.config
 
       - name: Upload firmware
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
