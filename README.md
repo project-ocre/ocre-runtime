@@ -31,7 +31,7 @@ ocre logs -f app
 - **An error stays in its container.** A container only has its own memory. It has no files, no network and no devices, unless you allow them.
 - **Develop on your computer.** The image that you tested on Linux is the one that runs on the device.
 - **Use the language that you want,** if it compiles to WebAssembly with WASI, such as C, C++ or Rust.
-- **It is small.** A "hello world" has 17 KB, and a complete firmware with the command line, the network and https fits in 1 MB of flash. How much memory each container needs is measured, on [NuttX](docs/building/application/NuttxConfiguration.md#how-much-is-needed) and on [Zephyr](docs/building/application/ZephyrConfiguration.md#how-much-is-needed).
+- **It is small.** A "hello world" has 17 KB, and a complete firmware with the command line, the network, SSH and https fits in [2 MB of flash](docs/building/FlashAndMemory.md). How much memory each container needs is measured, on [NuttX](docs/building/application/NuttxConfiguration.md#how-much-is-needed) and on [Zephyr](docs/building/application/ZephyrConfiguration.md#how-much-is-needed).
 - **The hardware is a file.** A timer, a pin of the board or a connection to another container is a path that the program opens. It does not need a library of Ocre:
 
   ```c

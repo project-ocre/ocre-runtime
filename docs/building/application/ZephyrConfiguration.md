@@ -112,8 +112,8 @@ This has a cost, which was measured with our firmware. The RAM is always used, a
 
 | | Pico Plus 2 W | ESP32-S3 |
 |---|---|---|
-| Flash | About 39 KB | About 70 KB |
-| Internal RAM | About 28 KB | About 28 KB |
+| Flash | About 35 KB | About 70 KB |
+| Internal RAM | About 27 KB | About 27 KB |
 | Time to create the key, which is random | 1 minute, in one test | Between 2 and 5 minutes, in three tests |
 
 These options have a default that is usually right:
@@ -185,7 +185,7 @@ This has a cost. For the `firmware` sample, it is about:
 | Board | Flash | Static RAM |
 |-------|-------|------------|
 | `b_u585i_iot02a` | 114 KB | 4 KB |
-| `pico_plus2/rp2350b/m33_0/w` | 114 KB | 4 KB |
+| `pico_plus2/rp2350b/m33_0/w` | 111 KB | 3 KB |
 | `esp32s3_devkitc` | 144 KB | 3 KB |
 
 During a download, it also needs between 30 KB and 60 KB of the C library heap, depending on the certificates, and 4.5 KB of the stack of the thread that runs the command (`CONFIG_DYNAMIC_THREAD_STACK_SIZE`). The largest part is a buffer of 16 KB for what the server sends. If you control the server, and it never sends more than a certain size in one TLS record, you can reduce `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN`.
@@ -317,7 +317,7 @@ The program is in RAM until the container is removed, not only while it runs. If
 
 To reduce the memory of a container, check [Writing containers](../../containers/WritingContainers.md#memory).
 
-To these numbers, add the static memory of the firmware. After the build, `west build` prints it. It includes the system heap, the [threads](#threads) that the containers can create, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest. There is an example with [numbers for one board](../boards/zephyr/b_u585i_iot02a.md#size-of-the-samples).
+To these numbers, add the static memory of the firmware. `west build` prints it at its end, and [Flash and memory](../FlashAndMemory.md) has it for our samples. It includes the system heap, the [threads](#threads) that the containers can create, and the network buffers and stacks of Zephyr. It does not include the C library heap, which uses the rest.
 
 ### External RAM
 

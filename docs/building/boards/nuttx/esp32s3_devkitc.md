@@ -84,6 +84,8 @@ The chip has internal RAM, and the module has a larger external one, which is sl
 
 How much a container needs depends on its image. To reduce it, check [Writing containers](../../../containers/WritingContainers.md#memory). The command `free` shows both heaps: `Umem` is the external RAM, and `Kmem` the internal one.
 
+[Flash and memory](../../FlashAndMemory.md) has what the firmware itself needs, for all the samples.
+
 ## LED and button
 
 For a container, they are [pins](../../../using/vfs/drivers/gpio.md) with the names `led0` and `sw0`. The LED can have any color. Here, it is white, and not very bright. Build the [example](../../../using/vfs/drivers/gpio.md#blink), and run it:

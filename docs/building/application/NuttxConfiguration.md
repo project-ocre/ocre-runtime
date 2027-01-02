@@ -118,7 +118,7 @@ CONFIG_OCRE_REMOTE=y
 CONFIG_MBEDTLS_SSL_SRV_C=y
 ```
 
-In a firmware that already has these downloads, it needs about 25 KB of flash and 1 KB of RAM more, without the clients.
+In a firmware that already has these downloads, it needs about 17 KB of flash and less than 1 KB of RAM more, without the clients.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -380,15 +380,7 @@ The program is in RAM until the container is removed, not only while it runs. If
 
 To reduce the memory of a container, check [Writing containers](../../containers/WritingContainers.md#memory).
 
-To these numbers, add the static memory of the firmware. At the end of the build, the script of our samples prints it for the boards with an Arm processor. For `pimoroni-pico-plus-2-w`:
-
-| Sample | Flash | RAM |
-|--------|-------|-----|
-| `mini` | About 757 KB | About 130 KB |
-| `demo` | About 916 KB | About 132 KB |
-| `firmware`, with https and the [certificates of a release](../samples/firmware.md#the-firmware-of-a-release) | About 1006 KB | About 142 KB |
-
-All of them have the shell, the network and Wi-Fi. They were measured without [SSH](#ssh), which adds about 180 KB of flash and 4 KB of RAM. The images of `mini` and `demo` are a part of the flash. The RAM does not include the heap, which uses the rest.
+To these numbers, add the static memory of the firmware. [Flash and memory](../FlashAndMemory.md) has it for our samples. At the end of the build, their script prints it for the boards with an Arm processor.
 
 ### External RAM
 
