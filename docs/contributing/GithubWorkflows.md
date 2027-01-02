@@ -29,7 +29,7 @@ flowchart LR
     main --> docs[docs.yml]
     main --> packages[packages.yml]
     main --> image[oci-image.yml]
-    devlinux --> format[formatting-checks.yml]
+    devlinux --> quick[quick-checks.yml]
     devlinux --> linux[linux.yml]
     devnuttx --> nuttx[nuttx.yml]
     devnuttx --> nuttxsystests[nuttx-systests.yml]
@@ -58,7 +58,7 @@ They are in `.github/workflows`:
 | Workflow | What it does |
 |----------|--------------|
 | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` and `devcontainer-zephyr.yml` | Build the [images of the Devcontainers](#images-of-the-devcontainers), if necessary |
-| `formatting-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md), for a [release](Release.md#test-the-scripts) and for the images of the Devcontainers, for the documentation ([text for some readers](RenderDocs.md#text-for-some-readers), and [pages of the Ocre SDK](RenderDocs.md#pages-of-the-ocre-sdk)), and for the trusted certificates |
+| `quick-checks.yml` | [Format of the files, and licenses](tests/README.md#formatting-and-licenses). Also tests the scripts for the [SBOM](Sbom.md), for a [release](Release.md#test-the-scripts) and for the images of the Devcontainers, for the documentation ([text for some readers](RenderDocs.md#text-for-some-readers), and [pages of the Ocre SDK](RenderDocs.md#pages-of-the-ocre-sdk)), for the trusted certificates and keys, and for the [list of the required jobs](#the-required-check). Compares the [options for NuttX and Zephyr](../how-it-works/Platform.md) |
 | `docs.yml` | [Renders the documentation](RenderDocs.md), which also checks that [each sample has a page](RenderDocs.md#samples), and builds the [manual pages](RenderDocs.md#manual-pages). It also checks the comments in the [internal headers](RenderDocs.md#internal-functions) |
 | `linux.yml` | Ten jobs. **Library:** unit tests, system tests of the library, both also with the sanitizer for [data races](tests/README.md#sanitizers), and the `mini`, `custom-runtime` and `demo` samples. It also checks that the [programs of the tests](tests/SystemTests.md#programs-for-the-containers) match their headers. **Daemon** and **Daemonless:** their system tests and the [end-to-end tests](tests/EndToEndTests.md), with and without the sanitizer. **Daemon over TCP:** the end-to-end tests [over the network](tests/EndToEndTests.md#on-linux), without and with a key. **Pins:** the ones for the devices, with the [pins of the kernel](tests/EndToEndTests.md#pins-on-linux). **Coverage:** the same tests again, to measure which lines they execute. **Static analysis:** [looks for bugs](tests/StaticAnalysis.md) with cppcheck and clang-tidy. **Leaks:** the [leak checks](tests/LeakChecks.md), and the [unit tests with 32 bits](tests/UnitTests.md#32-bits). **Library (arm64)** and **Daemonless (arm64):** the same unit, system and end-to-end tests on 64-bit Arm, but not the samples, and [without most of the sanitizers](#processors) |
 | `packages.yml` | Builds the [packages for Linux](../using/Packages.md) for x86-64 and Arm, and [tests](tests/PackageTests.md) them in each distribution. Creates their [SBOM](Sbom.md), and checks the licenses |
@@ -97,7 +97,7 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 | Check | Workflow |
 |-------|----------|
 | `Linux devcontainer`, `NuttX devcontainer` or `Zephyr devcontainer`, with `Necessary?`, `Build and push`, or `Docker manifest` | `devcontainer-linux.yml`, `devcontainer-nuttx.yml` or `devcontainer-zephyr.yml` |
-| `Formatting checks / Formatting checks` | `formatting-checks.yml` |
+| `Quick checks / Quick checks` | `quick-checks.yml` |
 | `Documentation / Render` | `docs.yml` |
 | `Linux`, with `Library`, `Daemon`, `Daemon over TCP`, `Daemonless`, `Pins`, `Static analysis`, `Leaks`, `Coverage`, `Library (arm64)` or `Daemonless (arm64)` | `linux.yml` |
 | `Packages / Build and test`, for each format and architecture | `packages.yml` |
@@ -108,6 +108,7 @@ The name of a check has two parts: the name that `main.yml` gives to the workflo
 | `Zephyr / Build`, for each board. `Zephyr / Run`, for each sample. `Zephyr / Command Line (..., as published)`, for the `firmware` that users get | `zephyr.yml` |
 | `Zephyr System Tests`, with `Build and Run System Tests` or `Command Line`, for each board | `zephyr-systests.yml` |
 | `Coverage / Report` | `coverage.yml` |
+| `All checks`, which is [the required one](#the-required-check) | `main.yml` |
 | `Tags of the devcontainers`, only on `main` | `main.yml` |
 
 The runs of the two workflows for a release have these jobs:
@@ -120,6 +121,10 @@ The runs of the two workflows for a release have these jobs:
 In `linux.yml`, there is one job for each group of tests: the library, the daemon, daemonless, the leaks, the coverage and the static analysis. The first failure in a job hides the results of its next steps. For NuttX, there is one job for each board in `nuttx.yml`, which builds all the samples. In `nuttx-systests.yml`, the suites of the library are in one job, and the end-to-end tests in another one, because each of the two is a separate build of NuttX. For Zephyr, there is one job for each board in `zephyr.yml`, which builds all the samples. In `zephyr-systests.yml`, there are three for each board: two with several suites, and one for the end-to-end tests. The logs of `nuttx-systests.yml` and `zephyr-systests.yml` show the results so far after each suite, so the last ones are complete, unless GitHub has stopped the job. In `zephyr.yml`, GitHub cancels the others when one fails, so look for the one that failed, and not for the cancelled ones.
 
 If the failure has nothing to do with your change, such as a download that failed, use "Re-run failed jobs".
+
+### The required check
+
+`All checks` is the last job of `main.yml`. It waits for all the others, and only passes if each of them has passed. So it is the only one that the repository has to require before a merge. Its log has the result of each workflow.
 
 ## Results
 
@@ -174,6 +179,7 @@ A pull request from a fork is not allowed to write to the registry, so a change 
 - If you add a workflow for the tests, start it from `main.yml`, and use `workflow_call` as its only event. If it runs in a Devcontainer, take the tag from the job that builds it, as the others do.
 - Do not write the commands of a test in the workflow. Make a target or a script that also works on a computer, and call it.
 - Check the format with `scripts/yml_linter.sh`.
+- If you add a job to `main.yml`, also add it to the `needs` of `all-checks`. Otherwise, a pull request can be merged when the new job fails. A test checks this.
 - If you add, rename or remove a workflow or a job, also change the diagrams and the tables of this page.
 - Your pull request already runs with your changes.
 - GitHub runs [at most 20 jobs](https://docs.github.com/en/actions/reference/limits) at the same time, for all the pull requests together. In our runs, the jobs on Arm are a part of these 20. One run of `main.yml` already has more than twice as many, so each new job makes all the others wait. Add a step to a job that is short, or let the new job wait for a quick one, as `Leaks` does in `linux.yml`. Then it is behind the longer ones that were ready before it.

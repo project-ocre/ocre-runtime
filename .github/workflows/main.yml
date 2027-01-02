@@ -47,11 +47,11 @@ jobs:
       contents: read
       packages: write
 
-  format-checks:
-    name: Formatting checks
+  quick-checks:
+    name: Quick checks
     needs:
       - linux-devcontainer
-    uses: ./.github/workflows/formatting-checks.yml
+    uses: ./.github/workflows/quick-checks.yml
     secrets: inherit
     with:
       devcontainer-tag: ${{ needs.linux-devcontainer.outputs.devcontainer-tag }}
@@ -137,6 +137,37 @@ jobs:
     with:
       devcontainer-tag: ${{ needs.linux-devcontainer.outputs.devcontainer-tag }}
 
+  # The only check that GitHub requires before a merge, so a new job only has to be in this list. It always runs, because
+  # GitHub counts a required job that is skipped as passed.
+  all-checks:
+    name: All checks
+    if: always()
+    needs:
+      - linux-devcontainer
+      - zephyr-devcontainer
+      - nuttx-devcontainer
+      - quick-checks
+      - docs
+      - linux
+      - packages
+      - oci-image
+      - zephyr-workspace
+      - zephyr
+      - zephyr-systests
+      - nuttx
+      - nuttx-systests
+      - coverage
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Look at the results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.value.result): \(.key)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+
   # The next runs use the images that somebody has built again by hand, but only after all the tests have passed with
   # them. "latest" is for the people who use the images without the workflows. Nothing depends on this job.
   devcontainer-tags:
@@ -146,16 +177,7 @@ jobs:
       - linux-devcontainer
       - zephyr-devcontainer
       - nuttx-devcontainer
-      - format-checks
-      - docs
-      - linux
-      - packages
-      - oci-image
-      - zephyr
-      - zephyr-systests
-      - nuttx
-      - nuttx-systests
-      - coverage
+      - all-checks
     timeout-minutes: 10
     continue-on-error: true
     runs-on: ubuntu-24.04
