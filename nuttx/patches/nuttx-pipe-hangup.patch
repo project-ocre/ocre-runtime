@@ -1,0 +1,30 @@
+drivers/pipes: Report POLLHUP while buffered data remains.
+
+poll() only told that the last writer of a pipe was gone if the pipe was empty,
+so a program that does not read could wait forever.
+
+https://github.com/apache/nuttx/pull/24475
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/drivers/pipes/pipe_common.c b/drivers/pipes/pipe_common.c
+index 0326231ccfe0d..05122b50e7413 100644
+--- a/drivers/pipes/pipe_common.c
++++ b/drivers/pipes/pipe_common.c
+@@ -1048,13 +1048,11 @@ int pipecommon_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+           eventset |= POLLIN;
+         }
+ 
+-      /* Notify the POLLHUP event if the pipe is empty,
+-       * while no writers and policy 0.
++      /* Match the last-writer close notification under policy 0.
++       * A reader may still have data to drain after the hangup.
+        */
+ 
+-      if (nbytes == 0 &&
+-          dev->d_nwriters <= 0 &&
+-          PIPE_IS_POLICY_0(dev->d_flags))
++      if (dev->d_nwriters <= 0 && PIPE_IS_POLICY_0(dev->d_flags))
+         {
+           eventset |= POLLHUP;
+         }
