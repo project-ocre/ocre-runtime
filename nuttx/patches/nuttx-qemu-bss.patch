@@ -6,32 +6,33 @@ the alignment of .bss, the linker puts both in one segment, so QEMU also fills
 memory again, and only frees the old ones later: it starts 3 seconds later, and
 needs 8 GB of memory instead of 0.2 GB.
 
+https://github.com/apache/nuttx/pull/24765
+
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
 diff --git a/boards/arm/qemu/qemu-armv7a/scripts/dramboot.ld b/boards/arm/qemu/qemu-armv7a/scripts/dramboot.ld
-index acd0495..6f180cd 100644
+index acd0495e0e2..72aeae69918 100644
 --- a/boards/arm/qemu/qemu-armv7a/scripts/dramboot.ld
 +++ b/boards/arm/qemu/qemu-armv7a/scripts/dramboot.ld
-@@ -155,13 +155,20 @@ SECTIONS
+@@ -155,13 +155,19 @@ SECTIONS
        _edata = .;
    } > RAM AT > ROM
  
 -  .noinit : {
-+  /* These have nothing to load, so any address in ROM is fine.  But if it is
-+   * the one after .data, all of them can be in the same segment, depending on
-+   * the size of .data.  Then QEMU fills .bss with zeros in the flash, which
-+   * needs 8 GB of memory.  With an address in RAM, there is no place for the
-+   * device tree, and NuttX does not find the devices.
++  /* .noinit and .bss have no load data, but the linker gives them the load
++   * addresses after .data.  If they follow it without a gap, .data and .bss
++   * are in one segment, and QEMU writes zeros for .bss to the flash.  This
++   * is slow and takes a lot of memory.  The extra byte always makes a gap.
 +   */
 +
-+  .noinit : AT(ORIGIN(ROM)) {
++  .noinit : AT(LOADADDR(.data) + SIZEOF(.data) + 1) {
        _snoinit = ABSOLUTE(.);
        *(.noinit*)
        _enoinit = ABSOLUTE(.);
    } > RAM
  
 -  .bss : {                     /* BSS */
-+  .bss : AT(ORIGIN(ROM)) {     /* BSS */
++  .bss : AT(LOADADDR(.data) + SIZEOF(.data) + SIZEOF(.noinit) + 1) {
         _sbss = .;
         *(.bss*)
  #ifdef CONFIG_TLS_LOG2_MAXSTACK

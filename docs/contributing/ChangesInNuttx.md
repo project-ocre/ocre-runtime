@@ -22,7 +22,7 @@ They are in `nuttx/patches` of this repository. For [your own system](../buildin
 | `nuttx-esp32s3-icache.patch` | NuttX can crash at the start on the ESP32-S3. This depends on the configuration |
 | `nuttx-esp-rmt-errors.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, a container does not get an error if the LED cannot be changed |
 | `nuttx-esp-ws2812-open.patch` ([24218](https://github.com/apache/nuttx/pull/24218)) | On the ESP32-S3, NuttX can crash if another program uses the LED together with a container |
-| `nuttx-esp-mbedtls-threading.patch` | With `CONFIG_MBEDTLS_THREADING_C`, which the [remote control](../building/application/NuttxConfiguration.md#remote-control) needs, NuttX does not build for the ESP32-S3 with Wi-Fi |
+| `nuttx-esp-mbedtls-threading.patch` ([24766](https://github.com/apache/nuttx/pull/24766)) | With `CONFIG_MBEDTLS_THREADING_C`, which the [remote control](../building/application/NuttxConfiguration.md#remote-control) needs, NuttX does not build for the ESP32-S3 with Wi-Fi |
 | `nuttx-tcp-fin.patch` ([24240](https://github.com/apache/nuttx/pull/24240)) | If a device has too few buffers when a server closes a connection, the end of the data is lost, and there is no error. For example, a container that uses the network gets less than what the server has sent |
 | `nuttx-tcp-bindtodevice.patch` ([24241](https://github.com/apache/nuttx/pull/24241)) | A container can use the [other network interfaces](../using/vfs/drivers/tcp_server.md#one-network-interface) too, although the option `interface` names one |
 | `nuttx-tcp-pollout.patch` ([24262](https://github.com/apache/nuttx/pull/24262)) | If a device has no free network buffers at the moment when a program wants to send, the program can wait forever. For example, a login with SSH stops when many packets of other computers arrive |
@@ -31,7 +31,7 @@ They are in `nuttx/patches` of this repository. For [your own system](../buildin
 | `nuttx-rp2-wifi-load.patch` ([24359](https://github.com/apache/nuttx/pull/24359)) | On the Pico Plus 2 W, the network can stop for up to a minute if many packets arrive at the same time |
 | `nuttx-rp2-wifi-size.patch` ([24736](https://github.com/apache/nuttx/pull/24736)) | On the Pico Plus 2 W, the whole device can stop if it gets and sends a lot at the same time |
 | `nuttx-dirfd-type.patch` ([eae229c9](https://github.com/apache/nuttx/commit/eae229c9), [b3d2669e](https://github.com/apache/nuttx/commit/b3d2669e)) | `openat()` and the similar functions accept a file that is not a directory, and use a wrong path |
-| `nuttx-open-nofollow.patch` | `open()` with `O_DIRECTORY` ignores `O_NOFOLLOW` for the last part of the path |
+| `nuttx-open-nofollow.patch` ([24764](https://github.com/apache/nuttx/pull/24764)) | `open()` with `O_DIRECTORY` ignores `O_NOFOLLOW` for the last part of the path |
 | `nuttx-tmpfs-directory-path.patch` (also in the master branch) | In a tmpfs, `openat()`, `unlinkat()` and the similar functions use the old path of an open directory after it was renamed |
 | `nuttx-gpio-register.patch` | If the board has no interrupt left for a pin, the container is refused. But the next one that wants the same pin never gets a change, also if there is an interrupt again |
 | `nuttx-gpio-pull.patch` | A pin with an interrupt always has a resistor that pulls it down, so a button that connects it to the ground does not work. An [output](../using/vfs/drivers/gpio.md#names-and-ports-on-nuttx) that is active when it is low gets a short pulse when the container is created. This also adds the resistors to the pins of the simulator |
@@ -39,7 +39,7 @@ They are in `nuttx/patches` of this repository. For [your own system](../buildin
 | `nuttx-path-too-long.patch` | If a path is too long, `openat()`, `unlinkat()` and the similar functions use its beginning, which is the path of another file |
 | `nuttx-getopt-optind.patch` | For a wrong option after another one, `ocre` can name the option before it |
 | `nuttx-getopt-plus.patch` ([24317](https://github.com/apache/nuttx/pull/24317)) | If the value of an option is missing, `ocre` says that the option is invalid |
-| `nuttx-qemu-bss.patch` | Depending on the size of the firmware, [QEMU](../building/boards/nuttx/qemu.md) needs 8 GB of memory |
+| `nuttx-qemu-bss.patch` ([24765](https://github.com/apache/nuttx/pull/24765)) | Depending on the size of the firmware, [QEMU](../building/boards/nuttx/qemu.md) needs 8 GB of memory |
 | `nuttx-signal-termination.patch` (a part of it in [24265](https://github.com/apache/nuttx/pull/24265) and [24266](https://github.com/apache/nuttx/pull/24266)) | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
 | `nuttx-mksyscall-parallel.patch` ([24320](https://github.com/apache/nuttx/pull/24320)) | With `CONFIG_SIG_SYSCALL_DEFER`, `make -j` can stop with "Permission denied" |
 | `nuttx-wrapsymbol-flags.patch` ([24320](https://github.com/apache/nuttx/pull/24320)) | With `CONFIG_SIG_SYSCALL_DEFER`, NuttX does not build for the ESP32-S3 with Wi-Fi |
