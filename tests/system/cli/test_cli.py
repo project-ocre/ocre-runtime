@@ -3915,6 +3915,23 @@ class Remote(TestCase):
         self.ok("ocre ps")
 
     @needs("remote_key")
+    def test_other_clients(self):
+        """An old version of TLS, and no key at all. Our own client never does this."""
+        name, key = target.remote_key
+        for options in (("-tls1_2", "-cipher", "PSK", "-psk_identity", name, "-psk", key), ("-tls1_3",)):
+            with self.subTest(options[0]):
+                client = subprocess.run(
+                    ("openssl", "s_client", "-connect",
+                     target.remote_address.removeprefix("tcp://"), *options),
+                    input=b"ocre 1 info\n\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, check=False)
+                # It has reached the server, and there is no encryption
+                self.assertIn(b"CONNECTED(", client.stdout)
+                self.assertIn(b"Cipher is (NONE)", client.stdout)
+                self.assertNotIn(b"ocre 1 ok", client.stdout)
+                self.assertNotEqual(0, client.returncode, client.stdout)
+                self.ok("ocre ps")
+
+    @needs("remote_key")
     def test_removed_key(self):
         # Without a restart. The ones that are already connected stay.
         second.start_command("ocre run -n c cli out ready wait")
