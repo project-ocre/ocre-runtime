@@ -9,7 +9,7 @@ A file that is the registers of a device. The offset in the file is the offset o
 
 It works on Linux, NuttX and Zephyr. In a firmware, it is not [enabled](#differences-between-the-systems) by default. <!-- only: nuttx, zephyr -->
 
-Read about its [security](#security) before.
+Read about its [security](#security) before you use it.
 
 **Experimental:** this driver can still change in a later version of Ocre. Check [stable and experimental](../README.md#stable-and-experimental).
 
@@ -182,7 +182,7 @@ west build -p always -b mps2/an521/cpu0 ocre-runtime/src/samples/firmware/zephyr
 west build -t run
 ```
 
-This firmware does not have the image, so load it from a web server. Inside of QEMU, the address of your computer is `10.0.2.2`: `ocre load http://10.0.2.2:8000/counter.tar`.
+This firmware does not have the image, so load it from a [web server](../../Images.md#to-a-device). Inside of QEMU, the address of your computer is `10.0.2.2`: `ocre load http://10.0.2.2:8000/counter.tar`.
 
 Then run the image. This is the same with NuttX and Zephyr:
 

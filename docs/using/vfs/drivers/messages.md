@@ -99,7 +99,7 @@ A buffer that is large enough for every message has this size:
 | Function  | Error      | Reason |
 |-----------|------------|--------|
 | `open()`  | `EROFS`    | For writing with `ro` |
-| `open()`  | `EACCES`   | For reading with `wo`, or `.all` for writing |
+| `open()`  | `EACCES`   | For reading with `wo`, or `.all` for writing without `ro` |
 | `open()`, `stat()` | `EINVAL` | The name is not valid |
 | `open()`, `stat()` | `ENAMETOOLONG` | The name has more than 64 characters |
 | `open()`, `stat()` | `ENOENT` | `.all` with `wo` |
@@ -283,3 +283,5 @@ ocre logs log
 temperature: 21.5 (0 lost)
 temperature: 21.5 (0 lost)
 ```
+
+Remove the container that ran in the background with `ocre rm log`.

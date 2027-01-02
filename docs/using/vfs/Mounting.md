@@ -103,7 +103,7 @@ A virtual file hides what the container has in the same path, from a mount or fr
 - What it writes does not reach the hidden file.
 - The hidden file does not change, and is still there for the others.
 
-The directories that lead to a virtual file also exist for the container, even if it has no files at all. Then nothing else can be created in them: this fails with `EROFS`. If they also exist in a mount or in its root directory, it sees both contents together.
+The directories that lead to a virtual file also exist for the container, even if it has no files at all. Then nothing else can be created in them: this fails with `EROFS`, or with `ENOENT` if the container has a root directory of its own, but they do not exist there. If they also exist in a mount or in its root directory, it sees both contents together.
 
 Nobody can mount something on `/`, except a directory with the driver [`bind`](drivers/bind.md).
 
@@ -201,4 +201,12 @@ If an image needs one of the protocols `null`, `random`, `timer` and `timerfd`, 
 - Whoever can create containers can use all the drivers. With `bind` and `-v`, this is every file that the user of Ocre can use. With [`mmio`](drivers/mmio.md#security), who can use the registers of a device can control the whole system.
 - Ocre does not prevent that two containers use the same thing, for example the same file. But each [pin](drivers/gpio.md#one-container-for-each-pin) and each [register](drivers/mmio.md#one-container-for-each-register) belongs to only one container, until it is removed.
 - **Do not use a virtual file to hide a secret** that is in a mounted directory. A symbolic link in that directory leads to the file below, also a link that was already there, and also if the directory is read-only. Mount another directory instead.
-- **`ro` only protects what the container cannot reach in another way.** With `-v /srv:/srv -v /srv/conf:/srv/conf:ro`, the container can create a link in `/srv` that leads to `conf`, and change the files through it. Ocre gives a warning: `The container can change '/srv/conf', because it is also inside of '/srv', which is not read-only`. The same happens if a part of a read-only directory is also mounted somewhere else with write access: with `-v /srv:/srv:ro -v /srv/conf:/conf`, the container can change the files that it sees in `/srv/conf`. There is no warning if this part is at its own place in the read-only directory, for example `-v /srv:/srv:ro -v /srv/conf:/srv/conf`, because then it is clear. Ocre only compares the paths, after it has followed the symbolic links. So there is also no warning if a file has a second name (a hard link), or if the host has mounted the same directory at two places. So do not mount anything with write access that contains, or is a part of, what has to stay as it is.
+- **`ro` only protects what the container cannot reach in another way.** Do not mount anything with write access that contains, or is a part of, what has to stay as it is:
+
+| Options | What the container can do | Warning |
+|---|---|---|
+| `-v /srv:/srv -v /srv/conf:/srv/conf:ro` | Create a link in `/srv` that leads to `conf`, and change the files through it | `The container can change '/srv/conf', because it is also inside of '/srv', which is not read-only` |
+| `-v /srv:/srv:ro -v /srv/conf:/conf` | Change the files that it sees in `/srv/conf`, because they are also in `/conf` | The same kind of warning |
+| `-v /srv:/srv:ro -v /srv/conf:/srv/conf` | Change the files in `/srv/conf` | None, because the options say it clearly |
+
+Ocre only compares the paths, after it has followed the symbolic links. So there is no warning if a file has a second name (a hard link), or if the host has mounted the same directory at two places.

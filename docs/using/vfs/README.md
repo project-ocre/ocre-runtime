@@ -17,7 +17,7 @@ In this container, a read of `/dev/tick` waits for the next second, and `/dev/se
 
 - **Nothing to learn, and nothing to install.** Every programming language can use files. The container does not need a library or a special build.
 - **You choose what is behind the path, not the image.** The program opens `/dev/led/value`. Which pin `/dev/led` is, is an option of `ocre run`. So the same image works everywhere.
-- **Easy to test.** On your computer, put a usual file in the same path. If the image needs something else there, Ocre gives a [warning](../Images.md#if-the-driver-does-not-fit).
+- **Easy to test.** On your computer, put a usual file in the same path. If the image needs something else there, Ocre gives a [warning](../Images.md#if-the-driver-does-not-fit). For a pin, which is a directory, also [switch off what the image needs](protocols/pin.md#without-a-pin).
 - **The container only gets what you give it.** With `tcp_client` it can talk to one server, but it does not have the network.
 
 ## The first example
@@ -155,7 +155,7 @@ For this, each driver has a *protocol*: what the program can do with the file. T
 
 The drivers are in groups, by how the container uses the file:
 
-**Files.** They work like a file or a device of the system, with `read()` and `write()`. `lseek()` only works for the regular files of `bind`.
+**Files.** They work like a file or a device of the system, with `read()` and `write()`. In this group, `lseek()` only works for the regular files of `bind`.
 
 | Driver | What the file is | Protocol | Status |
 |--------|------------------|----------|--------|

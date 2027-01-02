@@ -123,8 +123,10 @@ If `src` is something else, such as a socket or a pipe, the container is not cre
 | What was written, but not saved with `fsync()` or `close()` | The other programs and containers see it at once. The system saves it after some time | With some file systems, such as littlefs, nobody else sees it. `stat()` with the path also shows the old size, but `fstat()` the new one. And a file that is already open never shows what others save later: open it again. It is lost if the power fails. With littlefs, also if a `write()` of this file fails because [the flash is full](#a-full-flash) | The same |
 | Time of the last change | Yes | Depends on the file system | Always 0 |
 | In a directory: `rename()` and `unlink()` of a file that is open | Yes | Yes, with littlefs | Fail with `EBUSY` |
-| How many files can be open | The limit of the system | The [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs together | The [limit](../../../building/application/ZephyrConfiguration.md#limits) of all the containers together. After it, `open()` fails |
+| How many files of a directory can be open | The limit of the system | The [limit](../../../building/application/NuttxConfiguration.md#limits) of all the programs together | The [limit](../../../building/application/ZephyrConfiguration.md#limits) of all the containers together. After it, `open()` fails |
 | Option of the build | None, it is always there | `CONFIG_OCRE_VFS_BIND`. Enabled by default with `CONFIG_OCRE_FILESYSTEM` | The same <!-- only: nuttx, zephyr --> |
+
+If `src` is a single file, it is a virtual file. So each time that it is open counts for the [limit of each container](../Mounting.md#what-the-container-can-do).
 
 A program that keeps a file open for a long time, such as one that writes a log, has to call `fsync()`. On Linux, this is easy to forget, because everything seems to work without it.
 
