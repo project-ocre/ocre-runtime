@@ -1,0 +1,452 @@
+net/local: Set MSG_CTRUNC if the receiver does not get all the files.
+
+If a process had no free file descriptor for a file that was sent with
+SCM_RIGHTS, recvmsg() wrote a negative error number in the place of the
+descriptor, and nothing told that the file was lost. The next files of the
+message came with the next message. Now recvmsg() returns the files that arrived,
+closes the rest, and sets MSG_CTRUNC. The flag is from POSIX ("Control data was
+truncated"). POSIX does not name this case, but Linux sets the flag there.
+
+With MSG_PEEK, the next call gets all the files again. The files that wait in a
+connection are released after local_unlock().
+
+https://github.com/apache/nuttx/pull/24760
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/net/local/local.h b/net/local/local.h
+index 310f2c97..52d548b1 100644
+--- a/net/local/local.h
++++ b/net/local/local.h
+@@ -154,6 +154,8 @@ struct local_conn_s
+   uint16_t lc_cfpcount;          /* Control file pointer counter */
+   FAR struct file *
+      lc_cfps[LOCAL_NCONTROLFDS]; /* Socket message control filep */
++  bool                           /* The filep starts a new message */
++     lc_cfirst[LOCAL_NCONTROLFDS];
+   struct ucred lc_cred;          /* The credentials of connection instance */
+ #endif /* CONFIG_NET_LOCAL_SCM */
+ 
+@@ -309,6 +311,24 @@ int local_alloc_accept(FAR struct local_conn_s *server,
+ 
+ void local_free(FAR struct local_conn_s *conn);
+ 
++/****************************************************************************
++ * Name: local_release_files
++ *
++ * Description:
++ *   Release the files that wait in closed connections, and free these
++ *   connections.
++ *
++ * Assumptions:
++ *   Called without the local lock
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_LOCAL_SCM
++void local_release_files(void);
++#else
++#  define local_release_files()
++#endif
++
+ /****************************************************************************
+  * Name: local_addref
+  *
+diff --git a/net/local/local_conn.c b/net/local/local_conn.c
+index 7c55e131..67bfb99e 100644
+--- a/net/local/local_conn.c
++++ b/net/local/local_conn.c
+@@ -56,6 +56,13 @@ mutex_t g_local_lock = NXMUTEX_INITIALIZER;
+ 
+ static dq_queue_t g_local_connections;
+ 
++#ifdef CONFIG_NET_LOCAL_SCM
++/* Closed connections with files that nobody received */
++
++static dq_queue_t g_local_closed;
++static bool g_local_releasing;
++#endif
++
+ /****************************************************************************
+  * Public Functions
+  ****************************************************************************/
+@@ -325,7 +332,8 @@ err:
+  *
+  * Description:
+  *   Free a packet Unix domain connection structure that is no longer in use.
+- *   This should be done by the implementation of close().
++ *   This should be done by the implementation of close().  If files wait in
++ *   the connection, local_release_files() frees it.
+  *
+  * Assumptions:
+  *   This function must be called with the network locked.
+@@ -334,10 +342,6 @@ err:
+ 
+ void local_free(FAR struct local_conn_s *conn)
+ {
+-#ifdef CONFIG_NET_LOCAL_SCM
+-  int i;
+-#endif /* CONFIG_NET_LOCAL_SCM */
+-
+   DEBUGASSERT(conn != NULL);
+ 
+   /* Remove the server from the list of listeners. */
+@@ -378,19 +382,6 @@ void local_free(FAR struct local_conn_s *conn)
+       conn->lc_outfile.f_inode = NULL;
+     }
+ 
+-#ifdef CONFIG_NET_LOCAL_SCM
+-  /* Free the pending control file pointer */
+-
+-  for (i = 0; i < conn->lc_cfpcount; i++)
+-    {
+-      if (conn->lc_cfps[i])
+-        {
+-          file_put(conn->lc_cfps[i]);
+-          conn->lc_cfps[i] = NULL;
+-        }
+-    }
+-#endif /* CONFIG_NET_LOCAL_SCM */
+-
+   /* Destroy all FIFOs associated with the connection */
+ 
+   local_release_fifos(conn);
+@@ -408,11 +399,64 @@ void local_free(FAR struct local_conn_s *conn)
+ 
+   conn_uninit(&conn->lc_conn);
+ 
++#ifdef CONFIG_NET_LOCAL_SCM
++  /* The files are released without the lock */
++
++  if (conn->lc_cfpcount > 0)
++    {
++      dq_addlast(&conn->lc_conn.s_node, &g_local_closed);
++      return;
++    }
++#endif
++
+   /* And free the connection structure */
+ 
+   kmm_free(conn);
+ }
+ 
++/****************************************************************************
++ * Name: local_release_files
++ *
++ * Description:
++ *   Release the files that wait in closed connections, and free these
++ *   connections.  A file can be a local socket with files of its own.  Its
++ *   close adds a connection to the list, and the loop that runs already
++ *   takes it from there.
++ *
++ * Assumptions:
++ *   Called without the local lock
++ *
++ ****************************************************************************/
++
++#ifdef CONFIG_NET_LOCAL_SCM
++void local_release_files(void)
++{
++  FAR struct local_conn_s *conn;
++
++  local_lock();
++  if (!g_local_releasing)
++    {
++      g_local_releasing = true;
++      while ((conn = (FAR struct local_conn_s *)
++                     dq_remfirst(&g_local_closed)) != NULL)
++        {
++          local_unlock();
++          while (conn->lc_cfpcount > 0)
++            {
++              file_put(conn->lc_cfps[--conn->lc_cfpcount]);
++            }
++
++          kmm_free(conn);
++          local_lock();
++        }
++
++      g_local_releasing = false;
++    }
++
++  local_unlock();
++}
++#endif /* CONFIG_NET_LOCAL_SCM */
++
+ /****************************************************************************
+  * Name: local_addref
+  *
+diff --git a/net/local/local_recvmsg.c b/net/local/local_recvmsg.c
+index d33e1f97..3df80502 100644
+--- a/net/local/local_recvmsg.c
++++ b/net/local/local_recvmsg.c
+@@ -35,6 +35,7 @@
+ #include <assert.h>
+ #include <nuttx/debug.h>
+ #include <fcntl.h>
++#include <string.h>
+ 
+ #include <nuttx/kmalloc.h>
+ #include <nuttx/fs/fs.h>
+@@ -129,11 +130,14 @@ static int psock_fifo_read(FAR struct socket *psock, FAR void *buf,
+  * Name: local_recvctl
+  *
+  * Description:
+- *   Handle the socket message conntrol field
++ *   Handle the socket message control field.  Give the caller the files of
++ *   the waiting messages.  If it cannot get all the files of the first one,
++ *   close the rest of this message and set MSG_CTRUNC.
+  *
+  * Input Parameters:
+  *   conn     Local connection instance
+- *   msg      Message to send
++ *   msg      Buffer to receive the message
++ *   flags    Receive flags
+  *
+  ****************************************************************************/
+ 
+@@ -141,9 +145,15 @@ static int psock_fifo_read(FAR struct socket *psock, FAR void *buf,
+ static void local_recvctl(FAR struct local_conn_s *conn,
+                           FAR struct msghdr *msg, int flags)
+ {
++  FAR struct file *files[LOCAL_NCONTROLFDS];
+   FAR struct local_conn_s *peer;
+-  int count;
+-  int *fds;
++  int fds[LOCAL_NCONTROLFDS];
++  bool lost = false;
++  int nfiles = 0;
++  int nfds = 0;
++  int space;
++  int end;
++  int fd;
+   int i;
+ 
+   local_lock();
+@@ -167,44 +177,93 @@ static void local_recvctl(FAR struct local_conn_s *conn,
+       peer = conn;
+     }
+ 
+-  if (peer->lc_cfpcount == 0)
+-    {
+-      goto out;
+-    }
++  /* The number of descriptors that fit into the buffer of the caller */
+ 
+-  fds = cmsg_append(msg, SOL_SOCKET, SCM_RIGHTS, NULL,
+-                    sizeof(int) * peer->lc_cfpcount);
+-  if (fds == NULL)
++  space = LOCAL_NCONTROLFDS;
++  while (space > 0 && CMSG_SPACE(sizeof(int) * space) > msg->msg_controllen)
+     {
+-      goto out;
++      space--;
+     }
+ 
+-  count = peer->lc_cfpcount;
+-  for (i = 0; i < count; i++)
++  /* Take whole messages: nfiles is the number of files taken, and end is the
++   * end of the next message.
++   */
++
++  while (nfiles < peer->lc_cfpcount && !lost)
+     {
+-      fds[i] = file_dup(peer->lc_cfps[i], 0,
++      end = nfiles + 1;
++      while (end < peer->lc_cfpcount && !peer->lc_cfirst[end])
++        {
++          end++;
++        }
++
++      if (nfiles > 0 && end > space)
++        {
++          /* This message can wait for the next call */
++
++          break;
++        }
++
++      while (nfds < end && nfds < space)
++        {
++          fd = file_dup(peer->lc_cfps[nfds], 0,
+                         flags & MSG_CMSG_CLOEXEC ? O_CLOEXEC : 0);
+-      file_put(peer->lc_cfps[i]);
+-      peer->lc_cfps[i] = NULL;
+-      peer->lc_cfpcount--;
+-      if (fds[i] < 0)
++          if (fd < 0)
++            {
++              break;
++            }
++
++          fds[nfds++] = fd;
++        }
++
++      if (nfiles > 0 && nfds == nfiles)
+         {
+-          i++;
++          /* No free descriptor: this message can wait, too */
++
+           break;
+         }
++
++      lost   = nfds < end;
++      nfiles = end;
+     }
+ 
+-  if (i > 0)
++  if (flags & MSG_PEEK)
+     {
+-      if (peer->lc_cfpcount)
+-        {
+-          memmove(&peer->lc_cfps[0], &peer->lc_cfps[i],
+-                  sizeof(FAR void *) * peer->lc_cfpcount);
+-        }
++      /* The next call gets the files again */
++
++      nfiles = 0;
+     }
+ 
++  /* Remove the files from the queue */
++
++  memcpy(files, peer->lc_cfps, sizeof(files[0]) * nfiles);
++  peer->lc_cfpcount -= nfiles;
++  memmove(&peer->lc_cfps[0], &peer->lc_cfps[nfiles],
++          sizeof(peer->lc_cfps[0]) * peer->lc_cfpcount);
++  memmove(&peer->lc_cfirst[0], &peer->lc_cfirst[nfiles],
++          sizeof(peer->lc_cfirst[0]) * peer->lc_cfpcount);
++  memset(&peer->lc_cfps[peer->lc_cfpcount], 0,
++         sizeof(peer->lc_cfps[0]) * nfiles);
++
+ out:
+   local_unlock();
++
++  if (nfds > 0)
++    {
++      cmsg_append(msg, SOL_SOCKET, SCM_RIGHTS, fds, sizeof(int) * nfds);
++    }
++
++  if (lost)
++    {
++      msg->msg_flags |= MSG_CTRUNC;
++    }
++
++  /* Release the files without the lock: this can close them */
++
++  for (i = 0; i < nfiles; i++)
++    {
++      file_put(files[i]);
++    }
+ }
+ #endif /* CONFIG_NET_LOCAL_SCM */
+ 
+@@ -710,6 +769,10 @@ ssize_t local_recvmsg(FAR struct socket *psock, FAR struct msghdr *msg,
+       return -EMSGSIZE;
+     }
+ 
++  /* Clear the flags of an earlier call */
++
++  msg->msg_flags = 0;
++
+   /* Check for a stream socket */
+ 
+ #ifdef CONFIG_NET_LOCAL_STREAM
+diff --git a/net/local/local_sendmsg.c b/net/local/local_sendmsg.c
+index c876f154..a01acb34 100644
+--- a/net/local/local_sendmsg.c
++++ b/net/local/local_sendmsg.c
+@@ -60,9 +60,11 @@
+  ****************************************************************************/
+ 
+ #ifdef CONFIG_NET_LOCAL_SCM
+-static void local_freectl(FAR struct local_conn_s *conn, int count)
++static int local_takectl(FAR struct local_conn_s *conn, int count,
++                         FAR struct file **files)
+ {
+   FAR struct local_conn_s *peer = conn->lc_peer;
++  int nfiles = 0;
+ 
+   if (peer == NULL)
+     {
+@@ -73,15 +75,26 @@ static void local_freectl(FAR struct local_conn_s *conn, int count)
+ 
+   while (count-- > 0 && peer->lc_cfpcount > 0)
+     {
+-      file_put(peer->lc_cfps[--peer->lc_cfpcount]);
++      files[nfiles++] = peer->lc_cfps[--peer->lc_cfpcount];
+       peer->lc_cfps[peer->lc_cfpcount] = NULL;
+     }
++
++  return nfiles;
++}
++
++static void local_putctl(FAR struct file **files, int count)
++{
++  while (count-- > 0)
++    {
++      file_put(files[count]);
++    }
+ }
+ 
+ static int local_sendctl(FAR struct local_conn_s *conn,
+                          FAR const struct msghdr *msg,
+                          FAR struct local_conn_s **speer)
+ {
++  FAR struct file *files[LOCAL_NCONTROLFDS];
+   FAR struct local_conn_s *peer;
+   FAR struct file *filep;
+   FAR struct cmsghdr *cmsg;
+@@ -132,6 +145,7 @@ static int local_sendctl(FAR struct local_conn_s *conn,
+               goto fail;
+             }
+ 
++          peer->lc_cfirst[peer->lc_cfpcount] = total == 0;
+           peer->lc_cfps[peer->lc_cfpcount++] = filep;
+           total++;
+         }
+@@ -141,8 +155,9 @@ static int local_sendctl(FAR struct local_conn_s *conn,
+   return total;
+ 
+ fail:
+-  local_freectl(conn, total);
++  total = local_takectl(conn, total, files);
+   local_unlock();
++  local_putctl(files, total);
+   return ret;
+ }
+ #endif /* CONFIG_NET_LOCAL_SCM */
+@@ -580,6 +595,7 @@ ssize_t local_sendmsg(FAR struct socket *psock, FAR const struct msghdr *msg,
+ #ifdef CONFIG_NET_LOCAL_SCM
+   FAR struct local_conn_s *conn = psock->s_conn;
+   FAR struct local_conn_s *peer = NULL;
++  FAR struct file *files[LOCAL_NCONTROLFDS];
+   int count = 0;
+ 
+   if (msg->msg_control &&
+@@ -618,12 +634,10 @@ ssize_t local_sendmsg(FAR struct socket *psock, FAR const struct msghdr *msg,
+       /* A peer that closed during the send released the files itself */
+ 
+       local_lock();
+-      if (conn->lc_peer == peer)
+-        {
+-          local_freectl(conn, count);
+-        }
+-
++      count = conn->lc_peer == peer ?
++              local_takectl(conn, count, files) : 0;
+       local_unlock();
++      local_putctl(files, count);
+     }
+ #else
+   ret = to ? local_sendto(psock, buf, iovlen, flags, to, tolen) :
+diff --git a/net/local/local_sockif.c b/net/local/local_sockif.c
+index aed43f5d..53ac3bbd 100644
+--- a/net/local/local_sockif.c
++++ b/net/local/local_sockif.c
+@@ -1087,6 +1087,7 @@ static int local_close(FAR struct socket *psock)
+           local_lock();
+           local_subref(psock->s_conn);
+           local_unlock();
++          local_release_files();
+           return OK;
+         }
+ 

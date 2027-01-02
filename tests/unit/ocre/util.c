@@ -700,7 +700,7 @@ static void test_rm_rf_does_not_follow_links(void)
 SKIPPED_TEST(test_rm_rf_does_not_follow_links, "Zephyr has no symbolic links")
 #endif
 
-#ifndef OCRE_TEST_BOARD_DIRECTORY
+#ifndef __ZEPHYR__
 /* The same if a directory becomes a link after Ocre has looked at it. It does not matter if this is an error. */
 static void test_rm_rf_directory_becomes_link(void)
 {
@@ -737,10 +737,10 @@ static void test_rm_rf_directory_becomes_link(void)
 	}
 }
 #else
-SKIPPED_TEST(test_rm_rf_directory_becomes_link, "Zephyr has no symbolic links, and this is still open for NuttX")
+SKIPPED_TEST(test_rm_rf_directory_becomes_link, "Zephyr has no symbolic links")
 #endif
 
-#ifndef OCRE_TEST_BOARD_DIRECTORY
+#ifndef __ZEPHYR__
 /* The same with the directory that has to be removed */
 static void test_rm_rf_root_becomes_link(void)
 {
@@ -755,7 +755,7 @@ static void test_rm_rf_root_becomes_link(void)
 	TEST_ASSERT_TRUE(tmp_exists("moved/file"));
 }
 #else
-SKIPPED_TEST(test_rm_rf_root_becomes_link, "Zephyr has no symbolic links, and this is still open for NuttX")
+SKIPPED_TEST(test_rm_rf_root_becomes_link, "Zephyr has no symbolic links")
 #endif
 
 /* What somebody else has removed is not the reason why something stays */

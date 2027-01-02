@@ -1,0 +1,154 @@
+fs/vfs: O_NOFOLLOW also counts together with O_DIRECTORY.
+
+open() with O_NOFOLLOW and O_DIRECTORY ignored O_NOFOLLOW for the last part of
+the path. POSIX.1-2024 says about O_NOFOLLOW: "If path names a symbolic link,
+fail and set errno to [ELOOP]." Linux gives ENOTDIR for both flags together.
+The changes in fs/inode are from NuttX master. They tell if the path ends with a
+slash: then it names the directory, and not the link.
+In the simulator, the host now gets the flag too.
+
+https://github.com/apache/nuttx/pull/24764
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/sim/src/sim/posix/sim_hostfs.c b/arch/sim/src/sim/posix/sim_hostfs.c
+index d00e1536..d72ecd45 100644
+--- a/arch/sim/src/sim/posix/sim_hostfs.c
++++ b/arch/sim/src/sim/posix/sim_hostfs.c
+@@ -120,6 +120,11 @@ static int host_oflags_convert(int flags)
+       mapflags |= O_DIRECTORY;
+     }
+ 
++  if (flags & NUTTX_O_NOFOLLOW)
++    {
++      mapflags |= O_NOFOLLOW;
++    }
++
+   return mapflags;
+ }
+ 
+diff --git a/fs/inode/fs_inodesearch.c b/fs/inode/fs_inodesearch.c
+index 7d1e6401..ea6020fb 100644
+--- a/fs/inode/fs_inodesearch.c
++++ b/fs/inode/fs_inodesearch.c
+@@ -332,7 +332,7 @@ static int _inode_canonicalize(FAR char *path, FAR char *dst_min)
+  *   simple absolute path that needs no canonicalization.
+  ****************************************************************************/
+ 
+-static int _inode_checkpath(FAR const char *path)
++static int _inode_checkpath(FAR const char *path, FAR bool *trailing)
+ {
+   bool is_simple = true;
+   int namelen = 0;
+@@ -407,6 +407,7 @@ static int _inode_checkpath(FAR const char *path)
+       return -ENAMETOOLONG;
+     }
+ 
++  *trailing = namelen == 0 || dot || dotdot;
+   return is_simple;
+ }
+ 
+@@ -487,7 +488,7 @@ int inode_search_setup(FAR struct inode_search_s *desc,
+       return -EINVAL;
+     }
+ 
+-  ret = _inode_checkpath(path);
++  ret = _inode_checkpath(path, &desc->trailing);
+   if (ret < 0)
+     {
+       return ret;
+diff --git a/fs/inode/inode.h b/fs/inode/inode.h
+index ca95e585..12307836 100644
+--- a/fs/inode/inode.h
++++ b/fs/inode/inode.h
+@@ -138,6 +138,7 @@ struct inode_search_s
+   FAR const char *relpath;   /* Relative path into the mountpoint */
+   FAR char *buffer;          /* Path expansion buffer */
+   bool nofollow;             /* true: Don't follow terminal soft link */
++  bool trailing;             /* Path ends in a slash, '.' or '..' */
+ };
+ 
+ /* Callback used by foreach_inode to traverse all inodes in the pseudo-
+diff --git a/fs/vfs/fs_open.c b/fs/vfs/fs_open.c
+index 98fb6553..6295789d 100644
+--- a/fs/vfs/fs_open.c
++++ b/fs/vfs/fs_open.c
+@@ -55,13 +55,19 @@
+  *   Check that the path of an open with O_DIRECTORY is a directory, without
+  *   opening the directory.
+  *
++ * Input Parameters:
++ *   inode - The inode of the path, or of its mount point
++ *   desc  - The result of the search for the path
++ *
+  * Returned Value:
+- *   Zero (OK) if the path is a directory, -ENOTDIR if it is not, or the
+- *   negated errno value of the stat method of the file system.
++ *   Zero (OK) if the path is a directory, -ENOTDIR if it is not, -ELOOP if
++ *   it is a symbolic link that O_NOFOLLOW does not follow, or the negated
++ *   errno value of the stat method of the file system.
+  *
+  ****************************************************************************/
+ 
+-static int file_checkdir(FAR struct inode *inode, FAR const char *relpath)
++static int file_checkdir(FAR struct inode *inode,
++                         FAR const struct inode_search_s *desc)
+ {
+ #ifndef CONFIG_DISABLE_MOUNTPOINT
+   if (INODE_IS_MOUNTPT(inode))
+@@ -74,7 +80,20 @@ static int file_checkdir(FAR struct inode *inode, FAR const char *relpath)
+           return -ENOSYS;
+         }
+ 
+-      ret = inode->u.i_mops->stat(inode, relpath, &buf);
++#ifdef CONFIG_FS_LINKS
++      /* The stat and the opendir methods follow a symbolic link.  Only the
++       * lstat method tells it from a directory.
++       */
++
++      if (desc->nofollow && inode->u.i_mops->lstat != NULL &&
++          inode->u.i_mops->lstat(inode, desc->relpath, &buf) >= 0 &&
++          S_ISLNK(buf.st_mode))
++        {
++          return -ELOOP;
++        }
++#endif
++
++      ret = inode->u.i_mops->stat(inode, desc->relpath, &buf);
+       if (ret < 0)
+         {
+           return ret;
+@@ -83,7 +102,7 @@ static int file_checkdir(FAR struct inode *inode, FAR const char *relpath)
+       return S_ISDIR(buf.st_mode) ? OK : -ENOTDIR;
+     }
+ #else
+-  UNUSED(relpath);
++  UNUSED(desc);
+ #endif
+ 
+   return INODE_IS_PSEUDODIR(inode) ? OK : -ENOTDIR;
+@@ -150,6 +169,15 @@ static int file_vopen(FAR struct file *filep, FAR const char *path,
+       return ret;
+     }
+ 
++  /* With O_DIRECTORY, a final slash, '.' or '..' names the directory that
++   * a symbolic link leads to: O_NOFOLLOW does not apply to this link.
++   */
++
++  if ((oflags & O_DIRECTORY) != 0 && desc.trailing)
++    {
++      desc.nofollow = false;
++    }
++
+   ret = inode_find(&desc, &inode);
+   if (ret < 0)
+     {
+@@ -296,7 +324,7 @@ static int file_vopen(FAR struct file *filep, FAR const char *path,
+        * method of the file system decides.
+        */
+ 
+-      ret = file_checkdir(inode, desc.relpath);
++      ret = file_checkdir(inode, &desc);
+       if ((oflags & O_ACCMODE) == O_RDONLY)
+         {
+           if (ret >= 0 || ret == -ENOSYS)
