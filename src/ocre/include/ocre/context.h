@@ -614,7 +614,8 @@ int ocre_context_remove_image(struct ocre_context *context, const char *name, st
  * @param all Also the ones that have a name
  * @param dry_run Remove nothing, and only call the callback
  * @param callback Called once for each image, after it was removed. It only has the digest, the size, and the first
- * name if it had one. It is only valid until it returns. It must not use the context.
+ * name if it had one. It is only valid until it returns. Must not be NULL, and must not use the
+ * context.
  * @param arg Passed to the callback
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_IN_USE if it returns 1
  *

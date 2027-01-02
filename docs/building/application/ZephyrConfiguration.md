@@ -132,7 +132,7 @@ CONFIG_NET_IPV4=y
 CONFIG_OCRE_NETWORKING=y
 ```
 
-If you do not need IPv6, set `CONFIG_NET_IPV6=n` to save memory, also if your containers have no network at all. The [functions for sockets](../../containers/WritingContainers.md#functions-for-sockets) only allow IPv4 addresses. So with IPv6 alone, a container can only use the [virtual files](../../using/vfs/drivers/net.md) for the network. If both are missing, the build prints a warning, and the containers have no network.
+If you do not need IPv6, set `CONFIG_NET_IPV6=n` to save memory. The [functions for sockets](../../containers/WritingContainers.md#functions-for-sockets) only allow IPv4 addresses. So with IPv6 alone, a container can only use the [virtual files](../../using/vfs/drivers/net.md) for the network. If both are missing, the build prints a warning, and the containers have no network.
 
 `CONFIG_OCRE_NETWORKING` does not configure the network interface. The application has to do it, for example with `CONFIG_NET_DHCPV4`. Ocre does not wait for the network either. The `firmware` sample has a complete example, with larger stacks and buffers for the network.
 
@@ -357,7 +357,7 @@ Zephyr allocates many things at build time, so there is a maximum for each of th
 | `CONFIG_MAX_PTHREAD_MUTEX_COUNT` | 5 | The mutexes in the next table. The default is only enough for one container with logs, or for two without them |
 | `CONFIG_MAX_PTHREAD_COND_COUNT` | 5 | The condition variables in the next table |
 | `CONFIG_OCRE_CONTAINER_THREADS` | 4 | The [threads](#threads) that the containers create with `pthread_create()` |
-| `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container, and for each `ocre` command that runs at the same time. These threads stay for the next commands, so the first command needs this memory once. With the `ocre` command, also once for its server. Add one more, because Zephyr cannot use the place of a stack again for another one of the same size if there is nothing free next to it. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB, or 56 KB with the `ocre` command. With stacks of 8 KB, this is enough for 3 containers, or for 4 commands and one container |
+| `CONFIG_HEAP_MEM_POOL_SIZE` | 0 | `CONFIG_DYNAMIC_THREAD_STACK_SIZE` for each running container, and for each `ocre` command that runs at the same time. These threads stay for the next commands, so the first command needs this memory once. With the `ocre` command, also once for its server, if your application starts it in a thread of its own and not in `main()`. Also once for the remote control. Add one more, because Zephyr cannot use the place of a stack again for another one of the same size if there is nothing free next to it. Zephyr uses the sum of what each module asks for if it is larger, and Ocre asks for 32 KB, or 56 KB with the `ocre` command. With stacks of 8 KB, this is enough for 3 containers, or for 4 commands and one container |
 | `CONFIG_ZVFS_OPEN_MAX` | 0 | The files and directories that are open in all the containers. Each container with `filesystem` uses one for its root directory, and one for each mount. With logs, each container uses 2, and 2 more if it was created with `-i`, or if it is not detached and was started in a shell. Each `ocre` command that runs uses 9, and the server uses 2 |
 | `CONFIG_OCRE_VFS_MAX_FILES` | 16 | This one is for each container: the [virtual files](../../using/vfs/README.md) that it can have open at the same time. Each client of a server is also one. With more, `open()` and `accept()` fail with `EMFILE` |
 | `CONFIG_ZVFS_POLL_MAX` | 3. With the `ocre` command 6 or more | The largest number of files and sockets in a `poll()` or `select()` of a container, plus one. Also all the connections and servers of `tcp_client`, `tcp_server` and `net` that wait at the same time, plus one. If it is too small for them, some of them only look for data every 20 ms. The server of the `ocre` command needs `CONFIG_OCRE_MAX_COMMANDS` plus 2, and the build fails with less |
@@ -378,6 +378,7 @@ Add the lines that are true for your firmware, and what your own application use
 | Each container with virtual files, in addition | 0 | 3 | 1 |
 | The server of the `ocre` command | 0 | 1 | 2 |
 | Each `ocre` command that runs at the same time | 1 | 1 | 0 |
+| The [remote control](#remote-control). Its commands count as `ocre` commands | 1 | 0 | 0 |
 | Images from a registry | 0 | 1 | 0 |
 | `tcp_client`, `tcp_server` and `net`, for all their files together | 1 | 2 | 1 |
 | Each path of `tcp_client`, while the address of a name is looked up | 1 | 0 | 0 |
@@ -396,7 +397,7 @@ CONFIG_MAX_PTHREAD_COND_COUNT=8
 CONFIG_HEAP_MEM_POOL_SIZE=73728
 ```
 
-With the `ocre` command, 4 commands at the same time and images from a registry, add 4 threads, 6 mutexes, 2 condition variables, and the stacks of 5 more threads in the heap.
+With the `ocre` command, 4 commands at the same time and images from a registry, add 4 threads, 6 mutexes, 2 condition variables, and 4 stacks in the heap. If the server of the command is not in `main()`, it needs one more stack, and a thread if this is a POSIX thread.
 
 **The capability `networking` needs virtual files:** with `CONFIG_OCRE_VFS_NET`, each container with this capability also has the virtual file `/net`. So it needs what the table says for a container with virtual files, also if it only uses the functions for sockets.
 

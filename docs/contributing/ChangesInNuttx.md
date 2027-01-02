@@ -54,6 +54,6 @@ They are in `nuttx/patches` of this repository. For [your own system](../buildin
 | `nuttx-usrsock-cancel.patch` ([24264](https://github.com/apache/nuttx/pull/24264)) | In the simulator, NuttX stops if a program ends while it waits for the network |
 | `nuttx-usrsock-connect.patch` ([24316](https://github.com/apache/nuttx/pull/24316)) | In the simulator, a container believes that it is connected while the server has not answered yet |
 
-The patches with a number are already in the master branch of NuttX. If your NuttX is newer than the commit in the build script, leave out the ones that it already has.
+The patches with a number are already in the master branch of NuttX. If your NuttX is newer than the commit in the build script, leave out the ones that it already has. The exception is `nuttx-signal-termination.patch`: only a part of it is there, so you still need the rest.
 
 When our version of NuttX has one of them, we remove the patch.

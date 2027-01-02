@@ -74,7 +74,7 @@ The build can put [images](OcreLibrary.md#images) into the storage partition, wi
 
 The [`ocre` command](../../using/modes/monolithic.md) of the Zephyr shell has two parts, as on Linux and NuttX. A thread of your application is the server: it has the context with the containers. The command only sends requests to it. So a command that waits, such as `ocre wait`, never blocks the other shells, and your application can use the same context.
 
-1. Enable `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`, in addition to `OcreCore`. Also increase the limits of Zephyr, because the server and its commands need more than the defaults. This is enough for 4 containers and 4 commands at the same time, and leaves a few for your application:
+1. Enable `CONFIG_OCRE_SHELL=y`, and link your application to `OcreShell`, in addition to `OcreCore`. Also increase the limits of Zephyr, because the server and its commands need more than the defaults. This is enough for 4 containers and 4 commands at the same time. Containers with files or with virtual files need more:
 
    ```text
    CONFIG_SHELL=y

@@ -34,7 +34,7 @@ git -C nuttx apply "$PWD"/ocre-runtime/nuttx/patches/nuttx-*.patch
 git -C apps apply "$PWD"/ocre-runtime/nuttx/patches/apps-*.patch
 ```
 
-With another version, `git apply` can fail, and then it changes nothing. [Changes in NuttX](../../contributing/ChangesInNuttx.md) has what each patch is for, so you can choose the ones that your device needs.
+With another version, `git apply` can fail, and then it changes nothing. [Changes in NuttX](../../contributing/ChangesInNuttx.md) has what each patch is for. Some of them need others, so it is easier to apply all of them.
 
 Copy the application of Ocre to the NuttX applications, and get the sources in it. They need their own directory, because NuttX writes the objects next to the sources:
 

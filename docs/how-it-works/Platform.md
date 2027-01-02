@@ -13,7 +13,7 @@ Each container runs in a thread that is created with `pthread(3)`.
 
 Most of the API of the Ocre Library can be used from several threads at the same time: [Design](Design.md#library-contexts-and-containers) has the exceptions. This needs `pthread_mutex(3)` and `pthread_cond(3)`.
 
-The Ocre Library does not need `pthread_kill(3)` to stop a container, because it is not reliable on all the systems.
+The code of Ocre does not use `pthread_kill(3)` to stop a container, because it is not reliable on all the systems. The built-in runtime engine uses it on Linux and NuttX, to wake up a container that waits.
 
 This subset of the POSIX API is available in most modern RTOS.
 
@@ -87,7 +87,9 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `terminal.h` | `ocre_platform_terminal_open()`, `ocre_platform_terminal_close()`, `ocre_platform_is_terminal()`, `ocre_platform_read_available()`, `ocre_platform_terminal_read()`, `ocre_platform_signals_hold()`, `ocre_platform_signals_release()` | The terminal of the user, while they are attached to a container: it gives every key at once, and is restored at the end, also if a signal ends the program. Each platform has its own header, as for `event.h` |
 | `local.h` | `ocre_platform_local_listen()`, `ocre_platform_local_connect()`, `ocre_platform_wait()` and others | The connection between the client and the [server](ControlProtocol.md), and the files that the client sends along. It is a local socket on Linux and NuttX. On Zephyr, it is an object in memory, because a socket cannot carry files there |
 | `getopt.h` | `ocre_platform_getopt_get()` | What `getopt()` has found, for the shell. On Zephyr, each thread has its own values. Each platform has its own header, as for `event.h` |
-| `fork.h`, `process_name.h`, `local_address.h` | `ocre_platform_at_fork()`, `ocre_platform_set_process_name()` and others | Only for systems with several processes, which is Linux |
+| `fork.h` | `ocre_platform_at_fork()` | What the client library does at a `fork()`. On NuttX it does nothing, and Zephyr does not need the file |
+| `local_address.h` | The functions for the address of a local socket | Linux and NuttX, where the `ocre` command uses one to find its server |
+| `process_name.h` | `ocre_platform_set_process_name()` | The name of a process in `ps`. Only on Linux, where a container is a process |
 | `peer.h` | `ocre_platform_check_peer()`, `ocre_platform_explain_access()` | Tells if the client can trust who listens. On a system without users, there is nothing to check |
 | `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [core of the virtual files](VirtualFiles.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
 | `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of whoever controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |

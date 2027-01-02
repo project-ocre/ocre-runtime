@@ -844,7 +844,7 @@ What a command returns to the shell, for example in `$?`<!-- only: zephyr -->, o
 | Value | Meaning |
 |-------|---------|
 | 0 | The command succeeded. |
-| 1 | The command failed. If it cannot write its own output, such as the list of `ocre ps`, for example because the disk is full, this is also an error. For the output of a container, this is not checked. `create` and `run -d` have then still created the container. |
+| 1 | The command failed. If it cannot write its own output, such as the list of `ocre ps`, for example because the disk is full, this is also an error. `create` and `run -d` have then still created the container. For the output of a container, this is not checked. |
 | 125 | Only `run` and `start`: the container did not start. For example an option is wrong, there is no such image or container, or the container cannot be created. |
 | 130 | The user ended the command with Ctrl-C. Not for [`attach`](#ocre-container-attach): it is 0 in a terminal, and 1 if the input is not a terminal. |
 
