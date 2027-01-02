@@ -95,7 +95,7 @@ A container that was created with `auto_remove` is removed when it exits. The th
 
 `ocre_container_pause()` does not wait until the container has stopped. The built-in runtime engine stops each of its threads at the next jump or call in the code, or at the end of the call to the system that it is waiting for. With the [daemon](../using/modes/daemon.md) and [daemonless](../using/modes/daemonless.md), the system suspends the process of the container instead.
 
-`ocre_container_wait()`, `ocre_container_start_and_wait()`, `ocre_container_stop_and_wait()`, `ocre_container_kill_and_wait()` and `ocre_container_logs()` can wait for a long time. Another part of your program can [cancel the call](../building/application/OcreLibrary.md#cancel-a-call-that-waits). The container then goes on.
+`ocre_container_wait()`, `ocre_container_start_and_wait()`, `ocre_container_stop_and_wait()`, `ocre_container_kill_and_wait()` and `ocre_container_logs()` can wait for a long time. Another part of your program can [cancel the call](../building/application/OcreLibrary.md#cancel-a-call-that-waits). This only ends the wait, and not the container. After `ocre_container_stop_and_wait()`, the container was already asked to end, but it is not killed anymore if it does not. After `ocre_container_kill_and_wait()`, it still ends.
 
 A runtime engine may not support `ocre_container_stop()`, `ocre_container_pause()` and `ocre_container_unpause()`. Then they fail. The built-in one supports all of them, with a limit for [AOT images](../containers/WritingContainers.md#aot-images).
 

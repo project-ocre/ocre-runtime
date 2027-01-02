@@ -141,8 +141,9 @@ struct ocre_runtime_create_args {
  *
  * This is the interface between the ocre container and the runtime engine.
  *
- * The functions create(), destroy(), thread_execute() and kill() are required, and Ocre does not check if they are
- * there. The others can be NULL. Without stop(), pause() or unpause(), the function of the API with this name fails.
+ * The functions create(), destroy(), thread_execute() and kill() are required, and so is unpause() if there is a
+ * pause(). Ocre does not check if they are there. The others can be NULL. Without stop() or pause(), the function of
+ * the API with this name fails.
  *
  * docs/building/application/CustomRuntime.md has the order in which Ocre calls them, and a small example. The built-in
  * runtime engine, in src/runtime/wamr-wasip1/wamr.c, is a complete one.
