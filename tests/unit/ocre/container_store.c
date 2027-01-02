@@ -88,9 +88,11 @@ int __wrap_rename(const char *old, const char *new)
 
 void setUp(void)
 {
-	tmp_dir_create();
+	/* First, because tearDown() also runs if the directory cannot be created */
+
 	memset(&config, 0, sizeof(config));
 	ids = NULL;
+	tmp_dir_create();
 	fail_fsync = false;
 	fail_rename = false;
 	written = false;

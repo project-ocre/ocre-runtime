@@ -167,6 +167,7 @@ The test has to work on a small board too:
 
 These helpers are for all the tests:
 
+- `tearDown()` also runs if `setUp()` has failed in the middle. All the tests of a board are one program, so it must not wait or crash then. Set the variables that `tearDown()` uses before anything that can fail.
 - To test the lack of memory, use `fail_alloc_start()`. On a board, the functions of the system use the same `malloc()`. If one of them is not a part of the test, put it between `fail_alloc_pause(true)` and `fail_alloc_pause(false)`.
 - To replace a function, also one of the C library, add it to `replaces` and define `__wrap_function()` in the test. Several tests can replace the same one. On a board, `common/board_wrap.c` calls the one of the test that runs, or the real one. It needs one line for each function, and the check of the list tells you if it is missing.
 - If a loop has to wait for another thread or for the network, call `usleep()` in it. In the simulator of Zephyr, the time stands still while the program computes, and on NuttX a thread with a lower priority would never run.
