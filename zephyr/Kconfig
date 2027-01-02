@@ -644,19 +644,18 @@ if OCRE_VFS_MMIO
 
 config OCRE_VFS_MMIO_START
     hex "First address that can be used"
-    default 0x40000000 if CPU_CORTEX_M
     default 0x0
     help
-      The containers can only use the registers between this address and
-      OCRE_VFS_MMIO_END.
+      The containers can only use the addresses from this one to
+      OCRE_VFS_MMIO_END. With 32 bits, these are all of them by default, also
+      the ones of the RAM and of what can only be written once.
 
 config OCRE_VFS_MMIO_END
     hex "Last address that can be used"
-    default 0x5fffffff if CPU_CORTEX_M
-    default 0x0
+    default 0xffffffff
     help
-      By default, these are the devices of a Cortex-M. For other processors,
-      the range has to be set.
+      With 0x0, no address can be used. This is for a simulator, where the
+      addresses are the ones of a process.
 
 endif # OCRE_VFS_MMIO
 

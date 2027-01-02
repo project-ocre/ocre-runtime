@@ -73,8 +73,6 @@ DIFFERENT = {
     "OCRE_REMOTE_KEY_FILE": {"default": "The usual directory of the file system"},
     "OCRE_SIGNATURE_P384": {"default": "The same condition, but Zephyr has OCRE_REMOTE_TLS for a part of it"},
     "OCRE_SIGNATURE_P521": {"default": "The same condition, but Zephyr has OCRE_REMOTE_TLS for a part of it"},
-    "OCRE_VFS_MMIO_END": {"default": "The same processors, with the names of each system"},
-    "OCRE_VFS_MMIO_START": {"default": "The same processors, with the names of each system"},
 }
 
 

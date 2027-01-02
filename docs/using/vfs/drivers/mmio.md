@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 A file that is the registers of a device. The offset in the file is the offset of the register. Use it for a device that neither the system nor Ocre has a driver for. If there is one, such as [`gpio`](gpio.md), use that one.
 
-It works on Linux, NuttX and Zephyr. In a firmware, it is not [enabled](#differences-between-the-systems) by default. <!-- only: nuttx, zephyr -->
+It works on Linux, NuttX and Zephyr. In your own firmware, it is not [enabled](#differences-between-the-systems) by default. <!-- only: nuttx, zephyr -->
 
 Read about its [security](#security) before you use it.
 
@@ -92,12 +92,22 @@ Whoever can use this driver can control the whole system. For example, a DMA con
 
 On NuttX and Zephyr:
 
-- It has to be enabled in the build, with `CONFIG_OCRE_VFS_MMIO=y`.
-- It only accepts addresses from `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. For a Cortex-M, these are all the devices by default, from `0x40000000` to `0x5fffffff`. For other processors, set both. Make this range as small as possible.
+- It has to be enabled in the build, with `CONFIG_OCRE_VFS_MMIO=y`. Our [firmware](../../../building/samples/firmware.md) has it. You can [leave it out](../../../building/samples/firmware.md#leave-out-a-feature).
+- **All addresses of a processor with 32 bits are allowed by default,** as with `/dev/mem` on Linux: the registers of all the devices, and the RAM. So whoever can create containers can control the whole chip. This is everybody with a shell on the device, or with a key for the [remote control](../../RemoteControl.md#nuttx-and-zephyr).
+- To allow only some addresses, set the first and the last one in the build. For example, for the devices of an Arm Cortex-M:
+
+  ```text
+  CONFIG_OCRE_VFS_MMIO_START=0x40000000
+  CONFIG_OCRE_VFS_MMIO_END=0x5fffffff
+  ```
+
+- Our firmware for the simulators does not allow any address, because there are no registers: the addresses are the ones of the process of the simulator. Its configuration has `CONFIG_OCRE_VFS_MMIO_END=0x0` for this. Do the same if you build your own application for a simulator.
+
+**On the ESP32-S3, never write to the registers of the eFuses, from `0x60007000`. This cannot be undone, and can break the board for good.** Other chips have such registers too, for example the ones of the OTP memory of the RP2350. Check the manual before you write to an address.
 
 <!-- end -->
 
-This is about who creates the containers. The container itself can only access the registers from its options.
+This is about who creates the containers. The container itself can only access the registers from its option `-D`.
 
 ## Differences between the systems
 
@@ -106,7 +116,7 @@ This is about who creates the containers. The container itself can only access t
 | The driver | Yes | Yes, in a flat build (`CONFIG_BUILD_FLAT`) | Yes, on a processor without an MMU, such as an Arm Cortex-M |
 | Option of the build | It is always there, except with `-DOCRE_VFS_MMIO=OFF` | `CONFIG_OCRE_VFS_MMIO`. Not enabled by default | The same <!-- only: nuttx, zephyr --> |
 | Registers of a container that is [stopped](#one-container-for-each-register) | Only the containers of the same working directory cannot have them | No container can have them | The same |
-| Addresses that can be used | The ones of a [UIO device](#where-the-registers-come-from-on-linux), or of `/dev/mem` | `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. For a Cortex-M, all the devices by default. For the others, none | The same |
+| Addresses that can be used | The ones of a [UIO device](#where-the-registers-come-from-on-linux), or of `/dev/mem` | `CONFIG_OCRE_VFS_MMIO_START` to `CONFIG_OCRE_VFS_MMIO_END`. By default, [all of them](#security) | The same |
 
 The container and the option `-D` are the same on all the systems. But the addresses and the registers are the ones of the processor, so both only fit to this one. <!-- only: nuttx, zephyr -->
 
@@ -168,17 +178,17 @@ ocre run --rm -D /dev/fpgaio=mmio,addr=0x50302000,size=0x20,ro counter:1.0
 
 The device is in the board MPS2 AN521, which QEMU simulates.
 
-With NuttX, add `CONFIG_OCRE_VFS_MMIO=y` to the file `my-board.conf` of [this example](../../../building/boards/AddNuttxBoard.md#board-specific-configuration). From the root of the repository, build the firmware with the image, because this board has no network, and start it:
+With NuttX, use the file `my-board.conf` of [this example](../../../building/boards/AddNuttxBoard.md#board-specific-configuration). From the root of the repository, build the firmware with the image, because this board has no network, and start it:
 
 ```sh
 src/samples/firmware/nuttx/build.sh -c my-board.conf -i "$PWD/counter.tar" mps2-an521
 qemu-system-arm -M mps2-an521 -nographic -kernel build/firmware/nuttx
 ```
 
-With Zephyr, build the firmware with the driver from the directory of the west workspace, and start it:
+With Zephyr, build the firmware from the directory of the west workspace, and start it:
 
 ```sh
-west build -p always -b mps2/an521/cpu0 ocre-runtime/src/samples/firmware/zephyr -- -DCONFIG_OCRE_VFS_MMIO=y
+west build -p always -b mps2/an521/cpu0 ocre-runtime/src/samples/firmware/zephyr
 west build -t run
 ```
 
@@ -209,5 +219,3 @@ pwrite(device, &value, sizeof(value), 0x1c);
 ```
 
 This is not atomic. If the system changes the same register in between, its change is lost.
-
-On NuttX and Zephyr, if the processor is not a Cortex-M, also set the [range](#security) of the addresses that can be used. <!-- only: nuttx, zephyr -->
