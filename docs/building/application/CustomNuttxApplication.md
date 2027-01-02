@@ -27,7 +27,9 @@ nuttx
 
 ```sh
 cd ~/nuttxspace
+git -C nuttx fetch https://github.com/apache/nuttx.git f9ce00c3ef591ce397af4d27e1663da659c3ebb3
 git -C nuttx checkout f9ce00c3ef591ce397af4d27e1663da659c3ebb3
+git -C apps fetch https://github.com/apache/nuttx-apps.git 60f23844dd763f4d5507932cc2f21899a03d0789
 git -C apps checkout 60f23844dd763f4d5507932cc2f21899a03d0789
 git clone --recursive https://github.com/project-ocre/ocre-runtime.git
 git -C nuttx apply "$PWD"/ocre-runtime/nuttx/patches/nuttx-*.patch

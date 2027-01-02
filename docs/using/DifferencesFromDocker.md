@@ -129,7 +129,7 @@ These exist in both, and the table has what is different: `run`, `create`, `star
 | `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |
 | `volume create` | Creates a volume | There is no such command. `-v NAME:/PATH` creates it | |
 | `image prune` | `-a` also removes the images with a name. It asks before | The same, but it does not ask. `-n` only shows what it would remove | |
-| `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same, but only together with `-d`, and not with `--rm` | |
+| `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same, but all except `no` only together with `-d`, and not with `--rm` | |
 | `--memory`, `--cpus` and other limits | Yes | They do not exist | The [program itself](../containers/WritingContainers.md#memory) can have a maximum memory |
 
 ### Pull, load and save

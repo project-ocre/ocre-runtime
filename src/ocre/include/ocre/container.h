@@ -412,7 +412,8 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
  * Use this if ocre_container_start() is not always called from the same terminal. For example, on Zephyr there can be
  * several shells, and on NuttX ocred runs the commands of several terminals. This is only for the next time that the
  * container starts. While the container runs, it fails in the Ocre Library, because the output belongs to who started
- * it. In a client of the daemon, it is then for the next start.
+ * it. In a client of the daemon, it is for the next start. ocre_container_start_and_wait() forgets it at its end, so
+ * call this after it has returned.
  *
  * The file descriptors are not copied. Keep them open until the container has ended.
  *
@@ -449,7 +450,8 @@ int ocre_container_set_foreground(struct ocre_container *container, int stdout_f
  * of this program. For a detached container, use ocre_container_attach().
  *
  * The Ocre Library has this on NuttX, and on Zephyr if CONFIG_OCRE_CONTAINER_LOG_SIZE is not zero. On Linux, it always
- * fails. In a client of the daemon, it is only for the next time that the container starts.
+ * fails. In a client of the daemon, it is only for the next time that the container starts, as for
+ * ocre_container_set_foreground().
  *
  * @param container A pointer to the container
  * @param stdin_fd The file descriptor to read from. With a negative number, the container has no input: it only finds

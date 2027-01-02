@@ -50,6 +50,14 @@ python3 -m venv ~/esptool-venv
 ~/esptool-venv/bin/esptool --chip esp32s3 --baud 921600 write-flash 0x0 build/firmware/nuttx.bin
 ```
 
+On Windows:
+
+```bat
+py -m venv esptool-venv
+.\esptool-venv\Scripts\pip install esptool
+.\esptool-venv\Scripts\esptool --chip esp32s3 --baud 921600 write-flash 0x0 build\firmware\nuttx.bin
+```
+
 Its own virtual environment is necessary because Ubuntu and Debian do not let `pip` change the Python packages of the system.
 
 This only writes the firmware. The images, volumes and containers in `/data` stay. The first time, NuttX formats this part of the flash.
