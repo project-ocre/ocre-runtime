@@ -38,7 +38,9 @@ The first of these that is there decides which working directory all the command
 2. The environment variable `OCRE_WORKDIR`, if it is not empty
 3. The default: `./src/ocre/var/lib/ocre` in a build from the source. In the package, it is `~/.local/share/ocre`, or `$XDG_DATA_HOME/ocre` if this variable is set
 
-It is created if it does not exist, but not its parent directory. Only the parents of the default one in the package are also created.
+If the directory does not exist, Ocre creates it. The directory above it must exist, except for the default of the package: there, Ocre creates all of them.
+
+The settings of the [registries](../Images.md#certificates-mirrors-and-http) and the [trusted keys](../SignedImages.md#trust-a-key) are in `/etc/ocre`, or in `./src/ocre/etc/ocre` in a build from the source.
 
 `sudo` normally removes `OCRE_WORKDIR` from the environment. Use `-w` there. The containers do not get this variable.
 

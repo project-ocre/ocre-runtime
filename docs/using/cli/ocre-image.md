@@ -31,6 +31,10 @@ Sends it to a registry: [in the Ocre SDK](https://github.com/project-ocre/ocre-s
 
 The messages, and what to do: [in the Ocre SDK](https://github.com/project-ocre/ocre-sdk/blob/main/docs/ocre-image.md#if-ocre-image-push-fails).
 
+## ocre-image sign
+
+Adds signatures to the images in a file: [in the Ocre SDK](https://github.com/project-ocre/ocre-sdk/blob/main/docs/ocre-image.md#ocre-image-sign).
+
 ## ocre-image store
 
 Puts it into a firmware: [in the Ocre SDK](https://github.com/project-ocre/ocre-sdk/blob/main/docs/ocre-image.md#ocre-image-store).

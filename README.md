@@ -136,7 +136,7 @@ docker run --rm -it --init -v "$PWD:/workspace/ocre-runtime" -w /workspace ghcr.
 . /opt/zephyr-venv/bin/activate
 west init -l ocre-runtime
 west update
-west build -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
+west build -p always -b native_sim/native/64 ocre-runtime/src/samples/firmware/zephyr -- -DEXTRA_CONF_FILE=boards/overlay-nsos.conf
 west build -t run
 ```
 

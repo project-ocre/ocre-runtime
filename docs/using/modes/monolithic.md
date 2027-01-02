@@ -47,7 +47,6 @@ The commands are the same, and so is the code of the client. The main difference
 | Downloads with https, which most registries need | Yes | If it is enabled in the build. There are [more differences](../cli/ocre.md#differences-between-the-systems) |
 | After Ctrl-D in `ocre attach` | The container can read again | The container [cannot read more](../cli/ocre.md#ocre-container-attach) until its next start |
 | [AOT images](../../containers/WritingContainers.md#aot-images) | They can always be stopped, killed and paused | Not always, while such a container only calculates |
-| [Virtual files](../vfs/README.md) | | There are also drivers for the pins and the registers of the board |
 
 NuttX and Zephyr are also different from each other:
 
@@ -144,7 +143,10 @@ With MCUmgr, there is no keyboard. So `ocre attach` and `ocre logs -f` are not p
 - The output and the errors of a container both go to the shell. Files and pipes as input and output are not possible.
 - A container that is not detached gets what you type, one line at a time. A line can have at most 127 characters, and Backspace deletes the last one. After Ctrl-D at the start of a line, the container finds the end of its input, until it starts again. What you type after it is lost.
 - You can also paste a long text, if the container reads it. In a serial console, nothing stops your computer if the device is too slow, and only 256 characters can wait there. So if something is missing, paste less at once, or use SSH.
-- If the container does not read, this is different from Linux. In the first second of its program, what you type stays in the shell. If the container ends, it is the next command, so you can paste several commands at once. After the first second, what you type is for the container. About 1000 characters are kept for it. What you type after them stays in the shell for one more second, and is then lost. If the container ends in this second, the shell still gets it as a command.
+- If the container does not read what you type, this is different from Linux:
+  - In the first second of its program, it stays in the shell. If the container ends, it is the next command. So you can paste several commands at once.
+  - After this, it is for the container. About 1000 characters are kept.
+  - What you type after these waits in the shell for one more second, and is then lost. If the container ends in this second, the shell gets it as a command.
 - With MCUmgr, a container that is not detached has no input, so it finds the end of it at once.
 
 ### Ctrl-C

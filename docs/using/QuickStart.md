@@ -53,7 +53,7 @@ int main(void)
 Compile it, make an image of it, and run it:
 
 ```sh
-/opt/wasi-sdk/bin/clang --target=wasm32-wasip1 -o hello.wasm hello.c
+/opt/wasi-sdk/bin/clang -Os -Wl,--strip-all -o hello.wasm hello.c
 ../ocre-sdk/tools/ocre-image build -t hello:1.0 -o hello.tar hello.wasm
 ocre load hello.tar
 ocre run --rm hello:1.0
@@ -93,7 +93,7 @@ The flash of the simulator is the file `flash.bin` in this directory. So the ima
 
 ## Zephyr
 
-This runs the firmware in the simulator of Zephyr, so you do not need a board. You need Docker, or a Linux computer with [the tools](../building/Zephyr.md#tools). This uses our image with all the tools. It is only for x86-64: on another processor, Docker has to emulate it, which is slower:
+This runs the firmware in the simulator of Zephyr, so you do not need a board. You need Docker, or a Linux computer with [the tools](../building/Zephyr.md#tools). This uses our image with all the tools:
 
 ```sh
 git clone --recurse-submodules https://github.com/project-ocre/ocre-runtime.git
@@ -122,6 +122,8 @@ In the shell that appears:
 ocre:~$ ocre run ghcr.io/project-ocre/samples/hello-world:0.9
 ocre:~$ ocre ps
 ```
+
+Between the commands, the simulator shows messages of its log. Lines such as `<err> fs: file open error (-2)` are not a problem: Ocre looks for a file that is not there yet.
 
 [https is not secure](../building/boards/zephyr/simulator.md#limitations) in the simulator, so only use it for tests.
 

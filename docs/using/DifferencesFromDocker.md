@@ -103,7 +103,7 @@ Where the two are different from each other, the tables say which one is meant.
 
 ## Commands
 
-These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `ps`, `rm`, `logs`, `attach`, `images`, `pull`, `load`, `save`, `volume ls` and `volume rm`.
+These exist in both, and the table has what is different: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `ps`, `rm`, `logs`, `attach`, `images`, `pull`, `load`, `save`, `volume ls` and `volume rm`.
 
 | | Docker and Podman | Ocre | What to do |
 |---|---|---|---|
@@ -111,6 +111,12 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `run -it` | A terminal in the container | There is no `-t`. Without `-d`, a container always has the input of the command | |
 | `run -d -i` | Keeps the input open | The same | |
 | `ps` | Only the containers that run. `-a` shows all of them | Always all of them. `-a` is possible, but changes nothing | |
+| `start` | Returns at once, except with `-a` | If the container was created without `-d`, waits until it ends, and returns its exit status | Create it with `-d` |
+| `start`, `stop`, `kill`, `pause`, `unpause`, `wait`, `rm` | Take several containers | Take one | A loop in the shell |
+| `kill -s SIGNAL` | Sends any signal | There is no `-s` | `ocre stop` sends `SIGTERM` |
+| `logs` | `--tail`, `--since`, `-t` and others | Only `-f` | |
+| `attach` | Ctrl-P and then Ctrl-Q leaves the container running | Ctrl-X and then D. Ctrl-C kills the container | `--detach-keys ctrl-p,ctrl-q` |
+| `COMMAND --help` | Shows the help of the command | An error | `ocre help`, or `man ocre` on Linux |
 | `rm -f` | Kills the container first | There is no `-f` | `ocre kill`, then `ocre rm` |
 | `rmi` | Removes an image | `ocre image rm` | |
 | `tag` | Gives an image another name | `ocre image tag` | |
@@ -123,7 +129,7 @@ These are the same: `run`, `create`, `start`, `stop`, `kill`, `pause`, `unpause`
 | `restart`, `rename`, `stats`, `top`, `events` | Yes | They do not exist | `ocre stop`, then `ocre start` |
 | `volume create` | Creates a volume | There is no such command. `-v NAME:/PATH` creates it | |
 | `image prune` | `-a` also removes the images with a name. It asks before | The same, but it does not ask. `-n` only shows what it would remove | |
-| `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same | |
+| `--restart` | `no`, `on-failure`, `always`, `unless-stopped` | The same, but only together with `-d` | |
 | `--memory`, `--cpus` and other limits | Yes | They do not exist | The [program itself](../containers/WritingContainers.md#memory) can have a maximum memory |
 
 ### Pull, load and save
