@@ -161,6 +161,7 @@ The test has to work on a small board too:
 - For a variable of a thread, use `OCRE_TEST_THREAD_LOCAL`, and not `__thread`. On the boards, only one thread runs the tests. If each thread needs its own value, use `common/thread_value.h`.
 - To read what was printed, use `common/capture.h`.
 - A test with threads can use less data and fewer threads on a board, with `#ifdef OCRE_TEST_BOARD_DIRECTORY`. Each thread needs a stack, and some boards only have 230 KB for all of them.
+- To check one signature takes about a second on a real board. If a test does this very often, it can take only some of the steps there, as `IS_SLOW` in `ocre/oci/signatures.c` does. Linux and the simulators still have to run all of them.
 - Use `malloc()` for a large buffer, and not `static`. All the tests are in one firmware, so their static variables are in the RAM of the board at the same time. To find out if they still fit, the suite has only 520 KB of RAM on `mps2/an521/cpu0` with Zephyr, as the Raspberry Pi Pico 2.
 - The ESP32-S3 has even less internal RAM, but a lot of external RAM. With Zephyr, `malloc()` gets only about 110 KB of the internal one. So use `ocre_platform_malloc()` for more than 4 KB: it takes the external RAM.
 - For a time in nanoseconds that several threads use, take `common/shared_time.h`. A processor with 32 bits cannot read or write it at once, and Zephyr has no atomic functions for 64 bits.
