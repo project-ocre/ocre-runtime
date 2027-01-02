@@ -15,6 +15,10 @@
 
 #include "../../../../src/ocre/oci/layer.c"
 
+#ifdef CONFIG_OCRE_IMAGE_GZIP
+#error A header has defined the option again
+#endif
+
 #include "oci_fixture.h"
 
 void setUp(void)

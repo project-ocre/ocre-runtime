@@ -41,6 +41,10 @@
 #include "../../../../src/ocre/oci/keys.c"
 #include "../../../../src/ocre/oci/signature.c"
 
+#if defined(CONFIG_OCRE_SIGNATURE_P384) && defined(CONFIG_OCRE_SIGNATURE_P521)
+#error A header has defined the options again
+#endif
+
 #include "oci_fixture.h"
 
 #define IMAGE "sha256:383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d"

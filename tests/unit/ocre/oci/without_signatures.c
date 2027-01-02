@@ -9,6 +9,9 @@
  * one of the library.
  */
 
+/* On Zephyr, some of these define all the options again. So they have to be before the next lines. */
+
+#include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -22,30 +25,31 @@
 
 #include "../../../../src/ocre/oci/load.c"
 
-#include "oci_fixture.h"
+#if defined(CONFIG_OCRE_SIGNATURE_P384) || defined(CONFIG_OCRE_SIGNATURE_P521)
+#error A header has defined the options again
+#endif
 
-static char dir[] = "/tmp/ocre-load-XXXXXX";
+#include "files.h"
+#include "oci_fixture.h"
 
 void setUp(void)
 {
-	strcpy(dir + strlen(dir) - 6, "XXXXXX");
-	TEST_ASSERT_NOT_NULL(mkdtemp(dir));
+	tmp_dir_create();
 }
 
 void tearDown(void)
 {
-	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(dir));
+	tmp_dir_remove();
 }
 
 static bool has(const char *file)
 {
-	struct stat st;
-	char path[256];
+	char name[100];
 
-	snprintf(path, sizeof(path), "%s/sha256-%s/%s", dir,
-		 "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d", file);
+	snprintf(name, sizeof(name), "sha256-%s/%s", "383493baf18cd89ce7b20ca8d0be7b80b01817227a6b6c553ccd407ae2eefd4d",
+		 file);
 
-	return !stat(path, &st);
+	return tmp_exists(name);
 }
 
 static void test_load(void)
@@ -53,7 +57,7 @@ static void test_load(void)
 	static const char *const files[] = {"signed.tar.gz", "cosign.tar.gz"};
 	static const char *const platforms[] = {"wasip1/wasm", NULL};
 	const struct ocre_oci_load_options options = {
-		.images_dir = dir,
+		.images_dir = tmp_dir,
 		.config_dir = "/does/not/exist",
 		.name = "hello:1.0",
 		.platforms = platforms,
@@ -92,9 +96,9 @@ static void test_functions(void)
 	struct ocre_oci_keys keys = {.count = 1};
 	struct ocre_oci_signatures signatures = {.count = 1};
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_keys_read(dir, &keys, NULL));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_keys_read(tmp_dir, &keys, NULL));
 	TEST_ASSERT_EQUAL_size_t(0, keys.count);
-	TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_read(dir, "x", &signatures));
+	TEST_ASSERT_EQUAL_INT(0, ocre_oci_signatures_read(tmp_dir, "x", &signatures));
 	TEST_ASSERT_EQUAL_size_t(0, signatures.count);
 	TEST_ASSERT_EQUAL_INT(OCRE_OCI_NOT_SIGNED, ocre_oci_signatures_check(&signatures, digest, &keys, NULL));
 	TEST_ASSERT_EQUAL_INT(-1, ocre_oci_signature_explain(OCRE_OCI_NOT_SIGNED, NULL));
