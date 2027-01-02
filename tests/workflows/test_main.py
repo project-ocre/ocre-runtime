@@ -27,7 +27,8 @@ class Main(unittest.TestCase):
     def setUp(self):
         text = MAIN.read_text()
         text = text[text.index("\njobs:\n"):]
-        parts = re.split(r"^  ['\"]?([\w-]+)['\"]?:[ \t]*(?:#.*)?\n", text, flags=re.M)
+        name = r"^  ['\"]?([\w-]+)['\"]?:[ \t]*(?:#.*)?\n"
+        parts = re.split(name, text, flags=re.M)
         self.jobs = dict(zip(parts[1::2], parts[2::2]))
 
     def test_all_jobs_are_required(self):
