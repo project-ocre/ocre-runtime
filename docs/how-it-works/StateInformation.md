@@ -24,14 +24,20 @@ The structure of this directory is described below. Currently it holds these dir
 - `images`
 - `containers`
 - `volumes`, once there is a volume
-- `trust`, on NuttX and Zephyr, if you create it: the [public keys](../using/SignedImages.md#trust-a-key) that sign images. On Linux, this is `/etc/ocre/trust`
+- `trust`, on NuttX and Zephyr, if you create it: the [public keys](../using/SignedImages.md#trust-a-key) that sign images. On Linux, this is [`/etc/ocre/trust`](#the-settings-of-the-administrator)
 - `buses`, on Linux, once a container used the driver [`messages`](../using/vfs/drivers/messages.md), was a server with [`stream`](../using/vfs/drivers/stream.md), or used [`pipe`](../using/vfs/drivers/pipe.md)
 
 There can also be these files:
 
 - `auth.json`: what [`ocre login`](../using/cli/ocre.md#ocre-login) has saved, in the format of Docker and Podman. The passwords are not encrypted. On Linux, only the user of Ocre can read it
-- `registries`, on NuttX and Zephyr, if you create it: [what is special about a registry](../using/Images.md#certificates-mirrors-and-http). On Linux, this is `/etc/ocre/registries`
+- `registries`, on NuttX and Zephyr, if you create it: [what is special about a registry](../using/Images.md#certificates-mirrors-and-http). On Linux, this is [`/etc/ocre/registries`](#the-settings-of-the-administrator)
 - `shared-heap`, on Linux, once a container used [`ocre:shared_heap`](../containers/WritingContainers.md#capabilities): a random number, which tells the containers of this directory which memory is theirs. The memory itself is not here. It stays until the system restarts
+
+### The settings of the administrator
+
+On Linux, `trust` and `registries` are not in this directory, because the user of Ocre must not change them. With the packages, they are in `/etc/ocre`. If you have built Ocre yourself, without [`OCRE_SYSTEM_PATHS`](../building/Linux.md#build-options), they are in `src/ocre/etc/ocre` of the current directory.
+
+### The lock
 
 On Linux and NuttX, it also holds a `.lock` file. An Ocre context keeps its containers in memory, so only one process at a time can create a context in a directory: while one holds the lock, `ocre_create_context()` fails in the others, with the code `OCRE_ERROR_IN_USE`. The lock is released when the context is destroyed or the process exits.
 
@@ -122,7 +128,7 @@ tr '\0' '\n' < config
 | ------------- | ----------------------------------------------------------- | --------------- |
 | `image`       | Name of the image, as the user wrote it                     | No              |
 | `image_digest` | Digest of the image. The container always uses this one, also if the name moves to another image | No |
-| `runtime`     | The runtime engine that was chosen. If missing, Ocre [chooses it for the image](../containers/ImageFormat.md#the-runtime-engine) at each start | No |
+| `runtime`     | The runtime engine that was chosen. On NuttX and Zephyr, and with the Ocre Library, it is always there. If missing, Ocre [chooses it for the image](../containers/ImageFormat.md#the-runtime-engine) at each start | No |
 | `detached`    | `1` if the container runs in the background                 | No              |
 | `auto_remove` | `1` if the container is removed when it exits               | No              |
 | `interactive` | `1` if the input of a detached container is kept open       | No              |
@@ -141,7 +147,14 @@ A new version of Ocre must be able to load the containers that an old one saved.
 
 ### `volumes`
 
-Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. If the image has [files](../containers/ImageFormat.md#volumes) at this path, they are copied then, except for a read-only mount. They are first in a hidden directory, so after a power loss a new volume is complete or not there. For a volume that exists and is empty, this directory is then `.=NAME`, and the files are moved from it into the volume. If the power is lost in the middle, Ocre moves the rest before another container gets the volume. If the container cannot be created after this, for example because its image has no valid program, the volume stays, because another container could already use it. More than one container can use the same volume, also at the same time.
+Holds one subdirectory for each named volume, with the files that are in it. A volume is created together with the first container that has it in its mounts, as in `my-data:/data`. More than one container can use the same volume, also at the same time.
+
+If the image has [files](../containers/ImageFormat.md#volumes) at this path, they are copied then, except for a read-only mount:
+
+- **A new volume** is first a hidden directory, and gets its name when it has all the files. So after a power loss, it is complete or not there.
+- **A volume that exists and is empty** gets the files from the hidden directory `.=NAME`. If the power is lost in the middle, Ocre moves the rest before another container gets the volume.
+
+If the container cannot be created after this, for example because its image has no valid program, the volume stays, because another container could already use it.
 
 Ocre never removes a volume by itself. Use `ocre volume rm`, which refuses to remove a volume that a container uses.
 

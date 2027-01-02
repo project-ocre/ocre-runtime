@@ -22,7 +22,9 @@ pointing to the existing issue instead.
 
 #### How to reproduce
 
-Include a list of steps showing how to reproduce the bug. Also include:
+Include a list of steps showing how to reproduce the bug. Also include the
+output of `ocre version`, the system and the board, and how you use Ocre: daemon,
+daemonless, in a firmware, or as a library.
 
 #### Expected behavior
 

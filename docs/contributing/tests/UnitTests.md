@@ -9,7 +9,7 @@ This page is for everybody who changes Ocre. It shows how to build and run the u
 
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-All of them run on Linux, also [with 32 bits](#32-bits). Many of them also run [on NuttX and Zephyr](#nuttx-and-zephyr). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. There are none for `src/platform/nuttx`: only the [system tests](SystemTests.md#nuttx) test it. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
+All of them run on Linux, also [with 32 bits](#32-bits). Many of them also run [on NuttX and Zephyr](#nuttx-and-zephyr). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. For `src/platform/nuttx`, there is only one, for the random numbers. The [system tests](SystemTests.md#nuttx) test the rest. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
 
 To test Ocre as a whole, check the [System tests](SystemTests.md).
 

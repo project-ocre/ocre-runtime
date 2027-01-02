@@ -15,7 +15,7 @@ heap of the kernel, or from the system heap if there is none.
 The simulator also has to free a stack in the heap where it has allocated it, as
 the other architectures do.
 
-There is no pull request for it yet.
+https://github.com/apache/nuttx/pull/24319
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 

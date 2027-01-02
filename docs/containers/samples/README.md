@@ -24,7 +24,7 @@ The name of an image is `ghcr.io/project-ocre/samples/NAME:edge`, with the `NAME
 |--------|---------------|---------------|---------------|--------|
 | [hello-world](hello-world.md) | The smallest program, and how to build an image with Docker or Podman | Nothing | Linux, NuttX, Zephyr | `hello-world` |
 | [blink](blink.md) | A LED and a timer | A LED. On Linux, a file is enough | Linux, NuttX, Zephyr | `blink` |
-| [button](button.md) | How to wait for a button | A button | Linux with pins, such as a Raspberry Pi. NuttX, also in the simulator. Zephyr, but not in the simulator or in QEMU | `button` |
+| [button](button.md) | How to wait for a button | A button | Linux with pins, such as a Raspberry Pi. NuttX, also in the simulator. Zephyr, on a board | `button` |
 | [temperature-sensor](temperature-sensor.md) | How to send values to other containers | A topic for messages. The sensor is not real | Linux, NuttX, Zephyr | `temperature-sensor` |
 | [temperature-display](temperature-display.md) | How to wait for the values of another container, but not forever | A topic for messages | Linux, NuttX, Zephyr | `temperature-display` |
 | [messaging](messaging.md) | Several containers send messages, and one gets all of them | Topics for messages | Linux, NuttX, Zephyr | `publisher`, `subscriber` |

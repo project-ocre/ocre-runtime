@@ -27,8 +27,11 @@ int ocre_shell_zephyr_listen(void);
 /**
  * @brief Serve the "ocre" commands of all the shells
  *
- * It does not return, so it needs a thread, for example the main one. It also starts the containers that were running
- * before a restart, after CONFIG_OCRE_START_DELAY seconds.
+ * It does not return, so it needs a thread, for example the main one.
+ *
+ * With CONFIG_OCRE_KEEP_CONTAINERS, it also starts the containers whose restart policy asks for it, after
+ * CONFIG_OCRE_START_DELAY seconds: check ocre_context_start_at_boot(). With CONFIG_OCRE_REMOTE, it also starts the
+ * remote control.
  *
  * @param context The context with the containers. The application can also use it itself.
  */

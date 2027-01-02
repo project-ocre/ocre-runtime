@@ -13,7 +13,7 @@ Each container runs in a thread that is created with `pthread(3)`.
 
 Most of the API of the Ocre Library can be used from several threads at the same time: [Design](Design.md#library-contexts-and-containers) has the exceptions. This needs `pthread_mutex(3)` and `pthread_cond(3)`.
 
-Ocre itself does not use `pthread_kill(3)`, because it is not reliable on all the systems.
+The Ocre Library does not need `pthread_kill(3)` to stop a container, because it is not reliable on all the systems.
 
 This subset of the POSIX API is available in most modern RTOS.
 
@@ -51,7 +51,7 @@ Check the files in `src/platform/*/memory.c` for reference implementations.
 `src/ocre/oci` reads the images, and is the same on all the systems. It needs these functions:
 
 - `ocre_platform_sha256_*()`: the SHA-256 hash of data that arrives in parts, to compare it with the digests. For now, all the systems use the same small implementation in `src/ocre/sha256`. These functions exist so that a system can use its own library or hardware instead
-- `int ocre_platform_get_free_space(const char *path, uint64_t *size)`: how much can still be written to this file system. Ocre refuses an image that does not fit before it stores the large parts. If the system does not know it, the function returns a negative value, and the image is stored until the space ends
+- `int ocre_platform_get_free_space(const char *path, uint64_t *size)`: how much can still be written to this file system. Ocre refuses an image that does not fit before it stores the large parts. If the system does not know it, the function returns a negative value, and the image is stored until the space ends. This is `statvfs(3)` on Linux, `statfs()` on NuttX and `fs_statvfs()` on Zephyr
 - `int ocre_platform_reserve_space(int fd, uint64_t size)`: takes the space for a file before it is written, so nothing else can take it. It fails with `ENOSPC` if there is not enough. If the system or the file system cannot do this, it does nothing and returns 0, and only the free space is compared. It must not be implemented with zeros that are written, or with `ftruncate(2)`: littlefs never writes in the same place again, so the image would need the space twice
 
 ## Random numbers
@@ -73,7 +73,6 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | Header | Functions | What they are for |
 |--------|-----------|-------------------|
 | `lock.h` | `ocre_platform_lock_directory()`, `ocre_platform_unlock_directory()` | Only one process at a time can have a context in a [working directory](StateInformation.md). On Zephyr, which has a single program and no locks for files, they keep a list in memory |
-| `free_space.h` | `ocre_platform_get_free_space()` | How much can still be written to a file system, to refuse an image that does not fit. This is `statvfs(3)` on Linux, `statfs()` on NuttX and `fs_statvfs()` on Zephyr. If the file system does not say it, the image is stored until the space ends |
 | `rename.h` | `ocre_platform_rename_new()` | Gives a new name to a file or directory, but only if nothing has this name yet. On Linux, this is one step for all the processes |
 | `clock.h` | `ocre_platform_clock_delay()` | How far the clocks of the system can be behind the ones of a container, so that a timer never ends too early. This is one step of the clock on Zephyr, and 0 on the other systems |
 | `lstat.h` | `ocre_platform_lstat()` | As `lstat(2)`. On a system without symbolic links, it is `stat(2)` |
@@ -82,11 +81,13 @@ Each of these headers is in `src/platform/include/ocre/platform`, and its commen
 | `empty_input.h` | `ocre_platform_open_empty_input()`, `ocre_platform_close_empty_input()` | The input of a detached container, which is always at its end. This is usually implemented as `open(2)` of `/dev/null`. On Zephyr, it is the standard input, because it never has anything to read |
 | `access.h` | `ocre_platform_may_read_directory()`, `ocre_platform_is_private()` | The first one tells if the user of this process can read the source of a mount, and the second one if nobody else can use a file with a key. On a system without users, both are always true |
 | `download.h` | `ocre_platform_downloads_open()`, `ocre_platform_download()`, `ocre_platform_downloads_close()` | Download files, for `ocre_context_download_image()` and `ocre_context_pull_image()`. They are in their own library, because not all the programs need it |
-| `stream.h` | `ocre_platform_open_stream()`, `ocre_platform_is_stream()` | A file descriptor that calls functions, for the logs of the containers in RAM. Only on NuttX and Zephyr. The second function is only on Zephyr |
+| `stream.h` | `ocre_platform_wait_for_space()`, `ocre_platform_open_stream()`, `ocre_platform_is_stream()` | The first one waits until an output takes more data, on all the systems. The second one makes a file descriptor that calls functions, for the logs of the containers in RAM. It is only on NuttX and Zephyr, and the last one only on Zephyr |
 | `tls.h` | `ocre_platform_tls_open()` and others | The encryption of the [remote control](../using/RemoteControl.md). `src/platform/posix/tls.c` uses OpenSSL, and `src/platform/common/tls_mbedtls.c` uses Mbed TLS. For a system without encryption, there is `src/platform/common/tls_none.c` |
 | `ecdsa.h` | `ocre_platform_ecdsa_check_key()`, `ocre_platform_ecdsa_hash()`, `ocre_platform_ecdsa_verify()` | The [signatures of the images](../using/SignedImages.md). Each platform has its own `ecdsa.c`: Linux uses OpenSSL, NuttX uses Mbed TLS 3, and Zephyr uses the PSA functions of Mbed TLS 4. A build without `CONFIG_OCRE_SIGNATURE_P384` and `CONFIG_OCRE_SIGNATURE_P521` does not need them |
-| `terminal.h` | `ocre_platform_terminal_open()`, `ocre_platform_terminal_close()`, `ocre_platform_is_terminal()`, `ocre_platform_read_available()` | The terminal of the user, while they are attached to a container: it gives every key at once, and is restored at the end. Each platform has its own header, as for `event.h` |
+| `terminal.h` | `ocre_platform_terminal_open()`, `ocre_platform_terminal_close()`, `ocre_platform_is_terminal()`, `ocre_platform_read_available()`, `ocre_platform_terminal_read()`, `ocre_platform_signals_hold()`, `ocre_platform_signals_release()` | The terminal of the user, while they are attached to a container: it gives every key at once, and is restored at the end, also if a signal ends the program. Each platform has its own header, as for `event.h` |
 | `local.h` | `ocre_platform_local_listen()`, `ocre_platform_local_connect()`, `ocre_platform_wait()` and others | The connection between the client and the [server](ControlProtocol.md), and the files that the client sends along. It is a local socket on Linux and NuttX. On Zephyr, it is an object in memory, because a socket cannot carry files there |
+| `getopt.h` | `ocre_platform_getopt_get()` | What `getopt()` has found, for the shell. On Zephyr, each thread has its own values. Each platform has its own header, as for `event.h` |
+| `fork.h`, `process_name.h`, `local_address.h` | `ocre_platform_at_fork()`, `ocre_platform_set_process_name()` and others | Only for systems with several processes, which is Linux |
 | `peer.h` | `ocre_platform_check_peer()`, `ocre_platform_explain_access()` | Tells if the client can trust who listens. On a system without users, there is nothing to check |
 | `event.h` | `ocre_platform_event_create()`, `ocre_platform_event_raise()`, `ocre_platform_event_drain()` | A file descriptor that wakes up a thread in `poll()`, for the [core of the virtual files](VirtualFiles.md). This header is not in the same directory: each platform has its own, such as `src/platform/zephyr/include/ocre/platform/event.h` |
 | `threads.h` | `ocre_platform_wait_container_threads()`, `ocre_platform_lower_priority()`, `ocre_platform_set_priority()` | The first one waits until the threads that the containers created have ended in the system, before the runtime engine is destroyed. Only Zephyr needs it. The others give the thread of a container a lower priority than the one of whoever controls it, while its program runs. On Linux, they do nothing. Each platform has its own header, as for `event.h` |
@@ -202,7 +203,7 @@ The runtime engine stops a container that is blocked with the signal `SIGUSR1`. 
 
 For the options of an application, check [Configuration for Zephyr](../building/application/ZephyrConfiguration.md).
 
-**Container loading.** Zephyr does not support `mmap(2)`, and file streams were broken in Zephyr 4.3.0. This was not checked again in newer versions.
+**Container loading.** Zephyr does not support `mmap(2)` for files, so the program is read into the memory.
 
 **User memory.** If `CONFIG_SHARED_MULTI_HEAP` is enabled, the functions are `shared_multi_heap_aligned_alloc()` with `SMH_REG_ATTR_EXTERNAL`, and `shared_multi_heap_free()`. In this case, `ocre_platform_realloc()` is `shared_multi_heap_realloc()`. Check the [Shared Multi Heap](https://docs.zephyrproject.org/latest/kernel/memory_management/shared_multi_heap.html) documentation of Zephyr, or [Adding a Zephyr board](../building/boards/AddZephyrBoard.md).
 

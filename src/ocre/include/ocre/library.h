@@ -16,8 +16,10 @@ struct ocre_error;
 /**
  * @brief Initialize the Ocre Library and register runtime engines
  *
- * This function initializes the Ocre Library and register optional additional runtime engines. It must be called
- * before any other function of the Ocre Library. It can be called again after ocre_deinitialize().
+ * This function initializes the Ocre Library, and registers the additional runtime engines that you give. It must be
+ * called before any other function of the Ocre Library. It can be called again after ocre_deinitialize().
+ *
+ * In a client of the daemon, this does nothing, because the runtime engines are in the daemon.
  *
  * @param vtable A pointer to a NULL-terminated Array of runtime engine vtables to register. Can be NULL. Each vtable
  * must stay valid until ocre_deinitialize() returns. The array itself is only used during this call.
@@ -37,6 +39,8 @@ int ocre_initialize(const struct ocre_runtime_vtable *const vtable[]);
  * With CONFIG_OCRE_KEEP_CONTAINERS, this loads the containers that were in the working directory the last time. If one
  * of them cannot be used, for example because this version does not have its runtime engine, its status is ERROR, and
  * it can only be removed. Check ocre_context_start_at_boot() to start them.
+ *
+ * In a client of the daemon, this connects to the daemon, and the working directory is the one of the daemon.
  *
  * @param workdir The working directory for the new context, or NULL for the default one. It can be relative to the
  * current directory. Then the paths that a runtime engine gets are relative too.
@@ -59,6 +63,8 @@ struct ocre_context *ocre_create_context(const char *workdir, struct ocre_error 
  * If a container is still running 5 seconds after it was killed, this fails. Then the context can still be used. It has
  * the same containers, except for the ones with auto_remove that have ended, but none of the others runs anymore. Check
  * ocre_context_stop_containers().
+ *
+ * In a client of the daemon, this only closes the connection. The containers go on.
  *
  * @param context A pointer to the Ocre Context to destroy.
  *

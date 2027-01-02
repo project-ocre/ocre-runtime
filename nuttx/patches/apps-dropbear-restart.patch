@@ -6,7 +6,7 @@ their values, because a program of NuttX is not a new process each time.
 If it was killed during a session, the old session also stayed, and the end of
 the next session freed the host key.
 
-It is not proposed upstream yet.
+https://github.com/apache/nuttx-apps/pull/4518
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 

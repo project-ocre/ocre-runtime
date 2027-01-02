@@ -33,7 +33,7 @@ struct ocre_runtime_create_args {
 	 */
 	const char *container_id;
 
-	/** @brief Path to the image file
+	/** @brief Path of the file with the program, which is a layer of the image
 	 *
 	 * It is relative if the working directory of the context is relative, as the default one on Linux is. It is
 	 * only valid until create() returns.
@@ -141,12 +141,11 @@ struct ocre_runtime_create_args {
  *
  * This is the interface between the ocre container and the runtime engine.
  *
- * These functions are guaranteed to be operated according to the Ocre Container lifecycle
- * specification.
+ * The functions create(), destroy(), thread_execute() and kill() are required, and Ocre does not check if they are
+ * there. The others can be NULL. Without stop(), pause() or unpause(), the function of the API with this name fails.
  *
- * Please refer to docs/building/application/CustomRuntime.md for more details, and for a small example.
- *
- * Refer to the wamr engine implementation for an example of how to implement this interface.
+ * docs/building/application/CustomRuntime.md has the order in which Ocre calls them, and a small example. The built-in
+ * runtime engine, in src/runtime/wamr-wasip1/wamr.c, is a complete one.
  */
 struct ocre_runtime_vtable {
 	/**
@@ -236,8 +235,8 @@ struct ocre_runtime_vtable {
 	 * @param runtime_context Pointer to the runtime context returned by create
 	 * @param stdin_fd File descriptor for the standard input of this execution. It is valid and open until this
 	 * function returns. The next time, it can be another one.
-	 * @param sem Pointer to the semaphore to post to when the instance is ready to
-	 * be killed
+	 * @param sem Pointer to the semaphore to post to when the instance is ready to be killed. Post it exactly once
+	 * each time, also after an error: ocre_container_start() waits for it.
 	 *
 	 * @return exit status of the container
 	 */

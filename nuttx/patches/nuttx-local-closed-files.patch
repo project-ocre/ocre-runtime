@@ -6,7 +6,7 @@ such as Linux deliver both. The files wait in the connection of the receiver,
 but without its peer, recvmsg() looked for them in another connection. So
 ocred refused a request of a client that did not wait for the answer.
 
-There is no pull request for it yet.
+https://github.com/apache/nuttx/pull/24484
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
