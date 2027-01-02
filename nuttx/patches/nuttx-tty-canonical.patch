@@ -1883,7 +1883,7 @@ index 3b979c7d..9d80eeb8 100644
 -- 
 2.98.0
 
-From 2a611f73ddc936651d650bfaee069472c1bccc4e Mon Sep 17 00:00:00 2001
+From 673952e8076035d5988ed672f8dd98ffa57c86de Mon Sep 17 00:00:00 2001
 From: Marco Casaroli <marco.casaroli@gmail.com>
 Date: Sat, 2 Jan 2027 03:14:13 +0100
 Subject: [PATCH 6/6] drivers/serial/pty: add the canonical mode
@@ -1916,11 +1916,11 @@ The mode without ICANON does not change.
 Assisted-by: Claude Code:claude-opus-5-6
 Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
 ---
- drivers/serial/pty.c | 674 ++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 664 insertions(+), 10 deletions(-)
+ drivers/serial/pty.c | 680 ++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 669 insertions(+), 11 deletions(-)
 
 diff --git a/drivers/serial/pty.c b/drivers/serial/pty.c
-index 7b5d626e..3923fd5b 100644
+index 7b5d626e..a833520a 100644
 --- a/drivers/serial/pty.c
 +++ b/drivers/serial/pty.c
 @@ -47,6 +47,7 @@
@@ -2655,7 +2655,20 @@ index 7b5d626e..3923fd5b 100644
                if (nwritten < 0)
                  {
                    ntotal = ntotal ? ntotal : nwritten;
-@@ -894,6 +1493,11 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -854,7 +1453,11 @@ static ssize_t pty_write(FAR struct file *filep,
+               ntotal += nwritten;
+               if (nwritten < nbulk)
+                 {
+-                  continue;
++                  /* The pipe is full with O_NONBLOCK, a signal has ended the
++                   * wait, or the other side is closed.
++                   */
++
++                  break;
+                 }
+             }
+ 
+@@ -894,6 +1497,11 @@ static ssize_t pty_write(FAR struct file *filep,
                break;
              }
  
@@ -2667,7 +2680,7 @@ index 7b5d626e..3923fd5b 100644
            /* Update the count of bytes transferred */
  
            ntotal++;
-@@ -905,7 +1509,7 @@ static ssize_t pty_write(FAR struct file *filep,
+@@ -905,7 +1513,7 @@ static ssize_t pty_write(FAR struct file *filep,
         * will block until all 'len' bytes have been written to the pipe.
         */
  
@@ -2676,7 +2689,7 @@ index 7b5d626e..3923fd5b 100644
      }
  
    /* The master is closed: POSIX wants EIO after a hang-up, not EPIPE */
-@@ -1038,6 +1642,7 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -1038,6 +1646,7 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
        case TCSETS:
          {
            FAR struct termios *termiosp = (FAR struct termios *)arg;
@@ -2684,7 +2697,7 @@ index 7b5d626e..3923fd5b 100644
  
            if (!termiosp)
              {
-@@ -1050,17 +1655,42 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+@@ -1050,17 +1659,42 @@ static int pty_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
             */
  
            uart_termios_setattr(&devpair->pp_slave.pd_termios, termiosp);
@@ -2728,7 +2741,7 @@ index 7b5d626e..3923fd5b 100644
          }
          break;
  
-@@ -1255,6 +1885,7 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1255,6 +1889,7 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
    FAR struct pty_dev_s *dev;
    FAR struct pty_devpair_s *devpair;
    FAR struct pty_poll_s *pollp = NULL;
@@ -2736,7 +2749,7 @@ index 7b5d626e..3923fd5b 100644
    int ret;
    int i;
  
-@@ -1295,6 +1926,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1295,6 +1930,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
          }
      }
  
@@ -2745,7 +2758,7 @@ index 7b5d626e..3923fd5b 100644
    /* POLLIN: Data may be read without blocking.  This is also for POLLHUP,
     * which is reported even if no event is requested.
     */
-@@ -1308,6 +1941,24 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1308,6 +1945,24 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
  
    pollp->src = fds->priv;
  
@@ -2770,7 +2783,7 @@ index 7b5d626e..3923fd5b 100644
    /* POLLOUT: Normal data may be written without blocking. */
  
    if ((fds->events & POLLOUT) != 0)
-@@ -1331,7 +1982,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+@@ -1331,7 +1986,8 @@ static int pty_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
  
    if (setup)
      {
@@ -2780,7 +2793,7 @@ index 7b5d626e..3923fd5b 100644
      }
  
  errout:
-@@ -1422,6 +2074,7 @@ int pty_register2(int minor, bool susv1)
+@@ -1422,6 +2078,7 @@ int pty_register2(int minor, bool susv1)
    /* Initialize semaphores & mutex */
  
    nxsem_init(&devpair->pp_slavesem, 0, 0);
@@ -2788,7 +2801,7 @@ index 7b5d626e..3923fd5b 100644
    nxmutex_init(&devpair->pp_lock);
  
    /* Map CR -> NL from terminal input (master) with ICRNL of the slave, so
-@@ -1439,7 +2092,7 @@ int pty_register2(int minor, bool susv1)
+@@ -1439,7 +2096,7 @@ int pty_register2(int minor, bool susv1)
    devpair->pp_slave.pd_devpair  = devpair;
    uart_termios_init(&devpair->pp_master.pd_termios, 0, OPOST, 0);
    uart_termios_init(&devpair->pp_slave.pd_termios, ICRNL, OPOST | ONLCR,
@@ -2797,7 +2810,7 @@ index 7b5d626e..3923fd5b 100644
  #if defined(CONFIG_TTY_SIGINT) || defined(CONFIG_TTY_SIGTSTP)
    /* Initialize  of the task that will receive SIGINT signals. */
  
-@@ -1499,6 +2152,7 @@ errout_with_master:
+@@ -1499,6 +2156,7 @@ errout_with_master:
  errout_with_devpair:
    nxmutex_destroy(&devpair->pp_lock);
    nxsem_destroy(&devpair->pp_slavesem);
