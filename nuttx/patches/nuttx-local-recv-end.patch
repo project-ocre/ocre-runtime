@@ -5,7 +5,7 @@ EAGAIN and not the end. poll() reports the end at once, so the remote control
 used all the CPU time from the answer of each command until the client closed
 its connection.
 
-There is no pull request for it yet.
+https://github.com/apache/nuttx/pull/24337
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 

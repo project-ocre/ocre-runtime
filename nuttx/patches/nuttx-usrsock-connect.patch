@@ -5,7 +5,7 @@ flag from the creation of the socket was still set. So a program believed that
 it was connected, also if the server never answered. Of the boards of Ocre,
 only the simulator has these sockets, which use the network of the computer.
 
-There is no pull request for it yet.
+https://github.com/apache/nuttx/pull/24316
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 

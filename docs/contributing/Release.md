@@ -21,6 +21,8 @@ The versions follow [Semantic Versioning](https://semver.org/). Look at the sect
 
 ## 2. Prepare it
 
+First release the [Ocre SDK](#the-images-of-the-samples), and sign its images. The documentation and the text of the release of Ocre use them.
+
 Check that no [trusted authority](../building/samples/firmware.md#the-firmware-of-a-release) of the firmware is going to be removed [from the list of Mozilla](https://wiki.mozilla.org/CA/Root_CA_Lifecycles) soon. If there is one, replace it in `src/samples/firmware/certificates.conf`. The firmware on a device keeps the old list until it is updated.
 
 Open a pull request with these changes:
@@ -188,7 +190,7 @@ Do the same for the [images of the samples](#the-images-of-the-samples) and of t
 
 The programs for the tests are in `ghcr.io/project-ocre/testing`, with the same tags.
 
-So release `ocre-sdk` before Ocre. Then this has to work with the new Ocre, on a computer that is not logged in. With `--pull always`, it does not use an image that is already there:
+Release `ocre-sdk` before Ocre. Then this has to work with the new Ocre, on a computer that is not logged in. With `--pull always`, it does not use an image that is already there:
 
 ```sh
 ocre run --rm --pull always ghcr.io/project-ocre/samples/hello-world:0.9

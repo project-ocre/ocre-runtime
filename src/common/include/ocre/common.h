@@ -28,11 +28,11 @@ struct ocre_config {
 extern const struct ocre_config ocre_build_configuration;
 
 /**
- * @brief Check if the name of a container, an image or a volume is valid
+ * @brief Check if the name of a container or a volume is valid
  * @memberof ocre_context
  *
  * A valid name must not be NULL, empty, or start with a dot '.' or a hyphen '-'. It can only contain lowercase letters
- * (a to z), digits, dots, underscores, and hyphens.
+ * (a to z), digits, dots, underscores, and hyphens. The names of images have other rules.
  *
  * @param id A pointer to the name to check
  *

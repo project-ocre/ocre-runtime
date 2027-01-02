@@ -489,7 +489,7 @@ int ocre_context_load_image(struct ocre_context *context, int fd, const char *na
  * @param url Where to download it from, with http or https. On NuttX and Zephyr, https needs
  * CONFIG_OCRE_DOWNLOAD_HTTPS.
  * @param name The name for the image, instead of the one in the file. Can be NULL.
- * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux
+ * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux. Negative for none.
  * @param options Can be NULL
  * @param[out] error Why it failed, or NULL if you do not need it
  *
@@ -508,7 +508,7 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
  * @param context A pointer to the context that will have the image
  * @param name The full name of the image, such as "ghcr.io/user/hello:1.0". Without a registry, it is completed with
  * the default one, if the user has chosen one in the file with the registries
- * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux
+ * @param messages_fd The file descriptor for the progress, if it is a terminal. Only on Linux. Negative for none.
  * @param options Can be NULL
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if the registry does not have
  * it, or does not want to tell
@@ -523,6 +523,8 @@ int ocre_context_pull_image(struct ocre_context *context, const char *name, int 
  * @memberof ocre_context
  *
  * They are saved without encryption in the working directory. Only there together with the OcrePull library.
+ *
+ * In a client of the daemon, this fails if the connection is over a network and has no encryption.
  *
  * @param context A pointer to the context
  * @param registry The registry, as in the name of an image, such as "ghcr.io"
@@ -561,7 +563,8 @@ int ocre_context_save_image(struct ocre_context *context, const char *const *nam
  * @param context A pointer to the context with the image
  * @param name The name of the image, or its digest
  * @param callback Called for each value, with the name of its field. The fields are the ones of ocre image inspect. A
- * field that is a list comes once for each value. Both texts are only valid until it returns.
+ * field that is a list comes once for each value. Both texts are only valid until it returns. Must not be NULL, and
+ * must not use the context.
  * @param arg Passed to the callback
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no such image
  *
@@ -628,7 +631,7 @@ int ocre_context_prune_images(struct ocre_context *context, bool all, bool dry_r
  * @param context A pointer to the context with the images
  * @param name Only this image: its name or its digest. Can be NULL for all of them.
  * @param callback Called for each name of an image, and once for an image without a name, in no particular order. It is
- * only valid until it returns.
+ * only valid until it returns. Must not be NULL, and must not use the context.
  * @param arg Passed to the callback
  * @param[out] error Why it failed, or NULL if you do not need it. OCRE_ERROR_NOT_FOUND if there is no image with this
  * name
@@ -644,7 +647,8 @@ int ocre_context_get_images(struct ocre_context *context, const char *name,
  * @memberof ocre_context
  *
  * @param context A pointer to the context with the volumes
- * @param callback Called for each volume, in no particular order. The name is only valid until it returns.
+ * @param callback Called for each volume, in no particular order. The name is only valid until it returns. Must not be
+ * NULL, and must not use the context.
  * @param arg Passed to the callback
  * @param[out] error Why it failed, or NULL if you do not need it.
  *

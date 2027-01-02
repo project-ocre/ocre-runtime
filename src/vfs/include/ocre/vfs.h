@@ -78,7 +78,8 @@ struct ocre_vfs_options;
  * @param options What mount() got
  * @param name Name of the option
  *
- * @return the value, "" if the option was given without a value, or NULL if it was not given
+ * @return the value, "" if the option was given without a value, or NULL if it was not given. It is only valid until
+ * mount() returns, so copy it if you need it later.
  */
 const char *ocre_vfs_option(const struct ocre_vfs_options *options, const char *name);
 

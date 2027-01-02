@@ -77,8 +77,7 @@
 /**
  * @brief The possible status of a container
  *
- * This enum represents the possible status of a container. The container status are all side-effects from the
- * container's lifecycle.
+ * These are the states in the life of a container.
  *
  * A container that has ended is OCRE_CONTAINER_STATUS_EXITED or OCRE_CONTAINER_STATUS_STOPPED. This does not change
  * until it is started again, and both can be started and removed in the same way. ocre_container_wait() gives the exit
@@ -112,6 +111,9 @@ struct ocre_container;
  *
  * Starts a container in the context. The container must be in the CREATED, EXITED or STOPPED states. Calling this
  * function on a container on other states will result in error.
+ *
+ * If the container is detached, this returns as soon as it runs. Otherwise, it only returns when the container has
+ * ended. Zero then only means that it was started: use ocre_container_start_and_wait() to get the exit status.
  *
  * The runtime engine prepares the container after it is started. If it fails, for example because the host directory of
  * a mount does not exist, this function still succeeds, and the container exits with OCRE_EXIT_CODE_NOT_EXECUTED.
@@ -409,7 +411,10 @@ int ocre_container_attach(struct ocre_container *container, int stdin_fd, int st
  *
  * Use this if ocre_container_start() is not always called from the same terminal. For example, on Zephyr there can be
  * several shells, and on NuttX ocred runs the commands of several terminals. This is only for the next time that the
- * container starts. While the container runs, it fails, because the output belongs to who started it.
+ * container starts. While the container runs, it fails in the Ocre Library, because the output belongs to who started
+ * it. In a client of the daemon, it is then for the next start.
+ *
+ * The file descriptors are not copied. Keep them open until the container has ended.
  *
  * It only changes something where the output of the containers is logged: check ocre_container_logs(). Otherwise, the
  * containers always write to the output of this program.
@@ -458,7 +463,7 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd);
  * @brief Get detached mode
  * @memberof ocre_container
  *
- * Detached containers run on background.
+ * A detached container runs in the background: ocre_container_start() does not wait for its end.
  *
  * @param container A pointer to the container
  *

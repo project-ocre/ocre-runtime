@@ -24,9 +24,6 @@
  * containers. They are created from OCI images, which come from a registry or from a file. The program in an image is a
  * WebAssembly file, and the library includes a runtime engine for it.
  *
- * This is just the auto-generated Doxygen documentation. Please refer to the full documentation and our website for
- * more information and detailed usage guidelines.
- *
  * # Public User API
  *
  * Used to control Ocre Library, manage contexts and containers.

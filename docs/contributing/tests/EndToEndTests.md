@@ -125,11 +125,16 @@ For `native_sim`, the board is `native_sim/native/64`.
 
 ## With the remote control
 
-The simulators can also be tested through the [remote control](../../using/RemoteControl.md). Then the commands are the ones of `ocre` on this computer, and go to the simulator over the network. This needs Linux. Build `ocre` first, as for the [OCI image](#with-the-oci-image), and add `--remote` with its path:
+The simulators can also be tested through the [remote control](../../using/RemoteControl.md). Then the commands are the ones of `ocre` on this computer, and go to the simulator over the network. This needs Linux. Build `ocre` first, in the root of the repository, as for the [OCI image](#with-the-oci-image). Then add `--remote` with its path. For NuttX, from the root of the repository:
 
 ```sh
 tests/system/cli/test_cli.py nuttx sim build/sim-cli --remote build/client/src/programs/daemon/ocre
-ocre-runtime/tests/system/cli/test_cli.py firmware build --remote build/client/src/programs/daemon/ocre
+```
+
+For Zephyr, from the directory of the west workspace:
+
+```sh
+ocre-runtime/tests/system/cli/test_cli.py firmware build --remote ocre-runtime/build/client/src/programs/daemon/ocre
 ```
 
 The test creates a new key each time, and writes it in the console. If the firmware was built with `CONFIG_OCRE_REMOTE_WITHOUT_KEY`, there is no key. For this, add the options to the command that builds it: `build/sim-cli -c FILE` for NuttX, and `-DCONFIG_OCRE_REMOTE_WITHOUT_KEY=y` for Zephyr.

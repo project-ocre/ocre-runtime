@@ -57,7 +57,7 @@ For Zephyr, in the directory of the workspace, and with its Python environment:
 
 ```sh
 export OCRE_TEST_COVERAGE=1
-ocre-runtime/tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre context container input_output shell vfs
+ocre-runtime/tests/system/zephyr/run_suites.sh native_sim/native/64 lib ocre unit context container input_output shell vfs
 ocre-runtime/tests/coverage/report.sh collect zephyr-suites.json build/*
 ocre-runtime/tests/system/cli/build.sh native_sim/native/64
 ocre-runtime/tests/system/cli/test_cli.py firmware build
@@ -68,10 +68,10 @@ A program only writes its data when it ends. So with the coverage, the end-to-en
 
 ## One report
 
-`report.sh report` puts the data of several builds and systems together. The first argument is the directory for the report. The others are the files that the steps before have created. For Linux, this is the one of `make coverage.json`:
+`report.sh report` puts the data of several builds and systems together. The first argument is the directory for the report. The others are the files that the steps before have created. For Linux, this is the one of `make coverage.json`. The ones of Zephyr are in the directory of the workspace. From the root of the repository:
 
 ```sh
-tests/coverage/report.sh report coverage tests/coverage/build/coverage.json nuttx.json zephyr-suites.json zephyr-cli.json
+tests/coverage/report.sh report coverage tests/coverage/build/coverage.json nuttx.json ../zephyr-suites.json ../zephyr-cli.json
 ```
 
 It needs the sources in the same version as the tests.
@@ -81,7 +81,7 @@ It needs the sources in the same version as the tests.
 CI fails if there is a function that no test executes on any of the systems. The last step of the job `Coverage / Report` shows the names of these functions. To check it on your computer, with the same files as for the report:
 
 ```sh
-tests/coverage/report.sh check tests/coverage/build/coverage.json nuttx.json zephyr-suites.json zephyr-cli.json
+tests/coverage/report.sh check tests/coverage/build/coverage.json nuttx.json ../zephyr-suites.json ../zephyr-cli.json
 ```
 
 If a function has several versions with `#ifdef`, for example for NuttX and for Zephyr, each one needs a test.

@@ -44,7 +44,7 @@ A connection is for one request after the other:
 
 1. The client connects and sends a request.
 2. The daemon sends the answer.
-3. The client sends the next request, or closes the connection.
+3. The client sends the next request, or closes the connection. After a request with [`streams=inside`](#streams-inside-the-connection) on the local socket of Linux, the daemon closes it.
 
 Always wait for the complete answer before you send the next request. What comes before that can be lost. To send several requests at the same time, use several connections. Only a request with [`streams=inside`](#streams-inside-the-connection) takes something after it.
 
@@ -52,14 +52,23 @@ You can shut down your side of the connection after the last request. But if you
 
 ### When the daemon closes the connection
 
-There is no limit for how long you keep a connection without a request. But the daemon can close it at any time between two requests: when it ends, or when somebody else needs the [place](#limits). Then it usually closes the one that had no request for the longest time. If you need more than a second to read an answer, it can also be yours. You still get all of an answer that you have not read yet when the daemon closes the connection, but then maybe only the end of the connection. On Linux, it can also be a new connection whose first request is on the way. Before that, the daemon sends an answer that nobody has asked for:
+There is no limit for how long you keep a connection without a request. But the daemon can close it at any time between two requests: when it ends, or when somebody else needs the [place](#limits). Then it usually closes the one that had no request for the longest time.
+
+- If you need more than a second to read an answer, it can also be yours. You still get all of this answer, but then maybe only the end of the connection.
+- On Linux, it can also be a new connection whose first request is on the way.
+
+Before the daemon closes the connection, it sends an answer that nobody has asked for:
 
 ```text
 ocre 1 error closing
 
 ```
 
-If you get this, the daemon did not read your last request, also if you have already sent it. So connect again, and send it again. If this happens several times in a row, stop: `ocre` tries it 5 times. With [`streams=inside`](#streams-inside-the-connection), this can also be the second answer, if the daemon ends. Then only send the request again if you still have the whole input. If the connection ends without this answer, do not send the request again by yourself, because the daemon could have done it.
+If you get this, the daemon did not read your last request, also if you have already sent it. So connect again, and send it again.
+
+- If this happens several times in a row, stop: `ocre` tries it 5 times.
+- With [`streams=inside`](#streams-inside-the-connection), this can also be the second answer, if the daemon ends. Then only send the request again if you still have the whole input.
+- If the connection ends without this answer, do not send the request again by yourself, because the daemon could have done it.
 
 The daemon also closes the connection after an answer with the error `malformed`, `version`, `unknown_request`, `unknown_field`, `too_large` or `busy`, because it did not read everything that you have sent. In TCP connections, it first gives you half a second to do it.
 
@@ -220,7 +229,7 @@ A client that cannot send file descriptors, for example because the connection i
 2. The daemon answers `ok`. This `ok` only means that the request is accepted. An error is already the answer, and nothing follows it.
 3. Both sides send blocks.
 4. The daemon sends the answer to the request, which has the same format as always. After it, the daemon sends no blocks.
-5. The client can send the next request. If the daemon still gets blocks for the last one before it, it ignores them. But finish the block that you have begun.
+5. In a TCP connection, the client can send the next request. If the daemon still gets blocks for the last one before it, it ignores them. But finish the block that you have begun. On the local socket of Linux, the daemon closes the connection after the answer, [with `error closing`](#when-the-daemon-closes-the-connection). So connect again for the next request.
 
 A block is a line that ends with a line feed. After `data`, the bytes follow, without anything at their end. `STREAM` is 0 for the standard input, 1 for the output, and 2 for the error.
 
@@ -258,6 +267,8 @@ client  more 1 16384
         end 0
 daemon  data 1 11
         Got: hello
+        end 1
+        end 2
         ocre 1 ok
         exit_code=0
 
@@ -412,4 +423,4 @@ On Zephyr, the `ocre` command sends the same messages to the server in the [firm
 
 On Linux, the daemon and the [daemonless](../using/modes/daemonless.md) program use the same messages to talk to the supervisor of a container. It only knows its own container, and the requests for a container that is running. There, the files of `attach` are pipes, and the answer comes at once, with `input=1` if the container takes the input. This socket is internal, and can change.
 
-The code is in `src/ipc`: `protocol.h` has the messages and `transport.h` has the socket.
+The code is in `src/ipc`: `protocol.h` has the messages, `channel.h` sends and receives them, and `transport.h` has the local socket. For the remote control, there are `tcp.h`, `remote.h`, `address.h` and `key.h`.

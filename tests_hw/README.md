@@ -16,20 +16,11 @@ work with more boards, and also with NuttX.
 
 ## Overview
 
-In the Ocre testing framework, the execution is comprised of test groups, test suites, and test cases.
-
-Test groups represent a group of test suites which have the same environmental prerequisites, and require a
-common setup and teardown process, e.g. the Flash Validation test group requires that the DUT board has been
-flashed with Ocre. Test groups will block each other on failure, meaning that if a test group
-fails, all subsequent test groups will be skipped.
-
-Test suites act as a way to logically split up test cases. For instance, in a test group for container workloads,
-Test suite A might contain testcases for single container workloads, and test suite B might contain testcases for
-multi-container workloads. Test suites are non blocking on one another on failure.
-
-Test cases are the individual tests, and are literally a python or bash script (or any other language) which runs
-some arbitrary code according to the test plan, and then exits / returns an exit code of 0 on success and 1 on
-failure.
+- A **test group** has test suites that need the same firmware on the board. If a group fails, the next ones do not run.
+- A **test suite** has test cases that belong together, such as the ones for a single container. If a suite fails, the
+  next ones still run.
+- A **test case** is a program, usually a script for Python or the shell. It ends with 0 if it has passed, and with 1 if
+  not.
 
 ## The test groups
 

@@ -9,7 +9,7 @@ With ONLCR, each NL gets a CR before it. If there is place for only one byte,
 the next try must not write the CR again, and if the other side is closed, the
 error has to be EIO.
 
-There is no pull request for it yet.
+https://github.com/apache/nuttx/pull/24483
 
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
