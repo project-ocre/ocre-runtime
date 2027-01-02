@@ -28,7 +28,11 @@ static inline void remove_image(struct ocre_context *context, const char *name)
 	struct ocre_error error;
 	const int rc = ocre_context_remove_image(context, name, &error);
 
-	TEST_ASSERT_EQUAL_INT_MESSAGE(0, rc, error.text);
+	/* After a test that failed or was ignored, each assertion ends the cleanup, even if it is fulfilled */
+
+	if (rc) {
+		TEST_FAIL_MESSAGE(error.text);
+	}
 }
 
 /* The header of a file in a tar file. The checksum counts as eight spaces. */

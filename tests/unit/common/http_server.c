@@ -258,15 +258,21 @@ void http_server_stop(void)
 		return;
 	}
 
-	running = false;
-
 	/* Not every system ends accept() after a shutdown(), so this is the last client */
 
 	__atomic_store_n(&stopping, true, __ATOMIC_SEQ_CST);
 
 	const int last = connect_last_client();
 
-	check(last >= 0, "connect");
+	/* The server still runs, and needs its socket. So the next call can try again. After a test that failed or was
+	 * ignored, each assertion ends the cleanup, even if it is fulfilled.
+	 */
+
+	if (last < 0) {
+		TEST_FAIL_MESSAGE("connect");
+	}
+
+	running = false;
 	pthread_join(thread, NULL);
 	close(last);
 	close(last_connection);

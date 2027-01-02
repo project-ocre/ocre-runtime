@@ -138,6 +138,21 @@ class List(unittest.TestCase):
                    "#if 0\n\tRUN_TEST(test_a);\n#endif\n")
         self.check("this test does not run everywhere", options=("CASE_ONE",))
 
+    def test_other_forms_of_a_condition(self):
+        for text in ("#if defined(CASE_ONE) || \\\n\tdefined(__NuttX__)\n\tRUN_TEST(test_a);\n#endif\n",
+                     "#ifdef __NuttX__\n\n\tRUN_TEST (test_a);\n#endif\n",
+                     "#ifdef __NuttX__ /* Two\n\tlines */\n\tRUN_TEST(test_a);\n#endif\n"):
+            with self.subTest(text):
+                self.write("tests/unit/ocre/one.c", MAIN % text)
+                self.check("one.c:6: this test does not run everywhere",
+                           options=("CASE_ONE",))
+        for text in ("#ifdef CASE_ONE /* The same everywhere */\n\tRUN_TEST(test_a);\n#endif\n",
+                     "#ifdef __NuttX__\n\t/* RUN_TEST(test_a); */\n\t// RUN_TEST(test_a);\n#endif\n",
+                     '\tputs("/*");\n#ifdef CASE_ONE\n\tRUN_TEST(test_a);\n#endif\n\tputs("*/");\n'):
+            with self.subTest(text):
+                self.write("tests/unit/ocre/one.c", MAIN % text)
+                self.check(options=("CASE_ONE",))
+
     def test_early_end(self):
         """The cases after it do not run"""
         text = "#ifdef __ZEPHYR__\n\treturn UNITY_END();\n#endif\n\tRUN_TEST(test_a);\n"
@@ -228,7 +243,7 @@ class Builds(unittest.TestCase):
 
     def test_makefile(self):
         makefile = boards.make_makefile(self.TESTS)
-        for text in ("unit/one/2-b.o: $(OCRE)/src/b.c", "unit/one.o: unit/one/0-one.o unit/one/1-a.o unit/one/2-b.o",
+        for text in ("unit/one/2-b.o: $(OCRE)/src/b.c generated/unit_tests.mk", "unit/one.o: unit/one/0-one.o unit/one/1-a.o unit/one/2-b.o",
                      "'-DTEXT=\"a b\"'", "--redefine-sym=main=one_main", "--keep-global-symbol=one_wrap_write",
                      "--redefine-sym=__real_write=__real___wrap_write"):
             self.assertIn(text, makefile)

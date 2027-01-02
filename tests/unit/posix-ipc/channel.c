@@ -50,26 +50,35 @@ void setUp(void)
 {
 	int sockets[2];
 
-	ignore_sigpipe();
-	make_connection(sockets);
-	never_wait(sockets);
-	peer = sockets[1];
-	channel = malloc(sizeof(*channel));
-	TEST_ASSERT_NOT_NULL(channel);
-	ocre_ipc_channel_open(channel, sockets[0], NULL, MESSAGE_MAX);
+	peer = -1;
 	memset(files, -1, sizeof(files));
 	memset(ends, -1, sizeof(ends));
+	channel = malloc(sizeof(*channel));
+	TEST_ASSERT_NOT_NULL(channel);
+	ocre_ipc_channel_open(channel, -1, NULL, MESSAGE_MAX);
+	ignore_sigpipe();
+	make_connection(sockets);
+	channel->socket = sockets[0];
+	peer = sockets[1];
+	never_wait(sockets);
 }
 
 void tearDown(void)
 {
 	fail_alloc_stop();
 
+	/* setUp() had no memory for it */
+
+	if (!channel) {
+		return;
+	}
+
 	const bool own = !channel->is_client;
 
 	ocre_ipc_channel_close(channel);
 	close_fd(&channel->socket);
 	free(channel);
+	channel = NULL;
 	close_fd(&peer);
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {

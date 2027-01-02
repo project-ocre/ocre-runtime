@@ -519,11 +519,15 @@ void test_ocre_container_restart_policy(void)
 /* Get what the container wrote to one of its streams */
 static void get_logs(struct ocre_container *container, bool follow, int stream, char *output, size_t size)
 {
-	char paths[2][64];
+	char paths[2][256];
 	int fds[2];
 
 	for (int i = 0; i < 2; i++) {
-		snprintf(paths[i], sizeof(paths[i]), "%s/logs%d", ocre_context_get_working_directory(context), i + 1);
+		/* Without the end of their names, the two would be the same file */
+
+		TEST_ASSERT_LESS_THAN_INT(sizeof(paths[i]),
+					  snprintf(paths[i], sizeof(paths[i]), "%s/logs%d",
+						   ocre_context_get_working_directory(context), i + 1));
 		fds[i] = open(paths[i], O_RDWR | O_CREAT | O_TRUNC, 0600);
 		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fds[i]);
 	}
