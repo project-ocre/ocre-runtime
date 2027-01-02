@@ -10,18 +10,33 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 #include <openssl/ssl.h>
+#endif
 
 #include <unity.h>
 
 #include <ocre/ipc/channel.h>
 #include <ocre/platform/random.h>
 #include <ocre/platform/tls.h>
+
+#include "make_pipe.h"
+#include "skipped.h"
+
+/* More than the connection can hold */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define LARGE	       20000
+/* There, only the server tells the reason. The client is only a part of this test. */
+#define REFUSED_CLIENT OCRE_PLATFORM_TLS_FAILED
+#else
+#define LARGE	       200000
+#define REFUSED_CLIENT OCRE_PLATFORM_TLS_REFUSED
+#endif
 
 /* Both ends of an encrypted connection, in this thread */
 static int sockets[2];
@@ -49,10 +64,19 @@ static int find_key(void *arg, const char *name, struct ocre_platform_tls_key *k
 	return 0;
 }
 
+static void close_client_socket(void)
+{
+	if (sockets[0] >= 0) {
+		close(sockets[0]);
+		sockets[0] = -1;
+	}
+}
+
 void setUp(void)
 {
-	signal(SIGPIPE, SIG_IGN);
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets));
+	ignore_sigpipe();
+	make_connection(sockets);
+	never_wait(sockets);
 
 	/* Each run has another one, so there is no key in the repository */
 
@@ -68,7 +92,7 @@ void tearDown(void)
 {
 	ocre_platform_tls_close(client);
 	ocre_platform_tls_close(server);
-	close(sockets[0]);
+	close_client_socket();
 	close(sockets[1]);
 }
 
@@ -96,7 +120,7 @@ static void check_handshake(enum ocre_platform_tls_status expected_client,
 	enum ocre_platform_tls_status client_status = OCRE_PLATFORM_TLS_WANT_WRITE;
 	enum ocre_platform_tls_status server_status = OCRE_PLATFORM_TLS_WANT_READ;
 
-	for (int i = 0; i < 10 && (is_waiting(client_status) || is_waiting(server_status)); i++) {
+	for (int i = 0; i < 100 && (is_waiting(client_status) || is_waiting(server_status)); i++) {
 		client_status = is_waiting(client_status) ? ocre_platform_tls_handshake(client) : client_status;
 		server_status = is_waiting(server_status) ? ocre_platform_tls_handshake(server) : server_status;
 	}
@@ -151,8 +175,11 @@ static void test_encrypted(void)
 	const ssize_t n = recv(sockets[1], data, sizeof(data), 0);
 
 	TEST_ASSERT_GREATER_THAN_INT(14, n);
-	TEST_ASSERT_NULL(memmem(data, n, "TOKEN", 5));
-	TEST_ASSERT_NULL(memmem(data, n, "password", 8));
+
+	for (ssize_t i = 0; i <= n - 5; i++) {
+		TEST_ASSERT_NOT_EQUAL_INT(0, memcmp(data + i, "TOKEN", 5));
+		TEST_ASSERT_NOT_EQUAL_INT(0, memcmp(data + i, "passw", 5));
+	}
 }
 
 static void test_wrong_key(void)
@@ -160,7 +187,7 @@ static void test_wrong_key(void)
 	client_key.key[31] ^= 1;
 	open_client();
 	open_server();
-	check_handshake(OCRE_PLATFORM_TLS_REFUSED, OCRE_PLATFORM_TLS_REFUSED);
+	check_handshake(REFUSED_CLIENT, OCRE_PLATFORM_TLS_REFUSED);
 }
 
 /* This looks the same as a wrong key */
@@ -169,7 +196,7 @@ static void test_unknown_name(void)
 	strcpy(client_key.name, "other");
 	open_client();
 	open_server();
-	check_handshake(OCRE_PLATFORM_TLS_REFUSED, OCRE_PLATFORM_TLS_REFUSED);
+	check_handshake(REFUSED_CLIENT, OCRE_PLATFORM_TLS_REFUSED);
 	TEST_ASSERT_EQUAL_STRING("other", asked_name);
 }
 
@@ -180,6 +207,7 @@ static void test_client_without_tls(void)
 	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_TLS_NO_TLS, ocre_platform_tls_handshake(server));
 }
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 static void test_server_without_tls(void)
 {
 	open_client();
@@ -187,6 +215,9 @@ static void test_server_without_tls(void)
 	TEST_ASSERT_EQUAL_INT(23, send(sockets[1], "ocre 1 error malformed\n", 23, 0));
 	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_TLS_NO_TLS, ocre_platform_tls_handshake(client));
 }
+#else
+SKIPPED_TEST(test_server_without_tls, "The firmware is never a client, so its code does not look for this answer")
+#endif
 
 static void test_other_side_gone(void)
 {
@@ -198,7 +229,7 @@ static void test_other_side_gone(void)
 
 	/* As after a crash: without a goodbye */
 
-	shutdown(sockets[0], SHUT_RDWR);
+	close_client_socket();
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_tls_receive(server, &byte, 1));
 
 	/* What it still sends can go nowhere */
@@ -212,10 +243,11 @@ static void test_gone_in_handshake(void)
 {
 	open_server();
 	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_TLS_WANT_READ, ocre_platform_tls_handshake(server));
-	shutdown(sockets[0], SHUT_RDWR);
+	close_client_socket();
 	TEST_ASSERT_EQUAL_INT(OCRE_PLATFORM_TLS_FAILED, ocre_platform_tls_handshake(server));
 }
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 /* Another client, with settings that ours never uses */
 static void check_other_client(int version)
 {
@@ -248,56 +280,65 @@ static void test_without_a_key(void)
 {
 	check_other_client(TLS1_3_VERSION);
 }
+#else
+SKIPPED_TEST(test_old_version, "The other client is the one of OpenSSL. The end-to-end test test_other_clients has it.")
+SKIPPED_TEST(test_without_a_key,
+	     "The other client is the one of OpenSSL. The end-to-end test test_other_clients has it.")
+#endif
 
 /* A lot of data, in both directions at once, through channels. So the sockets are full from time to time. */
 static void test_channels(void)
 {
-	static struct ocre_ipc_channel a, b;
-	static char expected[200000];
+	struct ocre_ipc_channel *a = malloc(sizeof(*a)), *b = malloc(sizeof(*b));
+	char *expected = malloc(LARGE);
 	size_t sent = 0;
 	size_t received = 0;
 
+	TEST_ASSERT_TRUE(a && b && expected);
 	open_client();
 	open_server();
 
 	const int size = 4096;
 
 	setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
-	ocre_ipc_channel_open(&a, sockets[0], client, 1000000);
-	ocre_ipc_channel_open(&b, sockets[1], server, 1000000);
+	ocre_ipc_channel_open(a, sockets[0], client, 1000000);
+	ocre_ipc_channel_open(b, sockets[1], server, 1000000);
 	client = NULL;
 	server = NULL;
-	memset(expected, 'x', sizeof(expected));
+	memset(expected, 'x', LARGE);
 	memcpy(expected, "ocre 1 ok\nid=", 13);
-	memcpy(expected + sizeof(expected) - 2, "\n\n", 2);
+	memcpy(expected + LARGE - 2, "\n\n", 2);
 
-	for (int i = 0; i < 100000 && !b.has_message; i++) {
+	for (int i = 0; i < 100000 && !b->has_message; i++) {
 		struct pollfd pfds[OCRE_IPC_CHANNEL_PFDS];
 
-		if (a.tls_status == OCRE_PLATFORM_TLS_READY) {
-			sent += ocre_ipc_channel_send(&a, expected + sent, sizeof(expected) - sent);
+		if (a->tls_status == OCRE_PLATFORM_TLS_READY) {
+			sent += ocre_ipc_channel_send(a, expected + sent, LARGE - sent);
 		}
 
-		ocre_ipc_channel_get_events(&a, pfds);
+		ocre_ipc_channel_get_events(a, pfds);
 		poll(pfds, OCRE_IPC_CHANNEL_PFDS, 0);
-		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_handle(&a, pfds));
+		TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_handle(a, pfds));
 
 		/* The other one is slower */
 
 		if (i % 3 == 0) {
-			ocre_ipc_channel_get_events(&b, pfds);
+			ocre_ipc_channel_get_events(b, pfds);
 			poll(pfds, OCRE_IPC_CHANNEL_PFDS, 0);
-			TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_handle(&b, pfds));
+			TEST_ASSERT_EQUAL_INT(0, ocre_ipc_channel_handle(b, pfds));
 		}
 	}
 
-	received = b.message_len;
-	TEST_ASSERT_TRUE(b.has_message);
-	TEST_ASSERT_EQUAL_INT(sizeof(expected), received);
-	TEST_ASSERT_EQUAL_MEMORY(expected, b.message, received);
-	ocre_ipc_channel_shutdown(&a);
-	ocre_ipc_channel_close(&a);
-	ocre_ipc_channel_close(&b);
+	received = b->message_len;
+	TEST_ASSERT_TRUE(b->has_message);
+	TEST_ASSERT_EQUAL_INT(LARGE, received);
+	TEST_ASSERT_EQUAL_MEMORY(expected, b->message, received);
+	ocre_ipc_channel_shutdown(a);
+	ocre_ipc_channel_close(a);
+	ocre_ipc_channel_close(b);
+	free(expected);
+	free(b);
+	free(a);
 }
 
 int main(void)

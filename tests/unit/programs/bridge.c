@@ -12,7 +12,6 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,8 +24,26 @@
 #include <ocre/platform/local.h>
 #include <ocre/platform/tls.h>
 
+#include "make_pipe.h"
 #include "../../../src/programs/common/bridge.h"
 #include "../common/fail_alloc.h"
+
+/* How much the other end can send at the start, as it is in the messages */
+#define TEXT_OF(number)	    #number
+#define TEXT_OF_VALUE(name) TEXT_OF(name)
+#define WINDOW_TEXT	    TEXT_OF_VALUE(OCRE_IPC_STREAM_WINDOW)
+
+/* The boards only have it if their firmware enables it */
+#if !defined(OCRE_TEST_BOARD_DIRECTORY) || defined(CONFIG_NET_IPv6) || defined(CONFIG_NET_IPV6)
+#define HAS_IPV6
+#endif
+
+/* The size of an answer */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define LARGE 20000
+#else
+#define LARGE 300000
+#endif
 
 /* The test is the client, the server, and the clock */
 static struct ocre_bridge *bridge;
@@ -54,7 +71,7 @@ int __real_getpeername(int s, struct sockaddr *address, socklen_t *len);
 
 int __wrap_getpeername(int s, struct sockaddr *address, socklen_t *len)
 {
-	struct sockaddr_storage storage = {.ss_family = AF_MAX};
+	struct sockaddr_storage storage = {.ss_family = 99};
 
 	if (!peer) {
 		return __real_getpeername(s, address, len);
@@ -82,7 +99,15 @@ static void close_fd(int *fd)
 
 static void send_to(int fd, const char *text)
 {
-	TEST_ASSERT_EQUAL_INT(strlen(text), write(fd, text, strlen(text)));
+	/* On Zephyr, one call does not always write all of it */
+
+	for (size_t len = strlen(text); len;) {
+		const ssize_t n = write(fd, text, len);
+
+		TEST_ASSERT_GREATER_THAN_INT(0, n);
+		text += n;
+		len -= n;
+	}
 }
 
 /* What the server answers before it gets a request. NULL if it waits for one. */
@@ -98,7 +123,9 @@ static int connect_server(void *arg)
 		return -1;
 	}
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+	fail_alloc_pause(true);
+	make_connection(ends);
+	fail_alloc_pause(false);
 	server = ends[0];
 
 	if (busy_answer) {
@@ -122,7 +149,11 @@ static int open_pipe(void *arg, int ends[2], bool terminal)
 	pipes_before_failure--;
 	terminals[pipe_count++] = terminal;
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	return ocre_platform_local_pipe(ends, 256); /* As in remote.c */
+#else
 	return pipe2(ends, O_CLOEXEC);
+#endif
 }
 
 static bool has_key;
@@ -138,7 +169,7 @@ static struct ocre_bridge_ops ops = {.connect = connect_server, .open_pipe = ope
 
 void setUp(void)
 {
-	signal(SIGPIPE, SIG_IGN);
+	ignore_sigpipe();
 	bridge = NULL;
 	client = -1;
 	server = -1;
@@ -175,7 +206,7 @@ static void connect_client(const struct ocre_ipc_message *received)
 {
 	int ends[2];
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
+	make_connection(ends);
 	client = ends[0];
 	bridge = ocre_bridge_create(&ops, ends[1], NULL, received, now);
 	TEST_ASSERT_NOT_NULL(bridge);
@@ -208,11 +239,19 @@ static bool run(void)
 
 static void assert_received(int fd, const char *expected)
 {
-	char text[4096];
+	ssize_t n = 0;
+	size_t len = 0;
+	char text[1024];
 	struct pollfd pfd = {.fd = fd, .events = POLLIN};
-	ssize_t n = poll(&pfd, 1, 0) > 0 ? read(fd, text, sizeof(text) - 1) : 0;
 
-	text[n > 0 ? n : 0] = '\0';
+	/* One call does not always read all of it */
+
+	do {
+		len += n;
+		n = poll(&pfd, 1, 0) > 0 ? read(fd, text + len, sizeof(text) - 1 - len) : 0;
+	} while (n > 0);
+
+	text[len] = '\0';
 	TEST_ASSERT_EQUAL_STRING(expected, text);
 }
 
@@ -223,6 +262,20 @@ static void assert_closed(int fd)
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(1, poll(&pfd, 1, 0), "It is still open");
 	TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(0, read(fd, &byte, 1), "There is something to read");
+}
+
+/* The bridge has closed its end, and the client still has some time to read everything and to close the connection */
+static void assert_half_closed(int fd)
+{
+#ifdef __ZEPHYR__
+	/* There, shutdown() does not end a connection, so the client sees the end when its time is over */
+
+	struct pollfd pfd = {.fd = fd, .events = POLLIN};
+
+	TEST_ASSERT_EQUAL_INT(0, poll(&pfd, 1, 0));
+#else
+	assert_closed(fd);
+#endif
 }
 
 /* What the server gets from any local client */
@@ -266,7 +319,7 @@ static void assert_finished(void)
 	assert_received(client, "");
 	now += 500;
 	TEST_ASSERT_TRUE(run());
-	assert_closed(client);
+	assert_half_closed(client);
 }
 
 /* The server ends its work as for any client: it closes its files, and then answers */
@@ -327,10 +380,10 @@ static void test_without_streams(void)
 
 	/* The answer can come in parts, and be long */
 
-	char *large = malloc(300001);
+	char *large = malloc(LARGE);
 
-	memset(large, 'x', 300000);
-	large[300000] = '\0';
+	TEST_ASSERT_NOT_NULL(large);
+	memset(large, 'x', LARGE);
 	send_to(server, "ocre 1 ok\nid=");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "ocre 1 ok\nid=");
@@ -339,9 +392,9 @@ static void test_without_streams(void)
 	size_t written = 0;
 	size_t received = 0;
 
-	while (received < 300000) {
+	while (received < LARGE) {
 		char data[5000];
-		ssize_t n = written < 300000 ? write(server, large + written, 300000 - written) : 0;
+		ssize_t n = written < LARGE ? write(server, large + written, LARGE - written) : 0;
 
 		written += n > 0 ? n : 0;
 		TEST_ASSERT_TRUE(run());
@@ -377,7 +430,7 @@ static void test_streams(void)
 	TEST_ASSERT_FALSE(terminals[0]);
 	TEST_ASSERT_FALSE(terminals[1]);
 	TEST_ASSERT_TRUE(terminals[2]);
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 
 	send_to(client, "more 1 5\nmore 2 100\ndata 0 5\ninput");
 	TEST_ASSERT_TRUE(run());
@@ -417,7 +470,7 @@ static void test_input_after_the_end(void)
 		TEST_ASSERT_TRUE(run());
 		ocre_ipc_clear(&request);
 		receive_request("ocre 1 start\nid=web\n\n");
-		assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+		assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 		send_to(client, "more 1 100\nmore 2 100\ndata 0 9\ninput");
 		TEST_ASSERT_TRUE(run());
 		assert_received(files[0], "input");
@@ -492,11 +545,12 @@ static void test_end(void)
 	TEST_ASSERT_TRUE(run());
 	TEST_ASSERT_EQUAL_INT(-1, server);
 	assert_received(client, closing);
-	assert_closed(client);
+	assert_half_closed(client);
 	now += 299;
 	TEST_ASSERT_TRUE(run());
 	now++;
 	TEST_ASSERT_FALSE(run());
+	assert_closed(client);
 	tearDown();
 	setUp();
 
@@ -506,7 +560,7 @@ static void test_end(void)
 	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 9\nmore 2 9\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 start\nid=web\n\n");
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 	TEST_ASSERT_TRUE(ocre_bridge_end(bridge, now));
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "");
@@ -515,7 +569,7 @@ static void test_end(void)
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "data 1 3\noutend 0\nend 2\nend 1\nocre 1 ok\nexit_code=0\n\n"
 				"ocre 1 error closing\n\n");
-	assert_closed(client);
+	assert_half_closed(client);
 	close_fd(&client);
 	TEST_ASSERT_FALSE(run());
 	tearDown();
@@ -531,7 +585,7 @@ static void test_end(void)
 		send_to(client, i ? "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 9\nmore 2 9\n" : "ocre 1 info\n\n");
 		TEST_ASSERT_TRUE(run());
 		receive_request(i ? "ocre 1 start\nid=web\n\n" : "ocre 1 info\n\n");
-		assert_received(client, i ? "ocre 1 ok\n\nmore 0 16384\n" : "");
+		assert_received(client, i ? "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n" : "");
 
 		if (i) {
 			send_to(client, "data 0 5\nab");
@@ -554,7 +608,7 @@ static void test_end(void)
 		TEST_ASSERT_TRUE(run());
 		TEST_ASSERT_EQUAL_INT_MESSAGE(-1, server, "The server got the request");
 		assert_received(client, closing);
-		assert_closed(client);
+		assert_half_closed(client);
 		tearDown();
 		setUp();
 	}
@@ -592,7 +646,7 @@ static void test_removed_key(void)
 	TEST_ASSERT_TRUE(run());
 	TEST_ASSERT_EQUAL_INT(-1, server);
 	assert_received(client, "ocre 1 error closing\n\n");
-	assert_closed(client);
+	assert_half_closed(client);
 }
 
 /* On Linux, the server also keeps its connection to the bridge */
@@ -614,7 +668,7 @@ static void test_server_keeps_connection(void)
 			i % 2 ? "ocre 1 info\n\n" : "ocre 1 logs\nid=a\nstreams=inside\n\nmore 1 9\nmore 2 9\n");
 		TEST_ASSERT_TRUE(run());
 		receive_request(i % 2 ? "ocre 1 info\n\n" : "ocre 1 logs\nid=a\n\n");
-		assert_received(client, i % 2 ? "" : "ocre 1 ok\n\nmore 0 16384\n");
+		assert_received(client, i % 2 ? "" : "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 
 		for (int j = 0; j < OCRE_IPC_STDIO_COUNT; j++) {
 			close_fd(&files[j]);
@@ -639,7 +693,7 @@ static void test_server_keeps_connection(void)
 	close_fd(&server);
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "ocre 1 error closing\n\n");
-	assert_closed(client);
+	assert_half_closed(client);
 	close_fd(&client);
 	TEST_ASSERT_FALSE(run());
 	tearDown();
@@ -670,19 +724,21 @@ static void test_server_keeps_connection(void)
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "ocre 1 error failed\nmessage=Failed to create a pipe\n\n"
 				"ocre 1 error closing\n\n");
-	assert_closed(client);
+	assert_half_closed(client);
 }
 
 /* Many short lines must not need a packet for each one */
 static void test_short_output(void)
 {
+#ifndef __ZEPHYR__
 	char block[OCRE_IPC_STREAM_CHUNK];
+#endif
 
 	connect_client(NULL);
 	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 10000\nmore 2 100\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 start\nid=web\n\n");
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 
 	/* The first one does not wait */
 
@@ -717,20 +773,32 @@ static void test_short_output(void)
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "data 1 5\nfour\n");
 
-	/* A complete block does not start to wait */
-
 	now += 10;
 	TEST_ASSERT_TRUE(run());
+
+#ifndef __ZEPHYR__
+	/* A complete block does not start to wait. A pipe of Zephyr is too small for one. */
+
 	memset(block, 'x', sizeof(block));
 
 	for (int i = 0; i < 2; i++) {
+		ssize_t n;
+		size_t len = 0;
 		char received[sizeof(block) + 20];
 
 		TEST_ASSERT_EQUAL_INT(sizeof(block), write(files[1], block, sizeof(block)));
-		TEST_ASSERT_TRUE(run());
-		TEST_ASSERT_EQUAL_INT(sizeof(block) + strlen("data 1 4096\n"),
-				      recv(client, received, sizeof(received), MSG_DONTWAIT));
+
+		/* Not every connection can hold all of it at once */
+
+		do {
+			TEST_ASSERT_TRUE(run());
+			n = recv(client, received, sizeof(received), MSG_DONTWAIT);
+			len += n > 0 ? n : 0;
+		} while (n > 0);
+
+		TEST_ASSERT_EQUAL_size_t(strlen("data 1 1024\n") + sizeof(block), len);
 	}
+#endif
 
 	/* The time begins after the send. On a small device, this takes long, and the container cannot run. */
 
@@ -769,7 +837,7 @@ static void test_files_stay_open(void)
 	send_to(client, "ocre 1 logs\nid=web\nstreams=inside\n\nmore 1 100\nmore 2 100\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 logs\nid=web\n\n");
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 	send_to(files[1], "log");
 	send_to(server, "ocre 1 ok\n\n");
 	close_fd(&server);
@@ -842,7 +910,7 @@ static void test_invalid_block(void)
 	send_to(client, "ocre 1 attach\nid=web\nstreams=inside\n\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 attach\nid=web\n\n");
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 	send_to(client, "data 0 99999\n");
 	TEST_ASSERT_TRUE(run());
 	assert_closed(server);
@@ -856,7 +924,7 @@ static void test_server_crashed(void)
 	send_to(client, "ocre 1 start\nid=web\nstreams=inside\n\nmore 1 100\nmore 2 100\n");
 	TEST_ASSERT_TRUE(run());
 	receive_request("ocre 1 start\nid=web\n\n");
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 	answer("");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "end 0\nend 1\nend 2\n");
@@ -875,7 +943,7 @@ static void test_received_request(void)
 	ocre_ipc_clear(&received);
 	receive_request("ocre 1 load\nname=a:1\nurl=http://x/a.tar\n\n");
 	TEST_ASSERT_TRUE(run());
-	assert_received(client, "ocre 1 ok\n\nmore 0 16384\n");
+	assert_received(client, "ocre 1 ok\n\nmore 0 " WINDOW_TEXT "\n");
 
 	/* This bridge is only for one request, and tells it */
 
@@ -884,7 +952,7 @@ static void test_received_request(void)
 	answer("ocre 1 ok\n\n");
 	TEST_ASSERT_TRUE(run());
 	assert_received(client, "end 0\nend 1\nend 2\nocre 1 ok\n\nocre 1 error closing\n\n");
-	assert_closed(client);
+	assert_half_closed(client);
 	close_fd(&client);
 	TEST_ASSERT_FALSE(run());
 }
@@ -938,15 +1006,21 @@ static void test_login(void)
 {
 	static const char login[] = "ocre 1 login\nregistry=a.b\nuser=c\npassword=d\n\n";
 	static const char *const public[] = {"192.168.1.10", "128.0.0.1", "2001:db8::7", "::ffff:127.0.0.1", "?"};
-	static const char *const local[] = {"127.0.0.1", "127.1.2.3", "::1", NULL};
+	static const char *const local[] = {
+		"127.0.0.1", "127.1.2.3",
+#ifdef HAS_IPV6
+		"::1",
+#endif
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+		NULL, /* A local socket. The clients of a board are always in a network. */
+#endif
+	};
 
 	for (size_t i = 0; i < sizeof(public) / sizeof(public[0]); i++) {
 		peer = public[i];
 		check_refused(login, "ocre 1 error failed\nmessage=A password can only be sent with a key, because "
 				     "others could read it\n\n");
 	}
-
-	/* The last one is a local socket */
 
 	for (size_t i = 0; i < sizeof(local) / sizeof(local[0]); i++) {
 		peer = local[i];
@@ -1005,7 +1079,8 @@ static void test_end_of_encryption(void)
 	struct ocre_platform_tls_key key;
 	enum ocre_platform_tls_status status = OCRE_PLATFORM_TLS_WANT_WRITE;
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, ends));
+	make_connection(ends);
+	never_wait(ends);
 	client = ends[0];
 	find_key(NULL, "laptop", &key);
 
@@ -1091,11 +1166,12 @@ static void test_timeouts(void)
 	assert_received(client, "");
 	now++;
 	TEST_ASSERT_TRUE(run());
-	assert_closed(client);
+	assert_half_closed(client);
 	now += 1999;
 	TEST_ASSERT_TRUE(run());
 	now++;
 	TEST_ASSERT_FALSE(run());
+	assert_closed(client);
 }
 
 int main(void)

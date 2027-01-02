@@ -9,6 +9,9 @@
  * and Zephyr use this, but nothing in it is for a certain system.
  */
 
+#define _GNU_SOURCE
+
+#include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
@@ -19,9 +22,12 @@
 
 #include "execute.h"
 #include "fake_stream.h"
+#include "files.h"
 #include "oci/info.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
+#include "make_pipe.h"
+#include "skipped.h"
 
 #define CTRL_X "\x18"
 
@@ -47,7 +53,7 @@ int ocre_context_download_image(struct ocre_context *ctx, const char *url, const
 	TEST_ASSERT_EQUAL_PTR(context, ctx);
 	snprintf(downloaded, sizeof(downloaded), "%s %s %s", url, name ? name : "-",
 		 options->platform ? options->platform : "-");
-	dprintf(messages_fd, "100%%");
+	TEST_ASSERT_EQUAL_INT(4, write(messages_fd, "100%", 4));
 
 	if (download_fails) {
 		ocre_error_set(error, OCRE_ERROR_FAILED, "Problem with '%s'", url);
@@ -72,7 +78,7 @@ int ocre_context_pull_image(struct ocre_context *ctx, const char *name, int mess
 	TEST_ASSERT_EQUAL_PTR(context, ctx);
 	snprintf(downloaded, sizeof(downloaded), "%s %s %s%s", name, options->plain_http ? "http" : "https",
 		 options->platform ? options->platform : "-", options->if_registry ? " if_registry" : "");
-	dprintf(messages_fd, "100%%");
+	TEST_ASSERT_EQUAL_INT(4, write(messages_fd, "100%", 4));
 
 	if (download_fails) {
 		ocre_error_set(error, OCRE_ERROR_NOT_FOUND, "Problem with '%s'", name);
@@ -106,10 +112,12 @@ static void set_foreground(void *arg, struct ocre_container *container, bool kee
 	foreground_count++;
 }
 
-/* Send a request, without its first word and the empty line at the end. Returns the answer in the same way. */
+/* Send a request, without its first word and the empty line at the end. Returns the answer in the same way, until
+ * the next call.
+ */
 static const char *execute(const char *text)
 {
-	static char result[4096];
+	static char *last;
 	char message[1024];
 	char *data;
 	size_t len;
@@ -127,19 +135,27 @@ static const char *execute(const char *text)
 	TEST_ASSERT_EQUAL_MESSAGE(OCRE_IPC_OK, ocre_ipc_decode(message, size, false, &request), text);
 	ocred_execute(&execution, &request, &answer);
 	TEST_ASSERT_EQUAL(OCRE_IPC_OK, ocre_ipc_encode(&answer, true, &data, &len));
-	TEST_ASSERT_LESS_THAN_size_t(sizeof(result), len);
-	snprintf(result, sizeof(result), "%.*s", (int)(len - strlen("ocre 1 \n\n")), data + strlen("ocre 1 "));
-	free(data);
+	data[len - strlen("\n\n")] = '\0';
+	free(last);
+	last = data;
 	ocre_ipc_clear(&request);
 	ocre_ipc_clear(&answer);
 
-	return result;
+	return data + strlen("ocre 1 ");
 }
 
 #define ASSERT_ANSWER(expected, request)    TEST_ASSERT_EQUAL_STRING(expected, execute(request))
 
 /* The reason for the client, and its text for the user */
-#define ASSERT_ERROR(reason, text, request) ASSERT_ANSWER("error " reason "\nmessage=" text, request)
+#define ASSERT_ERROR(reason, text, request) assert_error("error " reason "\nmessage=", text, request)
+
+static void assert_error(const char *start, const char *text, const char *request)
+{
+	char expected[512];
+
+	snprintf(expected, sizeof(expected), "%s%s", start, text);
+	ASSERT_ANSWER(expected, request);
+}
 
 /* The request waits, so it needs a thread */
 
@@ -160,7 +176,7 @@ static void assert_worker_answer(const char *expected, struct worker *worker)
 
 static void open_pipe(int ends[2])
 {
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	make_short_pipe(ends);
 	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
 }
 
@@ -170,10 +186,17 @@ static void close_pipe(int ends[2])
 	close(ends[1]);
 }
 
-/* The user is gone: now the input fails. The file descriptor stays open, for tearDown(). */
+/* The user is gone: now the input fails. Nobody else gets the file descriptor until tearDown(). */
 static void leave(void)
 {
+#ifdef __ZEPHYR__
+	/* There, this is a pipe of the connection, which is closed when the user is gone */
+
+	close(keyboard[1]);
+	keyboard[1] = -1;
+#else
 	TEST_ASSERT_EQUAL_INT(keyboard[0], dup2(screen[1], keyboard[0]));
+#endif
 }
 
 /* Wait until exactly this arrives */
@@ -216,6 +239,7 @@ void tearDown(void)
 	/* The checks of the fixture end this function after a test that failed, so close everything before them */
 
 	ocre_deinitialize();
+
 	close_pipe(keyboard);
 	close_pipe(screen);
 	close_pipe(errors);
@@ -251,7 +275,7 @@ static void test_create(void)
 
 	ASSERT_ANSWER("ok\nid=other", "create\nimage=image.wasm\nid=other\nentrypoint=\narg=/image.wasm\narg=80");
 	TEST_ASSERT_EQUAL_STRING("80", fake_last()->argv[0]);
-	ASSERT_ERROR("failed", "Failed to read the files of the image: No such file or directory",
+	ASSERT_ERROR("failed", with_reason("Failed to read the files of the image", ENOENT),
 		     "create\nimage=image.wasm\nid=x\nentrypoint=/other.wasm");
 
 	/* Without an ID, there is another one each time */
@@ -266,12 +290,18 @@ static void test_create(void)
 
 	/* The input is a pipe, for "attach" */
 
-	struct stat input;
-
 	ASSERT_ANSWER("ok\nid=in", "create\nimage=image.wasm\nid=in\ndetached=1\ninteractive=1");
 	ASSERT_ANSWER("ok", "start\nid=in");
+#ifdef __ZEPHYR__
+	/* There, fstat() only knows files. 0 is the input that is always at its end. */
+
+	TEST_ASSERT_GREATER_THAN_INT(0, fake_last()->fds[0]);
+#else
+	struct stat input;
+
 	TEST_ASSERT_EQUAL_INT(0, fstat(fake_last()->fds[0], &input));
 	TEST_ASSERT_TRUE(S_ISFIFO(input.st_mode));
+#endif
 	finish_container(ocre_context_get_container_by_id(context, "in", NULL), fake_last());
 }
 
@@ -284,7 +314,7 @@ static void test_create_settings(void)
 	ASSERT_ERROR("failed", RESTART_NOT_POSSIBLE, "create\nimage=image.wasm\nid=a\nrestart=always");
 	ASSERT_ERROR("failed", RESTART_NOT_POSSIBLE,
 		     "create\nimage=image.wasm\nid=a\nrestart=always\ndetached=1\nauto_remove=1");
-	ASSERT_ERROR("failed", "Cannot use '/missing': No such file or directory",
+	ASSERT_ERROR("failed", with_reason("Cannot use '/missing'", ENOENT),
 		     "create\nimage=image.wasm\nid=a\nmount=/missing:/data\ncapability=filesystem");
 	ASSERT_ANSWER("ok", "containers");
 
@@ -415,7 +445,13 @@ static void test_start(void)
 
 	/* Again, and now it is killed. The files are always the ones of the client, so this changes nothing. */
 
+#ifdef __ZEPHYR__
+	ASSERT_ERROR("failed", "On this system, a container cannot use the files of the client",
+		     "start\nid=a\ndirect_stdin=1\ndirect_stdout=1\ndirect_stderr=1");
+	worker_start(&worker, execute_worker, "start\nid=a");
+#else
 	worker_start(&worker, execute_worker, "start\nid=a\ndirect_stdin=1\ndirect_stdout=1\ndirect_stderr=1");
+#endif
 	fake_wait_executing(f, 2);
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(foreground, NULL));
 	assert_worker_answer("ok\nsignal=9", &worker);
@@ -474,6 +510,7 @@ static void test_start_detached(void)
 	finish_container(container, fake_last());
 }
 
+#ifndef __ZEPHYR__
 /* A container has the files that the client has chosen, and nobody else reads or writes there */
 static void test_start_with_files(void)
 {
@@ -501,6 +538,9 @@ static void test_start_with_files(void)
 	ASSERT_ERROR("in_use", "Container 'a' is already running", "start\nid=a\ndirect_stderr=1");
 	finish_container(container, f);
 }
+#else
+SKIPPED_TEST(test_start_with_files, "There, a container cannot use the files of the client")
+#endif
 
 static void test_wait(void)
 {
@@ -733,22 +773,23 @@ static void test_inspect_image(void)
 /* The files are the ones of the client */
 static void test_load_and_save(void)
 {
-	FILE *file = tmpfile();
 	struct bytes tar = read_archive("ocre-image.tar.gz");
 
-	TEST_ASSERT_NOT_NULL(file);
-	fds[0] = fds[1] = fileno(file);
-	TEST_ASSERT_EQUAL_size_t(tar.size, fwrite(tar.data, 1, tar.size, file));
+	tmp_write("archive", tar.data, tar.size);
 	bytes_free(&tar);
-	rewind(file);
+
+	const int fd = open(tmp_path("archive"), O_RDWR);
+
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+	fds[0] = fds[1] = fd;
 	ASSERT_ANSWER("ok\nname=ghcr.io/user/hello:1.0\ndigest=" DIGEST, "load");
-	rewind(file);
+	TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
 	ASSERT_ANSWER("ok\nname=a:1\ndigest=" DIGEST, "load\nname=a:1\nplatform=wasip1/wasm");
-	rewind(file);
+	TEST_ASSERT_EQUAL_INT(0, lseek(fd, 0, SEEK_SET));
 	ASSERT_ERROR("not_found", "Image 'missing:1' does not exist", "save\nname=a:1\nname=missing:1");
 	TEST_ASSERT_EQUAL_INT(0, ftruncate(fds[1], 0));
 	ASSERT_ANSWER("ok", "save\nname=a:1\nname=ghcr.io/user/hello:1.0");
-	fclose(file);
+	close(fd);
 }
 
 #define LOADED "ok\nname=a:1\ndigest=sha256:aa\nname=b:2\ndigest=sha256:bb"
