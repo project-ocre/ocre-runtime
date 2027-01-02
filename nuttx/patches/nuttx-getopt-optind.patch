@@ -1,0 +1,353 @@
+libs/libc/getopt: Move optind together with the last option of an argument.
+
+After the last option of an argument, such as the one in "-x", optind only
+changed in the next call. So a program that looks at the argument before optind,
+to name a wrong option, found the one before it. In the other C libraries, optind
+already is the index of the next argument.
+
+getopt() also keeps the end of its last call now. So it finds more often that the
+arguments are new ones, after a program has ended its loop too early.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/include/nuttx/tls_task.h b/include/nuttx/tls_task.h
+index 7a16869d..d074f61c 100644
+--- a/include/nuttx/tls_task.h
++++ b/include/nuttx/tls_task.h
+@@ -112,6 +112,8 @@ struct getopt_s
+ 
+   FAR char *go_optptr;       /* Current parsing location */
+   bool      go_binitialized; /* true:  getopt() has been initialized */
++  bool      go_bended;       /* true:  optptr is at the end of its argument */
++  int       go_lastind;      /* optind when getopt() returned */
+ };
+ 
+ #ifdef CONFIG_FILE_STREAM
+diff --git a/libs/libc/unistd/lib_getopt_common.c b/libs/libc/unistd/lib_getopt_common.c
+index 37db10c4..b22d4de5 100644
+--- a/libs/libc/unistd/lib_getopt_common.c
++++ b/libs/libc/unistd/lib_getopt_common.c
+@@ -51,91 +51,71 @@ int weak_function getopt_long_option(FAR struct getopt_s *go,
+                                      FAR int *longindex, int noarg_ret);
+ 
+ /****************************************************************************
+- * Public Functions
++ * Name: getopt_next_char
++ *
++ * Description:
++ *   Go to the next character of the argument.  After the last one, optind
++ *   is the index of the next argument, and optptr stays at the end of this
++ *   argument.
++ *
+  ****************************************************************************/
+ 
++static void getopt_next_char(FAR struct getopt_s *go)
++{
++  go->go_optptr++;
++  if (*go->go_optptr == '\0')
++    {
++      go->go_optind++;
++    }
++}
++
+ /****************************************************************************
+- * Name: getopt_common
++ * Name: getopt_is_same_argv
+  *
+  * Description:
++ *   Check if optptr is where the last call left it in this argv.  A program
++ *   can end its loop before getopt() has returned -1, and then optptr can
++ *   point to the arguments of another argv, which do not exist anymore.  So
++ *   it must not be read before this check.
+  *
+- *   getopt_common() is the common, internal implementation of getopt(),
+- *   getopt_long(), and getopt_long_only().
+- *
+- *   getopt() parses command-line arguments.  Its arguments argc and argv
+- *   are the argument count and array as passed to the main() function on
+- *   program invocation.  An element of argv that starts with '-' is an
+- *   option element. The characters of this element (aside from the initial
+- *   '-') are option characters. If getopt() is called repeatedly, it
+- *   returns successively each of the option characters from each of the
+- *   option elements.
+- *
+- *   If getopt() finds another option character, it returns that character,
+- *   updating the external variable optind and a static variable nextchar so
+- *   that the next call to getopt() can resume the scan with the following
+- *   option character or argv-element.
+- *
+- *   If there are no more option characters, getopt() returns -1. Then optind
+- *   is the index in argv of the first argv-element that is not an option.
+- *
+- *   The 'optstring' argument is a string containing the legitimate option
+- *   characters. If such a character is followed by a colon, this indicates
+- *   that the option requires an argument.  If an argument is required for an
+- *   option so getopt() places a pointer to the following text in the same
+- *   argv-element, or the text of the following argv-element, in optarg.
+- *
+- *   The getopt_long() function works like getopt() except that it also
+- *   accepts long options, started with two dashes. (If the program accepts
+- *   only long options, then optstring should be specified as an empty
+- *   string (""), not NULL.) Long option names may be abbreviated if the
+- *   abbreviation is unique or is an exact match for some defined option
+- *
+- *   getopt_long_only() is like getopt_long(), but '-' as well as "--" can
+- *   indicate a long option. If an option that starts with '-' (not "--")
+- *   doesn't match a long option, but does match a short option, it is
+- *   parsed as a short option instead.
+- *
+- *   NOTES:
+- *   1. opterr is not supported and this implementation of getopt() never
+- *      printfs error messages.
+- *   2. getopt is NOT threadsafe!
+- *   3. This version of getopt() does not reset global variables until
+- *      -1 is returned.  As a result, your command line parsing loops
+- *      must call getopt() repeatedly and continue to parse if other
+- *      errors are returned ('?' or ':') until getopt() finally returns -1.
+- *     (You can also set optind to -1 to force a reset).
+- *   4. Standard getopt() permutes the contents of argv as it scans, so that
+- *      eventually all the nonoptions are at the end.  This implementation
+- *      does not do this.
+- *
+- * Returned Value:
+- *   If an option was successfully found, then getopt() returns the option
+- *   character. If all command-line options have been parsed, then getopt()
+- *   returns -1.  If getopt() encounters an option character that was not
+- *   in optstring, then '?' is returned. If getopt() encounters an option
+- *   with a missing argument, then the return value depends on the first
+- *   character in optstring: if it is ':', then ':' is returned; otherwise
+- *   '?' is returned.
++ *   This cannot find out all of these cases: the new arguments can be in
++ *   the same place of the memory, and have the same length.
+  *
+  ****************************************************************************/
+ 
+-int getopt_common(int argc, FAR char * const argv[],
+-                  FAR const char *optstring,
+-                  FAR const struct option *longopts,
+-                  FAR int *longindex,
+-                  enum getopt_mode_e mode)
++static bool getopt_is_same_argv(FAR struct getopt_s *go, int argc,
++                                FAR char * const argv[])
+ {
+-  int ret;
++  int ndx = go->go_bended ? go->go_optind - 1 : go->go_optind;
++  FAR const char *end;
+ 
+-  /* Get thread-specific getopt() variables */
+-
+-  FAR struct getopt_s *go = getoptvars();
+-
+-  if (go == NULL)
++  if (ndx < 1 || ndx >= argc || argv[ndx] == NULL)
+     {
+-      return '?';
++      return false;
+     }
+ 
++  end = argv[ndx] + strlen(argv[ndx]);
++  return go->go_bended ? go->go_optptr == end :
++                         go->go_optptr > argv[ndx] && go->go_optptr < end;
++}
++
++/****************************************************************************
++ * Name: getopt_parse
++ *
++ * Description:
++ *   Find the next option.  Check getopt_common().
++ *
++ ****************************************************************************/
++
++static int getopt_parse(FAR struct getopt_s *go,
++                        int argc, FAR char * const argv[],
++                        FAR const char *optstring,
++                        FAR const struct option *longopts,
++                        FAR int *longindex,
++                        enum getopt_mode_e mode)
++{
++  int ret;
++
+   /* Verify input parameters. */
+ 
+   if (argv != NULL && argc > 0)
+@@ -160,12 +140,18 @@ int getopt_common(int argc, FAR char * const argv[],
+ 
+       /* The initial value of optind is 1.  If getopt() is called again in
+        * the program, optind must be reset to some value <= 1.
++       *
++       * If the program has set optind to something else, continue at the
++       * beginning of this argument.
+        */
+ 
++      if (go->go_binitialized && go->go_optind != go->go_lastind)
++        {
++          go->go_optptr = NULL;
++        }
++
+       if (go->go_optind < 1 || !go->go_binitialized ||
+-          (go->go_optind == 1 && go->go_optptr != NULL &&
+-           (argc <= 1 || argv[1] == NULL || go->go_optptr < argv[1] ||
+-            go->go_optptr > argv[1] + strlen(argv[1]))))
++          (go->go_optptr != NULL && !getopt_is_same_argv(go, argc, argv)))
+         {
+           go->go_optarg       = NULL;
+           go->go_optind       = 1;     /* Skip over the program name */
+@@ -176,27 +162,16 @@ int getopt_common(int argc, FAR char * const argv[],
+ 
+       /* Are we resuming in the middle, or at the end of a string of
+        * arguments? optptr == NULL means that we are started at the
+-       * beginning of argv[optind]; *optptr == \0 means that we are
+-       * starting at the beginning of optind+1
++       * beginning of argv[optind]; *optptr == \0 means the same after the
++       * end of another argument.
+        */
+ 
+       while (!go->go_optptr || !*go->go_optptr)
+         {
+-          /* We need to start at the beginning of the next argv. Check if we
+-           * need to increment optind
++          /* We need to start at the beginning of the next argv.  Check for
++           * the end of the argument list.
+            */
+ 
+-          if (go->go_optptr)
+-            {
+-              /* Yes.. Increment it and check for the case where where we
+-               * have processed everything in the argv[] array.
+-               */
+-
+-              go->go_optind++;
+-            }
+-
+-          /* Check for the end of the argument list */
+-
+           go->go_optptr = go->go_optind < argc ? argv[go->go_optind] : NULL;
+           if (!go->go_optptr)
+             {
+@@ -239,7 +214,7 @@ int getopt_common(int argc, FAR char * const argv[],
+       if (*go->go_optptr == ':')
+         {
+           go->go_optopt = ':';
+-          go->go_optptr++;
++          getopt_next_char(go);
+           return '?';
+         }
+ 
+@@ -367,7 +342,7 @@ int getopt_common(int argc, FAR char * const argv[],
+           /* No this character is not in the list of valid options */
+ 
+           go->go_optopt = *go->go_optptr;
+-          go->go_optptr++;
++          getopt_next_char(go);
+           return '?';
+         }
+ 
+@@ -379,7 +354,7 @@ int getopt_common(int argc, FAR char * const argv[],
+         {
+           /* No, no arguments. Just return the character that we found */
+ 
+-          go->go_optptr++;
++          getopt_next_char(go);
+           return *optchar;
+         }
+ 
+@@ -432,3 +407,97 @@ int getopt_common(int argc, FAR char * const argv[],
+   go->go_binitialized = false;
+   return ERROR;
+ }
++
++/****************************************************************************
++ * Public Functions
++ ****************************************************************************/
++
++/****************************************************************************
++ * Name: getopt_common
++ *
++ * Description:
++ *
++ *   getopt_common() is the common, internal implementation of getopt(),
++ *   getopt_long(), and getopt_long_only().
++ *
++ *   getopt() parses command-line arguments.  Its arguments argc and argv
++ *   are the argument count and array as passed to the main() function on
++ *   program invocation.  An element of argv that starts with '-' is an
++ *   option element. The characters of this element (aside from the initial
++ *   '-') are option characters. If getopt() is called repeatedly, it
++ *   returns successively each of the option characters from each of the
++ *   option elements.
++ *
++ *   If getopt() finds another option character, it returns that character,
++ *   updating the external variable optind and a static variable nextchar so
++ *   that the next call to getopt() can resume the scan with the following
++ *   option character or argv-element.
++ *
++ *   If there are no more option characters, getopt() returns -1. Then optind
++ *   is the index in argv of the first argv-element that is not an option.
++ *
++ *   The 'optstring' argument is a string containing the legitimate option
++ *   characters. If such a character is followed by a colon, this indicates
++ *   that the option requires an argument.  If an argument is required for an
++ *   option so getopt() places a pointer to the following text in the same
++ *   argv-element, or the text of the following argv-element, in optarg.
++ *
++ *   The getopt_long() function works like getopt() except that it also
++ *   accepts long options, started with two dashes. (If the program accepts
++ *   only long options, then optstring should be specified as an empty
++ *   string (""), not NULL.) Long option names may be abbreviated if the
++ *   abbreviation is unique or is an exact match for some defined option
++ *
++ *   getopt_long_only() is like getopt_long(), but '-' as well as "--" can
++ *   indicate a long option. If an option that starts with '-' (not "--")
++ *   doesn't match a long option, but does match a short option, it is
++ *   parsed as a short option instead.
++ *
++ *   NOTES:
++ *   1. opterr is not supported and this implementation of getopt() never
++ *      printfs error messages.
++ *   2. getopt is NOT threadsafe!
++ *   3. This version of getopt() does not reset global variables until
++ *      -1 is returned.  As a result, your command line parsing loops
++ *      must call getopt() repeatedly and continue to parse if other
++ *      errors are returned ('?' or ':') until getopt() finally returns -1.
++ *     (You can also set optind to -1 to force a reset).
++ *   4. Standard getopt() permutes the contents of argv as it scans, so that
++ *      eventually all the nonoptions are at the end.  This implementation
++ *      does not do this.
++ *
++ * Returned Value:
++ *   If an option was successfully found, then getopt() returns the option
++ *   character. If all command-line options have been parsed, then getopt()
++ *   returns -1.  If getopt() encounters an option character that was not
++ *   in optstring, then '?' is returned. If getopt() encounters an option
++ *   with a missing argument, then the return value depends on the first
++ *   character in optstring: if it is ':', then ':' is returned; otherwise
++ *   '?' is returned.
++ *
++ ****************************************************************************/
++
++int getopt_common(int argc, FAR char * const argv[],
++                  FAR const char *optstring,
++                  FAR const struct option *longopts,
++                  FAR int *longindex,
++                  enum getopt_mode_e mode)
++{
++  /* Get thread-specific getopt() variables */
++
++  FAR struct getopt_s *go = getoptvars();
++  int ret;
++
++  if (go == NULL)
++    {
++      return '?';
++    }
++
++  ret = getopt_parse(go, argc, argv, optstring, longopts, longindex, mode);
++
++  /* Remember where this call has stopped, for the next one */
++
++  go->go_lastind = go->go_optind;
++  go->go_bended  = go->go_optptr != NULL && *go->go_optptr == '\0';
++  return ret;
++}

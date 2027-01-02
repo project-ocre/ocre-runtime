@@ -34,7 +34,6 @@
 #include "fail_alloc.h"
 #include "fake_ocre.h"
 #include "files.h"
-#include "known_bug.h"
 #include "make_pipe.h"
 #include "skipped.h"
 
@@ -654,10 +653,6 @@ static void test_missing_value(void)
 /* The message must not have the option before it */
 static void test_invalid_option_after_another_one(void)
 {
-#ifdef __NuttX__
-	KNOWN_BUG("NuttX only changes optind in the next call of getopt()");
-#endif
-
 	ASSERT_REFUSED("load --platform=wasip1/wasm -x");
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Invalid option '-x'\n"), captured_stderr);
 }
