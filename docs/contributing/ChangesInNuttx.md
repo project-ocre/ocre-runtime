@@ -37,6 +37,7 @@ They are in `nuttx/patches` of this repository. For [your own system](../buildin
 | `nuttx-gpio-pull.patch` | A pin with an interrupt always has a resistor that pulls it down, so a button that connects it to the ground does not work. An [output](../using/vfs/drivers/gpio.md#names-and-ports-on-nuttx) that is active when it is low gets a short pulse when the container is created. This also adds the resistors to the pins of the simulator |
 | `nuttx-rp23xx-ioexpander.patch` | On the Pico Plus 2 W, a container cannot choose if a pin is an input or an output |
 | `nuttx-path-too-long.patch` | If a path is too long, `openat()`, `unlinkat()` and the similar functions use its beginning, which is the path of another file |
+| `nuttx-getopt-optind.patch` | For a wrong option after another one, `ocre` can name the option before it |
 | `nuttx-getopt-plus.patch` ([24317](https://github.com/apache/nuttx/pull/24317)) | If the value of an option is missing, `ocre` says that the option is invalid |
 | `nuttx-qemu-bss.patch` | Depending on the size of the firmware, [QEMU](../building/boards/nuttx/qemu.md) needs 8 GB of memory |
 | `nuttx-signal-termination.patch` (a part of it in [24265](https://github.com/apache/nuttx/pull/24265) and [24266](https://github.com/apache/nuttx/pull/24266)) | With `CONFIG_SIG_DEFAULT`, Ctrl-C can end a program in the middle of a function of NuttX. Then its files stay open, so the container of `ocre run` continues to run, or the memory is damaged and NuttX crashes |
