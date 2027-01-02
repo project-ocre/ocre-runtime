@@ -1,0 +1,32 @@
+The network of the simulator: a new TCP socket was readable at once, because Linux
+says this of a socket that is neither connected nor listening. If the simulator
+looked at it before listen(), which it does every 10 ms, poll() of a server told that
+a client waits although there was none.
+
+https://github.com/apache/nuttx/pull/24334
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+diff --git a/arch/sim/src/sim/posix/sim_hostusrsock.c b/arch/sim/src/sim/posix/sim_hostusrsock.c
+index 5696c63c..c5fa6a85 100644
+--- a/arch/sim/src/sim/posix/sim_hostusrsock.c
++++ b/arch/sim/src/sim/posix/sim_hostusrsock.c
+@@ -445,7 +445,17 @@ int host_usrsock_socket(int domain, int type, int protocol)
+     }
+ 
+   sock_nonblock(ret, true);
+-  host_usrsock_set_fd(ret, &g_active_read_fds);
++
++  /* listen() and connect() watch a connection-mode socket.  Before them,
++   * the host reports it as readable, because it is not connected.  This
++   * would look like a client that waits, or like received data.
++   */
++
++  type &= NUTTX_SOCK_TYPE_MASK;
++  if (type != NUTTX_SOCK_STREAM && type != NUTTX_SOCK_SEQPACKET)
++    {
++      host_usrsock_set_fd(ret, &g_active_read_fds);
++    }
+ 
+   return ret;
+ }
