@@ -30,6 +30,22 @@
 
 #include "fail_alloc.h"
 #include "files.h"
+#include "skipped.h"
+
+/* The boards have less memory. They also have no mmap(), so the pages are not important there. */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define LARGE	   (48 * 1024 + 3)
+#define MANY_READS (20 * 1024 + 3)
+#define PARTS	   (32 * 1024 + 7)
+#define OFFSETS	   0, 1, 512, 4095, 4096, 4097, 8192, 17000
+#define SIZES	   0, 1, 511, 4096, 9000
+#else
+#define LARGE	   (5 * 1024 * 1024 + 3)
+#define MANY_READS (64 * 1024 + 3)
+#define PARTS	   (200 * 1024 + 7)
+#define OFFSETS	   0, 1, 512, 4095, 4096, 4097, 65536, 70000
+#define SIZES	   0, 1, 511, 4096, 20000
+#endif
 
 /* The system gives a part of what a read asks for, as a slow disk or a signal can do */
 static bool short_reads;
@@ -44,6 +60,7 @@ ssize_t __wrap_read(int fd, void *buffer, size_t size)
 /* 0 to really reserve the space */
 static int reserve_error;
 
+#ifndef __ZEPHYR__
 int __real_fallocate(int fd, int mode, off_t offset, off_t size);
 int __wrap_fallocate(int fd, int mode, off_t offset, off_t size);
 
@@ -56,6 +73,7 @@ int __wrap_fallocate(int fd, int mode, off_t offset, off_t size)
 
 	return __real_fallocate(fd, mode, offset, size);
 }
+#endif
 
 void setUp(void)
 {
@@ -104,7 +122,7 @@ static void test_load_file(void)
 
 static void test_load_large_file(void)
 {
-	check_load(5 * 1024 * 1024 + 3);
+	check_load(LARGE);
 }
 
 static void test_load_file_in_parts(void)
@@ -112,7 +130,7 @@ static void test_load_file_in_parts(void)
 	short_reads = true;
 	check_load(999);
 	check_load(1001);
-	check_load(64 * 1024 + 3);
+	check_load(MANY_READS);
 }
 
 /* A program is a part of the tar file of its layer. A mapping can only begin at a page, and these do not. */
@@ -137,9 +155,9 @@ static void check_load_part(const uint8_t *data, size_t file_size, uint64_t offs
 
 static void test_load_part(void)
 {
-	static const size_t offsets[] = {0, 1, 512, 4095, 4096, 4097, 65536, 70000};
-	static const size_t sizes[] = {0, 1, 511, 4096, 20000};
-	const size_t size = 200 * 1024 + 7;
+	static const size_t offsets[] = {OFFSETS};
+	static const size_t sizes[] = {SIZES};
+	const size_t size = PARTS;
 	uint8_t *data = malloc(size);
 
 	TEST_ASSERT_NOT_NULL(data);
@@ -238,19 +256,25 @@ static void test_load_file_errors(void)
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
 
+#ifndef __ZEPHYR__
 /* Opening it waits until somebody writes to it. This test has it open, so that a loader without the check ends too. */
 static void test_load_fifo(void)
 {
 	size_t size = 0;
+#ifdef __NuttX__
+	const char *path = "/dev/unit-fifo"; /* It is a driver, so it cannot be in a file system */
+#else
+	const char *path = tmp_path("fifo");
+#endif
 
-	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("fifo"), 0600));
+	TEST_ASSERT_EQUAL_INT(0, mkfifo(path, 0600));
 
-	int fd = open(tmp_path("fifo"), O_RDWR | O_NONBLOCK);
+	int fd = open(path, O_RDWR | O_NONBLOCK);
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 	TEST_ASSERT_EQUAL_INT(3, write(fd, "abc", 3));
 
 	errno = 0;
-	TEST_ASSERT_NULL(ocre_platform_load_file(tmp_path("fifo"), 0, &size));
+	TEST_ASSERT_NULL(ocre_platform_load_file(path, 0, &size));
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 
 	/* And it was not read */
@@ -258,7 +282,11 @@ static void test_load_fifo(void)
 	char data[4];
 	TEST_ASSERT_EQUAL_INT(3, read(fd, data, sizeof(data)));
 	close(fd);
+	TEST_ASSERT_EQUAL_INT(0, unlink(path));
 }
+#else
+SKIPPED_TEST(test_load_fifo, "Zephyr has no mkfifo()")
+#endif
 
 static void test_load_file_without_memory(void)
 {
@@ -292,14 +320,18 @@ static void test_lstat(void)
 	struct stat st;
 
 	tmp_write("file", "abc", 3);
-	TEST_ASSERT_EQUAL_INT(0, symlink("file", tmp_path("link")));
+	const bool has_links = tmp_symlink("file", "link");
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_lstat(tmp_path("file"), &st));
 	TEST_ASSERT_TRUE(S_ISREG(st.st_mode));
 	TEST_ASSERT_EQUAL_INT(3, st.st_size);
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_lstat(tmp_path("link"), &st));
-	TEST_ASSERT_TRUE(S_ISLNK(st.st_mode));
+	/* Zephyr has no symbolic links */
+
+	if (has_links) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_platform_lstat(tmp_path("link"), &st));
+		TEST_ASSERT_TRUE(S_ISLNK(st.st_mode));
+	}
 
 	errno = 0;
 	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_lstat(tmp_path("missing"), &st));
@@ -313,9 +345,15 @@ static void test_reserve_space(void)
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
 
-	/* The file is still empty. If the file system can do it, it has the space now. */
+	/* The file is still empty. If the file system can do it, it has the space now. The function of NuttX only
+	 * changes the size of the file, and Zephyr has none.
+	 */
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	const bool can_reserve = false;
+#else
 	const bool can_reserve = !__real_fallocate(fd, 0, 0, 1) && !ftruncate(fd, 0);
+#endif
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_reserve_space(fd, 1024 * 1024));
 	TEST_ASSERT_EQUAL_INT(0, fsync(fd));
@@ -330,6 +368,9 @@ static void test_reserve_space(void)
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_reserve_space(fd, 0));
 
+#ifndef __ZEPHYR__
+	/* The errors of the system. Zephyr has no function that reserves space, so there is nothing that could fail. */
+
 	static const struct {
 		int error;
 		int rc;
@@ -340,6 +381,7 @@ static void test_reserve_space(void)
 		TEST_ASSERT_EQUAL_INT(cases[i].rc, ocre_platform_reserve_space(fd, 1));
 		TEST_ASSERT_EQUAL_INT(cases[i].error, errno);
 	}
+#endif
 
 	close(fd);
 }
@@ -348,9 +390,24 @@ static void test_free_space(void)
 {
 	uint64_t size = 0;
 
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_get_free_space("/tmp", &size));
+#ifdef __NuttX__
+	/* The temporary files are in RAM, and nobody knows how many can still be there. The other one has no space. */
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_get_free_space(tmp_dir, &size));
+	size = 1;
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_get_free_space("/proc", &size));
+	TEST_ASSERT_EQUAL_UINT64(0, size);
+#else
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_get_free_space(tmp_dir, &size));
 	TEST_ASSERT_GREATER_THAN_UINT64(4096, size);
+#endif
+#ifdef __ZEPHYR__
+	/* It only looks which file system the path belongs to */
+
+	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_get_free_space("/missing", &size));
+#else
 	TEST_ASSERT_EQUAL_INT(-1, ocre_platform_get_free_space(tmp_path("missing"), &size));
+#endif
 }
 
 static void test_rename_new(void)
