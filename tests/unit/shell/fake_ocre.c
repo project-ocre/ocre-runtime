@@ -13,6 +13,7 @@
 
 #include <unity.h>
 
+#include "capture.h"
 #include "fake_ocre.h"
 
 struct fake_ocre fake;
@@ -216,7 +217,7 @@ int ocre_context_download_image(struct ocre_context *context, const char *url, c
 				const struct ocre_image_options *options, struct ocre_error *error)
 {
 	check_context(context);
-	record("download(%s fd=%d ", url, messages_fd);
+	record("download(%s fd=%d ", url, captured_number(messages_fd));
 
 	return load(name, options, error);
 }
@@ -230,7 +231,7 @@ int ocre_context_pull_image(struct ocre_context *context, const char *name, int 
 		return 0;
 	}
 
-	record("pull(%s fd=%d %s%s", name, messages_fd, options->plain_http ? "http " : "",
+	record("pull(%s fd=%d %s%s", name, captured_number(messages_fd), options->plain_http ? "http " : "",
 	       options->if_registry ? "if_registry " : "");
 
 	for (int i = 0; fake.warnings[i]; i++) {
@@ -256,7 +257,7 @@ int ocre_context_load_image(struct ocre_context *context, int fd, const char *na
 
 	check_context(context);
 	TEST_ASSERT_GREATER_OR_EQUAL(0, read(fd, content, sizeof(content) - 1));
-	record("load(%s %s", fd == STDIN_FILENO ? "stdin" : content, fd == STDIN_FILENO ? content : "");
+	record("load(%s %s", fd == fake.input ? "stdin" : content, fd == fake.input ? content : "");
 
 	return load(name, options, error);
 }
@@ -264,7 +265,7 @@ int ocre_context_load_image(struct ocre_context *context, int fd, const char *na
 int ocre_context_save_image(struct ocre_context *context, const char *const *names, int fd, struct ocre_error *error)
 {
 	check_context(context);
-	record("save(%s", fd == STDOUT_FILENO ? "stdout" : "file");
+	record("save(%s", captured_number(fd) == STDOUT_FILENO ? "stdout" : "file");
 	record_strings("names", (const char **)names);
 	record(") ");
 
@@ -459,7 +460,8 @@ int ocre_container_logs(struct ocre_container *container, bool follow, int cance
 		return 1;
 	}
 
-	record("logs(%s follow=%d cancel=%d fds=%d,%d) ", container->id, follow, cancel_fd, stdout_fd, stderr_fd);
+	record("logs(%s follow=%d cancel=%d fds=%d,%d) ", container->id, follow, cancel_fd, captured_number(stdout_fd),
+	       captured_number(stderr_fd));
 
 	return fail(error, fake.result);
 }
@@ -482,8 +484,8 @@ int ocre_container_set_input(struct ocre_container *container, int stdin_fd)
 int ocre_container_attach(struct ocre_container *container, int stdin_fd, int stdout_fd, int stderr_fd,
 			  const char *detach_keys, struct ocre_error *error)
 {
-	record("attach(%s fds=%d,%d,%d keys=%s) ", container->id, stdin_fd, stdout_fd, stderr_fd,
-	       detach_keys ? detach_keys : "-");
+	record("attach(%s fds=%d,%d,%d keys=%s) ", container->id, stdin_fd, captured_number(stdout_fd),
+	       captured_number(stderr_fd), detach_keys ? detach_keys : "-");
 
 	/* With 1, the user has left it running, which is not an error */
 
