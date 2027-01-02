@@ -1346,6 +1346,12 @@ static void test_image_save(void)
 	assert_file("a.tar", "content");
 	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-0"));
 
+	/* The device lost its power in an earlier try. Nothing of this may be in the new file. */
+
+	tmp_write("a.tar.partial-0", "longer than the new one", 23);
+	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
+	assert_file("a.tar", "content");
+
 	/* The standard output, but not a terminal */
 
 	ASSERT_ACCEPTED("save a", "save(stdout names=[a]) ");
