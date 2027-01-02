@@ -549,13 +549,16 @@ The connections and the servers have the differences of [`tcp_client`](tcp_clien
 | Names of servers, and `dns` | Yes | With [options](tcp_client.md#options-of-the-systems) | With [options](tcp_client.md#options-of-the-systems) |
 | Addresses in a file of `dns` | Up to 16 | 1 by default | 2 for IPv4 and 2 for IPv6 by default |
 | `open()` of `dns/NAME`, and the name does not exist | `ENOENT` | `ENOENT`, but also for any other problem, except if the server does not answer in time | `EHOSTUNREACH`, as if there was no answer. So do not try it again without an end |
-| `udp-listen/PORT` | IPv4 and IPv6 | Only IPv4, also if NuttX has IPv6 | IPv4 and IPv6 |
+| `udp-listen/PORT` | IPv4 and IPv6 | Only IPv4. If NuttX has IPv6, datagrams from both arrive, but it can only answer to IPv6 | IPv4 and IPv6 |
 | Largest datagram | 65507 bytes | What fits in one packet of the network, usually 1472 bytes | The same |
 | Error if a datagram is too large | `EMSGSIZE` | The same | `ENOMEM` |
 | Error if there is no buffer to send | `EAGAIN`, only with `O_NONBLOCK` | The same with `CONFIG_NET_UDP_WRITE_BUFFERS`, `ENOMEM` without it | The same as on Linux. If there is no buffer for 1 second, `ENOBUFS`, also without `O_NONBLOCK` |
 | Datagrams that wait for `read()` | About 200 KB | [Check this](#udp-on-nuttx-and-zephyr) | [Check this](#udp-on-nuttx-and-zephyr) |
 | `ECONNREFUSED` for `udp` | Yes | No, there is only no answer | The same |
-| `local` of a file of `udp` | The address and the port | The same | Only the port: `0.0.0.0:49152` or `[::]:49152` |
+| `local` of a file of `udp`, and of a connection in the state `connecting` | The address and the port | The same | Only the port: `0.0.0.0:49152` or `[::]:49152` |
+| Error if the device does not have the address of the server | `EADDRNOTAVAIL` | The same | `ENOENT` |
+| A server that only listens on `[::1]`, and the network of the device has a router for IPv6 | Works | The same | Nobody reaches it: `ECONNREFUSED`. Use `127.0.0.1` |
+| A file of `udp-listen` that sends to its own address and port | It gets the datagram | The same | The datagram is lost |
 | No socket is left in the device | `EMFILE` or `ENFILE` | `ENOMEM` | `ENOENT` |
 | [A network only for the containers](#several-networks) | Yes, with the daemon | No | No <!-- only: daemon --> |
 

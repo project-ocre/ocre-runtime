@@ -7,6 +7,8 @@
 
 /* The thread that waits for the files of the host, with pipes */
 
+#define _GNU_SOURCE
+
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
@@ -14,9 +16,11 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
-#include <sys/wait.h>
 #include <time.h>
+#ifdef __linux__
 #include <sys/syscall.h>
+#include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 #include <unity.h>
@@ -25,10 +29,18 @@
 
 #include "fail_alloc.h"
 #include "files.h"
+#include "make_pipe.h"
 #include "mounted.h"
+#include "shared_time.h"
+#include "skipped.h"
 #include "worker.h"
 
+/* Each of them has a thread, which needs a stack */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define FILES 4
+#else
 #define FILES 8
+#endif
 
 /* Only clang has this */
 #ifndef __has_feature
@@ -48,6 +60,11 @@ static pthread_t test_thread;
 static bool starting_worker; /* Only for the thread of the test */
 
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
+#ifdef __ZEPHYR__
+/* Ocre does not use the one of POSIX there */
+#define __real_eventfd __real_zvfs_eventfd
+#define __wrap_eventfd __wrap_zvfs_eventfd
+#endif
 int __real_eventfd(unsigned int value, int flags);
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*function)(void *), void *arg);
 
@@ -140,9 +157,11 @@ static int pipe_open(void *mnt, const char *path, struct ocre_vfs_file *file)
 {
 	TEST_ASSERT_LESS_THAN_INT(FILES, next_pipe);
 	file->data = &pipes[next_pipe++];
-	__atomic_store_n(&((struct pipe_file *)file->data)->timeout, 0, __ATOMIC_SEQ_CST);
+	shared_time_set(&((struct pipe_file *)file->data)->timeout, 0);
 
-	return pipe(((struct pipe_file *)file->data)->fds) ? -errno : 0;
+	make_pipe(((struct pipe_file *)file->data)->fds);
+
+	return 0;
 }
 
 static void pipe_close(struct ocre_vfs_file *file)
@@ -172,7 +191,7 @@ static int pipe_poll(struct ocre_vfs_file *file, int64_t *timeout)
 	}
 
 	ocre_vfs_watch(file, data->fds[0], OCRE_VFS_READ, timeout);
-	__atomic_store_n(&data->timeout, *timeout, __ATOMIC_SEQ_CST);
+	shared_time_set(&data->timeout, *timeout);
 
 	return 0;
 }
@@ -187,39 +206,24 @@ static const struct ocre_vfs_driver pipe_driver = {
 
 static int fds_before;
 
-static int count_threads(void)
-{
-	int count = 0;
-	char line[128];
-	FILE *status = fopen("/proc/self/status", "r");
-
-	while (fgets(line, sizeof(line), status)) {
-		sscanf(line, "Threads: %d", &count);
-	}
-
-	fclose(status);
-
-	return count;
-}
-
 static void wait_for_threads(int count)
 {
-	for (int i = 0; i < 500 && count_threads() != count; i++) {
+	for (int i = 0; i < 500 && worker_count_threads() != count; i++) {
 		usleep(10000);
 	}
 
-	TEST_ASSERT_EQUAL_INT(count, count_threads());
+	TEST_ASSERT_EQUAL_INT(count, worker_count_threads());
 }
 
 /* The last poll() of the driver for this file got this time limit */
 
-static void wait_for_timeout(const struct pipe_file *data, int64_t timeout)
+static void wait_for_timeout(struct pipe_file *data, int64_t timeout)
 {
-	for (int i = 0; i < 500 && __atomic_load_n(&data->timeout, __ATOMIC_SEQ_CST) != timeout; i++) {
+	for (int i = 0; i < 500 && shared_time_get(&data->timeout) != timeout; i++) {
 		usleep(10000);
 	}
 
-	TEST_ASSERT_TRUE(__atomic_load_n(&data->timeout, __ATOMIC_SEQ_CST) == timeout);
+	TEST_ASSERT_TRUE(shared_time_get(&data->timeout) == timeout);
 }
 
 /* The thread of the driver was started since then, and not more than once each second. A slow machine can need longer
@@ -240,7 +244,7 @@ void setUp(void)
 {
 	next_pipe = 0;
 	fds_before = count_open_fds();
-	threads_before = count_threads();
+	threads_before = worker_count_threads();
 	TEST_ASSERT_TRUE(mounted_create("watched"));
 }
 
@@ -322,7 +326,7 @@ static void test_several_files(void)
 
 	/* One thread for all of them */
 
-	TEST_ASSERT_EQUAL_INT(threads_before + FILES + 1, count_threads());
+	TEST_ASSERT_EQUAL_INT(threads_before + FILES + 1, worker_count_threads());
 
 	/* In another order. Also close some while the thread waits for them. */
 
@@ -348,7 +352,7 @@ static void test_replace(void)
 	int64_t timeout = OCRE_VFS_FOREVER;
 	int other[2];
 
-	TEST_ASSERT_EQUAL_INT(0, pipe(other));
+	make_pipe(other);
 	ocre_vfs_watch(file, pipes[0].fds[0], OCRE_VFS_READ, &timeout);
 
 	/* A pipe can always be written. This happens at once. */
@@ -393,8 +397,9 @@ static void test_shared(void)
 
 	/* None of the events can happen here */
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, ends));
-	TEST_ASSERT_EQUAL_INT(0, pipe(other));
+	make_connection(ends);
+	never_wait(ends);
+	make_pipe(other);
 
 	while (write(ends[0], data, sizeof(data)) > 0) {
 	}
@@ -595,6 +600,7 @@ static void test_too_many_files(void)
 	}
 }
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 /* A new process has a copy of the memory, but not the threads. It is the same in NuttX, where all the programs have the
  * same variables: the thread of a program that was killed is gone, and the next program has the variables. */
 
@@ -633,6 +639,9 @@ static void test_other_program(void)
 	ocre_vfs_close(file);
 	TEST_ASSERT_EQUAL_INT(0, status);
 }
+#else
+SKIPPED_TEST(test_other_program, "A board has no fork()")
+#endif
 
 static int open_and_close(void *arg)
 {
@@ -663,6 +672,11 @@ static void test_stress(void)
 	}
 }
 
+/* The thread sanitizer starts a thread of its own together with the first one. The tests count the threads, so they
+ * also have to wait until the system has removed this one, which can be a moment after pthread_join().
+ */
+
+#ifdef __linux__
 static void *get_id(void *arg)
 {
 	*(long *)arg = syscall(SYS_gettid);
@@ -670,26 +684,37 @@ static void *get_id(void *arg)
 	return NULL;
 }
 
-int main(void)
+static bool start_first_thread(void)
 {
-	pthread_t thread;
 	long id;
 	char path[64];
-
-	test_thread = pthread_self();
-
-	/* The thread sanitizer starts a thread of its own together with the first one. The tests count the threads, so
-	 * they also have to wait until the system has removed this one, which can be a moment after pthread_join().
-	 */
+	pthread_t thread;
 
 	if (pthread_create(&thread, NULL, get_id, &id) || pthread_join(thread, NULL)) {
-		return 1;
+		return false;
 	}
 
 	snprintf(path, sizeof(path), "/proc/self/task/%ld", id);
 
 	while (!access(path, F_OK)) {
 		usleep(1000);
+	}
+
+	return true;
+}
+#else
+static bool start_first_thread(void)
+{
+	return true;
+}
+#endif
+
+int main(void)
+{
+	test_thread = pthread_self();
+
+	if (!start_first_thread()) {
+		return 1;
 	}
 
 	/* Not with an assertion, which needs a test that it can end */

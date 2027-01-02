@@ -11,8 +11,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <unity.h>
 
@@ -494,12 +496,17 @@ static void test_errors(void)
 		{"/f=number,n=4", 0, NULL, "Invalid value for the option 'n': '4'"},
 		/* The reason of the driver is better than the number that it returns */
 		{"/f=fake", -EPERM, "This is the reason", "This is the reason"},
-		{"/f=fake", -EPERM, NULL, "Cannot mount '/f=fake': Operation not permitted"},
+		{"/f=fake", -EPERM, NULL, "Cannot mount '/f=fake': %s"},
 		{"/f=fake", -ENOMEM, NULL, "Not enough memory"},
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		char expected[128];
 		struct ocre_error error = {0};
+
+		/* Each system has its own text for the number */
+
+		snprintf(expected, sizeof(expected), cases[i].text, strerror(-cases[i].result));
 
 		/* The first one also has to be unmounted. Only the last one can fail. */
 
@@ -510,7 +517,7 @@ static void test_errors(void)
 					NULL, NULL, &error),
 			cases[i].device);
 		TEST_ASSERT_EQUAL_INT(OCRE_ERROR_FAILED, error.code);
-		TEST_ASSERT_EQUAL_STRING(cases[i].text, error.text);
+		TEST_ASSERT_EQUAL_STRING(expected, error.text);
 		TEST_ASSERT_EQUAL_INT(0, driver.mounted);
 		ocre_error_clear(&error);
 	}
@@ -912,7 +919,7 @@ static void test_small_drivers(void)
 /* A server can only have accept(). Its clients cannot be read, because the driver does not have the function. */
 
 static const struct ocre_vfs_driver server_driver = {
-	.name = "server",
+	.name = "fake-server",
 	.close = fake_close,
 	.accept = fake_accept,
 };
@@ -921,7 +928,7 @@ static void test_accept(void)
 {
 	struct ocre_vfs_file *client = NULL;
 
-	vfs = create("/s=server");
+	vfs = create("/s=fake-server");
 	ocre_vfs_start(vfs);
 
 	struct ocre_vfs_file *server = open_file("/s", READ_WRITE, false);
@@ -1017,6 +1024,7 @@ static void test_notify(void)
 
 	ocre_vfs_notify(file);
 	while (__atomic_load_n(&driver.reads, __ATOMIC_SEQ_CST) == reads) {
+		usleep(1000);
 	}
 	TEST_ASSERT_TRUE(worker_wait_blocked(&worker));
 
@@ -1039,6 +1047,7 @@ static void test_timeout(void)
 	set_result(&driver.read_result, -EAGAIN);
 	worker_start(&worker, read_one, file);
 	while (__atomic_load_n(&driver.reads, __ATOMIC_SEQ_CST) < 2) {
+		usleep(1000);
 	}
 	TEST_ASSERT_TRUE(ocre_vfs_now() - start >= 50 * MS);
 
@@ -1055,6 +1064,7 @@ static void test_timeout(void)
 	set_result(&driver.read_result, -EAGAIN);
 	worker_start(&worker, read_one, file);
 	while (__atomic_load_n(&driver.reads, __ATOMIC_SEQ_CST) < before + 10) {
+		usleep(1000);
 	}
 	TEST_ASSERT_TRUE(ocre_vfs_now() - second_start >= 9 * MS);
 	set_result(&driver.read_result, 0);

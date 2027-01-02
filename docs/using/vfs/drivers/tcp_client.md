@@ -110,6 +110,7 @@ On a connection that worked before:
 | Connections for each option `-D` | 256 | 5 by default | The same |
 | Data that can wait, for each direction | Much, often some megabytes | Usually only some KB | The same |
 | `shutdown()` | Yes | Yes | Only with `SHUT_RD`. The others fail with `ENOTSUP` |
+| `write()` after the server has reset the connection | Fails with `EPIPE` | The same | Fails with `ENOTCONN` |
 | `write()` with `O_NONBLOCK` | Never waits | Can wait up to 3 seconds if a [device does not answer](#a-device-that-does-not-answer-on-nuttx) | Can wait up to 100 ms |
 | Notices a server that has [disappeared](#limits) | Yes | Yes, but this was not tested in the simulator | Yes, with an [option](#options-of-the-systems) |
 
