@@ -131,9 +131,10 @@ The simulators can also be tested through the [remote control](../../using/Remot
 tests/system/cli/test_cli.py nuttx sim build/sim-cli --remote build/client/src/programs/daemon/ocre
 ```
 
-For Zephyr, from the directory of the west workspace:
+For Zephyr, from the directory of the west workspace. This needs the firmware for `native_sim`, because the one for QEMU has no remote control:
 
 ```sh
+ocre-runtime/tests/system/cli/build.sh native_sim/native/64
 ocre-runtime/tests/system/cli/test_cli.py firmware build --remote ocre-runtime/build/client/src/programs/daemon/ocre
 ```
 

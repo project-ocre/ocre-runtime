@@ -83,6 +83,14 @@ python3 -m venv ~/esptool-venv
 ~/esptool-venv/bin/esptool --baud 921600 write-flash 0x0 build/zephyr/merged.bin
 ```
 
+On Windows:
+
+```bat
+py -m venv esptool-venv
+.\esptool-venv\Scripts\pip install esptool
+.\esptool-venv\Scripts\esptool --baud 921600 write-flash 0x0 build\zephyr\merged.bin
+```
+
 Its own virtual environment is necessary because Ubuntu and Debian do not let `pip` change the Python packages of the system.
 
 This is also faster, because it compresses the data.

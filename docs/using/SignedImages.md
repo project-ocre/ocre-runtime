@@ -139,7 +139,7 @@ cosign verify --key release.pem --insecure-ignore-tlog=true ghcr.io/user/hello:1
 | System | Where the public keys are |
 |---|---|
 | Linux, with the packages | The files in `/etc/ocre/trust`, for the daemon and for daemonless |
-| Linux, if you have built Ocre yourself | The files in `src/ocre/etc/ocre/trust`, in the directory of the build |
+| Linux, if you have built Ocre yourself, without [`OCRE_SYSTEM_PATHS`](../building/Linux.md#build-options) | The files in `src/ocre/etc/ocre/trust`, in the directory where you start `ocre` or `ocred` |
 | NuttX and Zephyr, in the firmware | The option `CONFIG_OCRE_TRUST_FILES` for [NuttX](../building/application/NuttxConfiguration.md#images), and `OCRE_TRUST_FILES` for [Zephyr](../building/application/ZephyrConfiguration.md#images) |
 | NuttX and Zephyr, in the flash | The files in `trust` of the working directory, such as `/data/ocre/trust`. They are added to the ones in the firmware |
 
