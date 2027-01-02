@@ -1,0 +1,124 @@
+drivers/pipes: Leave room for all the poll() calls of a pseudo terminal.
+
+A pipe only had room for two of them, but the two sides of a pseudo terminal can
+need four. When you paste much text over SSH while the program writes, poll()
+could tell the SSH server that there is space although there is none. Then the
+server tried it again and again, and nothing with a lower priority could run.
+
+There is no pull request for it yet.
+
+Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
+
+From 52477edcd9b738e1e9a46bb3ca37658ba68ca544 Mon Sep 17 00:00:00 2001
+From: Marco Casaroli <marco.casaroli@gmail.com>
+Date: Sat, 2 Jan 2027 03:14:13 +0100
+Subject: [PATCH] drivers/pipes: leave room for all the poll waiters of a
+ pseudo-terminal
+
+Both ends of a pipe share its poll waiters, and by default there are 2. But
+each side of a pseudo-terminal can have 2, and each of them is registered in
+both pipes, because it also waits for the hang-up.
+
+An SSH server waits for output and for space with two descriptors of the
+master. If the program in the slave also waits for space then, the poll() of
+one of them gets POLLERR. The server thinks that it can write, gets EAGAIN,
+and tries again forever. With a higher priority than the program, it never
+lets it run, so that there is never space.
+
+With a pseudo-terminal, a pipe now has at least 4 waiters, also if an
+existing configuration says 2.
+
+Assisted-by: Claude Code:claude-opus-5-6
+Signed-off-by: Marco Casaroli <marco.casaroli@gmail.com>
+---
+ drivers/pipes/pipe_common.c | 10 +++++-----
+ drivers/pipes/pipe_common.h | 14 ++++++++++++--
+ 2 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/pipes/pipe_common.c b/drivers/pipes/pipe_common.c
+index 0326231c..a2759d75 100644
+--- a/drivers/pipes/pipe_common.c
++++ b/drivers/pipes/pipe_common.c
+@@ -126,7 +126,7 @@ static void pipecommon_pollnotify(FAR struct pipe_dev_s *dev,
+   int wrong = event == POLLIN ? O_WRONLY : O_RDONLY;
+   int i;
+ 
+-  for (i = 0; i < CONFIG_DEV_PIPE_NPOLLWAITERS; i++)
++  for (i = 0; i < PIPE_NPOLLWAITERS; i++)
+     {
+       if (dev->d_fdsmode[i] != wrong)
+         {
+@@ -406,7 +406,7 @@ int pipecommon_close(FAR struct file *filep)
+ 
+               if (PIPE_IS_POLICY_0(dev->d_flags))
+                 {
+-                  poll_notify(dev->d_fds, CONFIG_DEV_PIPE_NPOLLWAITERS,
++                  poll_notify(dev->d_fds, PIPE_NPOLLWAITERS,
+                               POLLHUP);
+                 }
+ 
+@@ -426,7 +426,7 @@ int pipecommon_close(FAR struct file *filep)
+                 {
+                   /* Inform poll writers that other end closed. */
+ 
+-                  poll_notify(dev->d_fds, CONFIG_DEV_PIPE_NPOLLWAITERS,
++                  poll_notify(dev->d_fds, PIPE_NPOLLWAITERS,
+                               POLLERR);
+                   pipecommon_wakeup(&dev->d_wrsem);
+                 }
+@@ -1000,7 +1000,7 @@ int pipecommon_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+        * slot for the poll structure reference
+        */
+ 
+-      for (i = 0; i < CONFIG_DEV_PIPE_NPOLLWAITERS; i++)
++      for (i = 0; i < PIPE_NPOLLWAITERS; i++)
+         {
+           /* Find an available slot */
+ 
+@@ -1015,7 +1015,7 @@ int pipecommon_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+             }
+         }
+ 
+-      if (i >= CONFIG_DEV_PIPE_NPOLLWAITERS)
++      if (i >= PIPE_NPOLLWAITERS)
+         {
+           fds->priv = NULL;
+           ret       = -EBUSY;
+diff --git a/drivers/pipes/pipe_common.h b/drivers/pipes/pipe_common.h
+index 0a23a28b..8ddf3509 100644
+--- a/drivers/pipes/pipe_common.h
++++ b/drivers/pipes/pipe_common.h
+@@ -79,6 +79,16 @@
+ #  define CONFIG_DEV_PIPE_NPOLLWAITERS 2
+ #endif
+ 
++/* Both ends of a pipe share the waiters.  A pseudo-terminal needs at least
++ * 4: each of its sides can have two, and waits on both pipes for a hang-up.
++ */
++
++#if defined(CONFIG_PSEUDOTERM) && CONFIG_DEV_PIPE_NPOLLWAITERS < 4
++#  define PIPE_NPOLLWAITERS 4
++#else
++#  define PIPE_NPOLLWAITERS CONFIG_DEV_PIPE_NPOLLWAITERS
++#endif
++
+ /* Maximum number of open's supported on pipe */
+ 
+ #define CONFIG_DEV_PIPE_MAXUSER 255
+@@ -142,11 +152,11 @@ struct pipe_dev_s
+    * retained in the f_priv field of the 'struct file'.
+    */
+ 
+-  FAR struct pollfd_s *d_fds[CONFIG_DEV_PIPE_NPOLLWAITERS];
++  FAR struct pollfd_s *d_fds[PIPE_NPOLLWAITERS];
+ 
+   /* The access mode (O_ACCMODE) of each poll waiter */
+ 
+-  uint8_t d_fdsmode[CONFIG_DEV_PIPE_NPOLLWAITERS];
++  uint8_t d_fdsmode[PIPE_NPOLLWAITERS];
+ };
+ 
+ /****************************************************************************
+-- 
+2.98.0
+
