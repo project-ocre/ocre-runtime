@@ -80,6 +80,11 @@ class Suites(unittest.TestCase):
         self.replace(LINUX, "        test_vfs.testpass\n", "")
         self.check("CI does not run 'vfs' on linux.")
 
+    def test_in_a_comment_on_linux(self):
+        self.replace(LINUX, "        test_vfs.testpass\n",
+                     "        # test_vfs.testpass\n")
+        self.check("CI does not run 'vfs' on linux.")
+
     def test_missing_on_nuttx(self):
         self.replace(NUTTX, " vfs programs", " programs")
         self.check("CI does not run 'vfs' on nuttx (sim)",

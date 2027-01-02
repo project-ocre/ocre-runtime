@@ -95,15 +95,16 @@ def find_conditions(root):
             if directive := re.match(r"\s*#\s*(if|endif)", line):
                 conditions = conditions + \
                     [line.strip()] if directive[1] == "if" else conditions[:-1]
-            elif conditions and re.search(r"\bRUN_TEST\(", line):
+            elif conditions and re.search(r"\bRUN_TEST\s*\(", line):
                 yield f"{path.relative_to(root)}:{number}: this test does not run everywhere, because of " \
                     f"'{conditions[-1]}'. Use SKIPPED_TEST() with the reason."
 
 
 def find_linux(root, place):
-    """What "make run-systests" runs in this directory"""
+    """What "make run-systests" runs in this directory, without the comments"""
     text = (root / "tests/system" /
             DIRECTORIES[place] / "CMakeLists.txt").read_text(encoding="utf-8")
+    text = re.sub(r"#.*", "", text)
     target = re.search(
         r"add_custom_target\(run-systests\b(.*?)\n\)", text, re.DOTALL)
 

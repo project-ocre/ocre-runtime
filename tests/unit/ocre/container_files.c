@@ -947,6 +947,7 @@ static void test_leftovers(void)
 		TEST_ASSERT_EQUAL_INT(rc == 1, tmp_exists("volumes/w"));
 
 		if (failed && rc == 1) {
+			TEST_ASSERT_FALSE(tmp_exists("volumes/w/settings"));
 			TEST_ASSERT_EQUAL_INT(0, ocre_volume_remove(tmp_dir, "w", NULL));
 			tmp_mkdir("volumes/.d");
 			tmp_write("volumes/.d/settings", "half", 4);

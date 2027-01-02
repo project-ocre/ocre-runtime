@@ -86,6 +86,9 @@ void capture_start(void)
 	for (int i = 0; i < 2; i++) {
 		files[i] = ocre_platform_open_stream(
 			&(struct ocre_platform_stream){.write = write_output, .arg = i ? files : NULL});
+		if (files[i] < 0 && i) {
+			close(files[0]);
+		}
 		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, files[i]);
 	}
 

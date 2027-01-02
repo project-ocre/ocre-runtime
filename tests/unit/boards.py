@@ -49,6 +49,10 @@ MISSING = {
 }
 
 MAIN = re.compile(r"^int\s+main\s*\(", re.M)
+# A comment, or a text that could look like one
+COMMENT = re.compile(
+    r"""/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
+CONTINUED = re.compile(r"(?:[^\n]*\\\n)+[^\n]*")
 
 
 def unit_test_name(name):
@@ -83,13 +87,21 @@ def is_option(condition, options):
     return bool(words) and words <= options
 
 
+def simplify(text):
+    """Without comments, and with each long directive on one line. The numbers of the lines stay the same."""
+    text = COMMENT.sub(lambda match: match[0] if match[0][0] != "/" else " " +
+                       "\n" * match[0].count("\n"), text)
+
+    return CONTINUED.sub(lambda match: match[0].replace("\\\n", " ") + "\n" * match[0].count("\\\n"), text)
+
+
 def conditions_of(text, options=frozenset()):
     """Each line that only some systems have, and that decides which cases run: the line, the condition, the problem"""
     conditions = []
     in_main = False
     # "int" can be on the line before
     text = MAIN.sub(lambda match: "\n" *
-                    match[0].count("\n") + "int main(", text)
+                    match[0].count("\n") + "int main(", simplify(text))
     for number, line in enumerate(text.splitlines(), 1):
         in_main = (in_main or line.startswith("int main(")) and line != "}"
         directive = re.match(
@@ -101,7 +113,7 @@ def conditions_of(text, options=frozenset()):
             conditions = conditions[:-1]
         elif directive and conditions:
             conditions[-1] += f" ... {directive[1]}{directive[2]}"
-        elif re.search(r"\bRUN_TEST\(", line):
+        elif re.search(r"\bRUN_TEST\s*\(", line):
             problem = "this test does not run everywhere"
         elif in_main and re.search(r"\breturn\b", line):
             problem = "main() does not end at the same place everywhere"
@@ -269,7 +281,8 @@ def make_makefile(tests):
             objects.append(f"unit/{test.name}/{number}-{Path(source).stem}.o")
             options = " ".join(shlex.quote(
                 f"-D{option}") if '"' in option else f"-D{option}" for option in test.options)
-            text += (f"\n{objects[-1]}: $(OCRE)/{source} | context\n"
+            # The options of the test are only in the file with this rule
+            text += (f"\n{objects[-1]}: $(OCRE)/{source} generated/unit_tests.mk | context\n"
                      "\t$(Q) mkdir -p $(@D)\n"
                      f"\t$(call COMPILE,$<,$@,$(UNIT_CFLAGS) {options})\n")
         parts += objects

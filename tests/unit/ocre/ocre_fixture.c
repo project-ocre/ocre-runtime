@@ -135,9 +135,11 @@ void ocre_fixture_tear_down(void)
 	fail_alloc_stop();
 	capture_stop();
 
+	int rc = 0;
+
 #ifndef OCRE_TEST_BOARD_DIRECTORY
 	if (old_directory[0]) {
-		TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
+		rc = chdir(old_directory);
 		old_directory[0] = '\0';
 	}
 #endif
@@ -159,6 +161,7 @@ void ocre_fixture_tear_down(void)
 	fake_runtime_free();
 	tmp_dir_remove();
 
+	TEST_ASSERT_EQUAL_INT(0, rc);
 	TEST_ASSERT_EQUAL_STRING("", wrong);
 	TEST_ASSERT_EQUAL_INT(fake.init_count, fake.deinit_count);
 	TEST_ASSERT_NULL_MESSAGE(fake.misuse, fake.misuse);

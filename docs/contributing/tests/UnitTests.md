@@ -59,7 +59,7 @@ tests/system/zephyr/run_suites.sh mps2/an521/cpu0 unit
 With the complete list, the build and the run take some minutes. To work on a few tests, put their names into the variable `OCRE_UNIT_TESTS`, separated by spaces, and use another build directory. A name that is not in the list is an error. CI and the scripts never set it:
 
 ```sh
-OCRE_UNIT_TESTS="store vfs_net" tests/system/nuttx/build.sh sim unit build/few
+OCRE_UNIT_TESTS="storage vfs_net" tests/system/nuttx/build.sh sim unit build/few
 ```
 
 They use the same Ocre Library as the rest of the firmware, with the configuration and the C library of the board. So they find what is different there: 32 bits, the alignment, the size of the stack, or a limit.

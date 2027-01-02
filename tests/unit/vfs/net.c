@@ -394,7 +394,8 @@ static void set_gate(bool closed)
 	pthread_mutex_unlock(&gate_lock);
 }
 
-static void wait_until(const int *number, int value)
+/* Returns an error after 30 seconds */
+static int wait_for_number(const int *number, int value)
 {
 	int rc = 0;
 	struct timespec end;
@@ -408,7 +409,13 @@ static void wait_until(const int *number, int value)
 	}
 
 	pthread_mutex_unlock(&gate_lock);
-	TEST_ASSERT_EQUAL_INT(0, rc);
+
+	return rc;
+}
+
+static void wait_until(const int *number, int value)
+{
+	TEST_ASSERT_EQUAL_INT(0, wait_for_number(number, value));
 }
 
 static void set_answer(int addresses, int error)
@@ -441,12 +448,16 @@ void tearDown(void)
 	__atomic_store_n(&fail_alloc_in_thread, 0, __ATOMIC_SEQ_CST);
 	set_gate(false);
 	gate_name = NULL;
-	wait_until(&waiting, 0);
+
+	/* After a test that failed, an assertion ends this function. So they are at the end. */
+
+	const int rc_waiting = wait_for_number(&waiting, 0);
+
 	mounted_destroy();
 
 	/* All of them, or they could disturb the next test, and the sanitizer could see their memory as lost */
 
-	wait_until(&ended, started);
+	const int rc_ended = wait_for_number(&ended, started);
 
 	/* The thread that watches the sockets closes its event a moment later */
 
@@ -454,6 +465,8 @@ void tearDown(void)
 		usleep(10000);
 	}
 
+	TEST_ASSERT_EQUAL_INT(0, rc_waiting);
+	TEST_ASSERT_EQUAL_INT(0, rc_ended);
 	TEST_ASSERT_EQUAL_INT(fds_before, count_open_fds());
 }
 
