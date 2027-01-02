@@ -12,6 +12,8 @@ With both copies in the firmware, they were there twice.
 
 Without CONFIG_MBEDTLS_THREADING_C, nothing changes.
 
+https://github.com/apache/nuttx/pull/24766
+
 Remove this file when the pinned commit in src/samples/firmware/nuttx/build.sh has the correction.
 
 diff --git a/arch/risc-v/src/common/espressif/Wireless.cmake b/arch/risc-v/src/common/espressif/Wireless.cmake
