@@ -198,7 +198,7 @@ Several options are separated by a comma, and `,`, `=` and `\` in a value have a
 
 | System | Where the file is |
 |---|---|
-| Linux | `/etc/ocre/registries`. If you have built Ocre yourself, without [`OCRE_SYSTEM_PATHS`](../building/Linux.md#build-options), `src/ocre/etc/ocre/registries` in the directory where you start `ocre` or `ocred` |
+| Linux | `/etc/ocre/registries`. If you have built Ocre yourself, without [`OCRE_SYSTEM_PATHS`](../building/Linux.md#build-options), `src/ocre/etc/ocre/registries` in the current directory of the program that downloads: where you have started `ocred` for the daemon, and where you start `ocre` for daemonless |
 | NuttX and Zephyr | `registries` in the working directory, such as `/data/ocre/registries` |
 
 Ocre reads the file for each download, so a change needs no restart. If a line is not valid, all the downloads fail, and the message has the number of the line: `Line 2 of '/etc/ocre/registries' is not valid: 'docker.io'`.
