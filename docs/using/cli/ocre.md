@@ -647,6 +647,8 @@ An image that is given with its digest has no name in the file. [Save an image](
 
 On Zephyr, `-o` is always necessary. <!-- only: zephyr -->
 
+On Zephyr, do not save to the same file from two shells at the same time. Ocre does not notice it there, and the file is damaged. <!-- only: zephyr -->
+
 ### ocre image inspect
 
 Shows what an image says about itself, before a container uses it.

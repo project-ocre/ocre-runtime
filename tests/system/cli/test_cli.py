@@ -1669,9 +1669,17 @@ class Registries(TestCase):
         self.assertRefused(f"'{self.name}' does not exist, or it is private")
         self.assertEqual((f"Failed to log in: '{host}' does not accept this user and password\n", False),
                          self.log_in("wrong"))
+        # Somebody who does not want it anymore
+        for key in (CTRL_C, "\x04"):
+            with self.subTest(key):
+                first.start_command(f"ocre login -u user {host}")
+                first.expect("Password: ")
+                first.type("secret" + key)
+                self.assertEqual(
+                    ("Failed to read the password\n", False), first.finish_command())
         self.assertRefused(f"'{self.name}' does not exist, or it is private")
-        # Nobody sees what is typed
-        self.assertEqual(("", True), self.log_in("secret"))
+        # Nobody sees what is typed. Backspace and Delete are the same key.
+        self.assertEqual(("", True), self.log_in("\x7fsecrx\x7fey\bt"))
         self.registry.authorizations.clear()
         self.assertDownloaded(self.digest, f"ocre pull {self.name}")
         self.assertEqual({f"Bearer {self.registry.token}"},

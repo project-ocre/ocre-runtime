@@ -13,22 +13,30 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __ZEPHYR__
+#include <zephyr/sys/sys_getopt.h>
+#else
 #include <termios.h>
+#endif
 #include <unistd.h>
 
 #include <unity.h>
 
 #include <ocre/shell/shell.h>
 
+#include <ocre/platform/memory.h>
+
 #include "capture.h"
 #include "fail_alloc.h"
 #include "fake_ocre.h"
 #include "files.h"
+#include "known_bug.h"
+#include "make_pipe.h"
+#include "skipped.h"
 
 #define DIGEST	     "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 #define SHORT_DIGEST "ba7816bf8f01"
@@ -56,10 +64,16 @@ void tearDown(void)
 
 static int cancel_fd = -1;
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define SLOW_TEXT 8192
+#else
+#define SLOW_TEXT (3 * 65536) /* A pipe has at least one page, which can have 64 KB */
+#endif
+
 /* The other end of the output, for a program that reads it slowly: only when the shell has to wait for it */
 static int slow_reader = -1;
 static int polls;
-static char slow_text[3 * 65536]; /* A pipe has at least one page, which can have 64 KB */
+static char *slow_text;
 static size_t slow_len;
 
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
@@ -77,12 +91,45 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 		return -1;
 	}
 
-	const ssize_t len = read(slow_reader, slow_text + slow_len, sizeof(slow_text) - 1 - slow_len);
+	const ssize_t len = read(slow_reader, slow_text + slow_len, SLOW_TEXT - 1 - slow_len);
 
 	TEST_ASSERT_GREATER_THAN_INT(0, len);
 	slow_len += len;
 
 	return __real_poll(fds, count, 0);
+}
+
+/* The same as in a new process */
+static void reset_options(void)
+{
+#ifdef __ZEPHYR__
+	/* The shell of Zephyr does this before each command */
+
+	sys_getopt_init();
+#else
+	optind = 0;
+	opterr = 0;
+#endif
+}
+
+/* As the program of the user calls it. The output is captured. */
+static int run_with(struct ocre_shell_io io, int argc, char *argv[])
+{
+	reset_options();
+
+	/* The memory for the test itself is not the one that is missing */
+
+	fail_alloc_pause(true);
+	capture_start();
+	fail_alloc_pause(false);
+	io.out = captured_file(STDOUT_FILENO);
+	io.err = captured_file(STDERR_FILENO);
+
+	const int rc = ocre_shell(fake_context, &io, argc, argv);
+
+	capture_stop();
+
+	return rc;
 }
 
 /* Run with separate arguments. The strings are never modified, so it is fine to remove the const. */
@@ -96,18 +143,7 @@ static int run_args(const char *const *args)
 		argc++;
 	}
 
-	/* The same as in a new process. In Zephyr, the shell also does this before each command. */
-
-	optind = 0;
-	opterr = 0;
-
-	capture_start();
-	int result =
-		ocre_shell(fake_context,
-			   &(struct ocre_shell_io){
-				   .in = STDIN_FILENO, .cancel = cancel_fd, .out = STDOUT_FILENO, .err = STDERR_FILENO},
-			   argc, argv);
-	capture_stop();
+	const int result = run_with((struct ocre_shell_io){.in = fake.input, .cancel = cancel_fd}, argc, argv);
 
 	for (int i = 0; i < FAKE_OCRE_CONTAINERS; i++) {
 		TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake.containers[i].held, "The container was not released");
@@ -193,22 +229,24 @@ static void test_slow_reader(void)
 {
 	int ends[2];
 	char *argv[] = {"ocre", "version", NULL};
-	static char filler[8192];
+	static char filler[512];
 
 	TEST_ASSERT_EQUAL_INT(0, run("version"));
-	TEST_ASSERT_EQUAL_INT(0, pipe2(ends, O_CLOEXEC | O_NONBLOCK));
+	make_pipe(ends);
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
+	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[1], F_SETFL, O_NONBLOCK));
 
 	size_t filled = 0;
 	ssize_t len;
-
-	TEST_ASSERT_GREATER_THAN_INT(0, fcntl(ends[1], F_SETPIPE_SZ, 4096));
 
 	while ((len = write(ends[1], filler, sizeof(filler))) > 0) {
 		filled += len;
 	}
 
+	slow_text = ocre_platform_malloc(SLOW_TEXT);
+	TEST_ASSERT_NOT_NULL(slow_text);
 	slow_reader = ends[0];
-	optind = 0;
+	reset_options();
 
 	const int rc = ocre_shell(
 		fake_context,
@@ -220,12 +258,14 @@ static void test_slow_reader(void)
 	TEST_ASSERT_EQUAL_INT(0, rc);
 	TEST_ASSERT_GREATER_THAN_INT(1, polls);
 
-	while ((len = read(ends[0], slow_text + slow_len, sizeof(slow_text) - 1 - slow_len)) > 0) {
+	while ((len = read(ends[0], slow_text + slow_len, SLOW_TEXT - 1 - slow_len)) > 0) {
 		slow_len += len;
 	}
 
-	TEST_ASSERT_LESS_THAN_size_t(sizeof(slow_text) - 1, slow_len);
+	TEST_ASSERT_LESS_THAN_size_t(SLOW_TEXT - 1, slow_len);
+	slow_text[slow_len] = '\0';
 	TEST_ASSERT_EQUAL_STRING(captured_stdout, slow_text + filled);
+	ocre_platform_free(slow_text);
 
 	close(ends[0]);
 	close(ends[1]);
@@ -268,8 +308,7 @@ static void count_verbose(void)
 
 static void test_set_verbose(void)
 {
-	const struct ocre_shell_io io = {
-		.in = -1, .cancel = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO, .set_verbose = count_verbose};
+	const struct ocre_shell_io io = {.in = -1, .cancel = -1, .set_verbose = count_verbose};
 
 	verbose_calls = 0;
 	add_container("c", OCRE_CONTAINER_STATUS_RUNNING);
@@ -277,12 +316,9 @@ static void test_set_verbose(void)
 	for (int verbose = 0; verbose < 2; verbose++) {
 		char *argv[] = {"ocre", verbose ? "-v" : "kill", verbose ? "kill" : "c", verbose ? "c" : NULL, NULL};
 
-		optind = 0;
 		fake.calls[0] = '\0';
 
-		capture_start();
-		int rc = ocre_shell(fake_context, &io, 3 + verbose, argv);
-		capture_stop();
+		const int rc = run_with(io, 3 + verbose, argv);
 
 		TEST_ASSERT_EQUAL_INT(0, rc);
 		TEST_ASSERT_EQUAL_STRING("kill(c) ", fake.calls);
@@ -594,7 +630,6 @@ static void test_missing_value(void)
 		{"attach --detach-keys", "Option '--detach-keys' needs a value\n"},
 		{"attach -xy c", "Invalid option '-x'\n"},
 		{"load --platform=wasip1/wasm -xy", "Invalid option '-x'\n"},
-		{"load --platform=wasip1/wasm -x", "Invalid option '-x'\n"},
 		{"load --platform=wasip1/wasm --xy -xy", "Invalid option '--xy'\n"},
 		{"image ls --digests=yes -dq", "Invalid option '--digests=yes'\n"},
 		{"load --platform=a -xy=", "Invalid option '-x'\n"},
@@ -614,6 +649,17 @@ static void test_missing_value(void)
 		ASSERT_REFUSED(cases[i].command);
 		TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, cases[i].message), cases[i].command);
 	}
+}
+
+/* The message must not have the option before it */
+static void test_invalid_option_after_another_one(void)
+{
+#ifdef __NuttX__
+	KNOWN_BUG("NuttX only changes optind in the next call of getopt()");
+#endif
+
+	ASSERT_REFUSED("load --platform=wasip1/wasm -x");
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Invalid option '-x'\n"), captured_stderr);
 }
 
 /* Commands with one container */
@@ -708,7 +754,7 @@ static void test_cancel(void)
 		add_container("c", !strcmp(command, "start c") ? OCRE_CONTAINER_STATUS_EXITED
 							       : OCRE_CONTAINER_STATUS_RUNNING);
 
-		TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+		make_pipe(ends);
 		TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
 		cancel_fd = ends[0];
 		const int rc = run(command);
@@ -732,7 +778,8 @@ static void test_cancel(void)
 	fake_ocre_reset();
 	fake.cancelled = 1;
 	fake.gone_after_kill = true;
-	cancel_fd = open("/dev/null", O_RDONLY);
+	tmp_write("cancel", "", 0);
+	cancel_fd = open(tmp_path("cancel"), O_RDONLY);
 	TEST_ASSERT_EQUAL_INT(130, run("run --rm image"));
 	close(cancel_fd);
 	cancel_fd = -1;
@@ -1204,35 +1251,29 @@ static void test_image_prune(void)
 /* Run a command with this file as its input */
 static int run_with_input(const char *command, const char *path)
 {
-	const int saved = dup(STDIN_FILENO);
 	const int fd = open(path, O_RDONLY);
 
 	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, dup2(fd, STDIN_FILENO));
-	close(fd);
+	fake.input = fd;
 
 	const int result = run(command);
 
-	dup2(saved, STDIN_FILENO);
-	close(saved);
+	fake.input = STDIN_FILENO;
+	close(fd);
 
 	return result;
 }
 
-static const struct ocre_shell_io terminal_io = {
-	.in = STDIN_FILENO, .cancel = -1, .prints = true, .terminal = true, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+static const struct ocre_shell_io terminal_io = {.in = STDIN_FILENO, .cancel = -1, .prints = true, .terminal = true};
 
 /* The command has to be refused there */
 static void refuse_in_terminal(const char *command, const char *argument, const char *message)
 {
 	fake.calls[0] = '\0';
-	optind = 0;
-	capture_start();
 
-	const int rc = ocre_shell(fake_context, &terminal_io, argument ? 3 : 2,
-				  (char *[]){"ocre", (char *)command, (char *)argument, NULL});
+	const int rc =
+		run_with(terminal_io, argument ? 3 : 2, (char *[]){"ocre", (char *)command, (char *)argument, NULL});
 
-	capture_stop();
 	TEST_ASSERT_EQUAL_INT(1, rc);
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 	TEST_ASSERT_EQUAL_STRING_LEN(message, captured_stderr, strlen(message));
@@ -1265,8 +1306,8 @@ static void test_image_load(void)
 	snprintf(command, sizeof(command), "load %s", tmp_path("missing"));
 	TEST_ASSERT_EQUAL_INT(1, run(command));
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "/missing': No such file or directory\n"),
-				     captured_stderr);
+	snprintf(command, sizeof(command), "/missing': %s\n", strerror(ENOENT));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, command), captured_stderr);
 
 	fake.result = -1;
 	snprintf(command, sizeof(command), "load %s", tmp_path("a.tar"));
@@ -1279,11 +1320,8 @@ static void test_image_load(void)
 static void assert_file(const char *name, const char *expected)
 {
 	char content[32] = "";
-	FILE *f = fopen(tmp_path(name), "rb");
 
-	TEST_ASSERT_NOT_NULL(f);
-	TEST_ASSERT_EQUAL_size_t(strlen(expected), fread(content, 1, sizeof(content) - 1, f));
-	fclose(f);
+	TEST_ASSERT_EQUAL_size_t(strlen(expected), tmp_read(name, content, sizeof(content) - 1));
 	TEST_ASSERT_EQUAL_STRING(expected, content);
 }
 
@@ -1308,38 +1346,55 @@ static void test_image_save(void)
 	assert_file("a.tar", "content");
 	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-0"));
 
-	/* Another one can save to the same file now. Its file could also be a link to something else. */
-
-	tmp_write("other", "of the user", 11);
-	TEST_ASSERT_EQUAL_INT(0, symlink("other", tmp_path("a.tar.partial-0")));
-	tmp_write("a.tar.partial-1", "not complete", 12);
-	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
-	assert_file("a.tar", "content");
-	assert_file("other", "of the user");
-	assert_file("a.tar.partial-1", "not complete");
-	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-2"));
-	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("a.tar.partial-0")));
-
 	/* The standard output, but not a terminal */
 
 	ASSERT_ACCEPTED("save a", "save(stdout names=[a]) ");
 	TEST_ASSERT_EQUAL_STRING("content", captured_stdout);
 	refuse_in_terminal("save", "a", "'ocre image save' does not write to a terminal. Use '-o FILE'\n");
 
-	/* A device is not replaced by a file */
+#ifndef __ZEPHYR__
+	/* A device is not replaced by a file. Zephyr has no files for its devices. */
 
 	ASSERT_ACCEPTED("save -o /dev/null a", "save(file names=[a]) ");
 	fake.result = -1;
 	TEST_ASSERT_EQUAL_INT(1, run("save -o /dev/null a"));
 	TEST_ASSERT_EQUAL_INT(0, access("/dev/null", W_OK));
 	TEST_ASSERT_EQUAL_INT(-1, access("/dev/null.partial-0", F_OK));
+#endif
+
+	fake.result = -1;
 	TEST_ASSERT_EQUAL_INT(1, run("save a"));
 
 	snprintf(command, sizeof(command), "save -o %s a", tmp_path("missing/a.tar"));
 	TEST_ASSERT_EQUAL_INT(1, run(command));
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
-	TEST_ASSERT_EQUAL_STRING_LEN("Failed to create '", captured_stderr, 18);
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "Failed to create '"), captured_stderr);
 }
+
+#ifndef __ZEPHYR__
+/* Another one can save to the same file now. Its file could also be a link to something else. */
+static void test_image_save_at_the_same_time(void)
+{
+	char command[256];
+
+	fake.saved_content = "content";
+	tmp_write("other", "of the user", 11);
+
+	if (!tmp_symlink("other", "a.tar.partial-0")) {
+		tmp_write("a.tar.partial-0", "not complete", 12);
+	}
+
+	tmp_write("a.tar.partial-1", "not complete", 12);
+	snprintf(command, sizeof(command), "save -o %s a b:1", tmp_path("a.tar"));
+	ASSERT_ACCEPTED(command, "save(file names=[a|b:1]) ");
+	assert_file("a.tar", "content");
+	assert_file("other", "of the user");
+	assert_file("a.tar.partial-1", "not complete");
+	TEST_ASSERT_FALSE(tmp_exists("a.tar.partial-2"));
+}
+#else
+SKIPPED_TEST(test_image_save_at_the_same_time, "Zephyr ignores O_EXCL")
+#endif
 
 static void test_pull(void)
 {
@@ -1401,7 +1456,8 @@ static void test_pull_policy(void)
 
 static void test_login(void)
 {
-	static char large[5000];
+	const size_t large_size = 5000;
+	char *large = ocre_platform_malloc(large_size);
 	static const char *const commands[] = {
 		"login",      "login ghcr.io",	       "login -u me",		"login -u",
 		"login -x",   "login -u me a.io b.io", "login a.io -u me b.io", "logout",
@@ -1427,8 +1483,9 @@ static void test_login(void)
 	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
 	TEST_ASSERT_EQUAL_STRING("The password is empty\n", captured_stderr);
 
-	memset(large, 'x', sizeof(large));
-	tmp_write("password", large, sizeof(large));
+	TEST_ASSERT_NOT_NULL(large);
+	memset(large, 'x', large_size);
+	tmp_write("password", large, large_size);
 	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
 	TEST_ASSERT_EQUAL_STRING("Failed to read the password\n", captured_stderr);
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
@@ -1436,18 +1493,24 @@ static void test_login(void)
 	/* A line with an end is enough, also if there is much more after it, or if nobody closes the input */
 
 	memcpy(large, "secret\n", 7);
-	tmp_write("password", large, sizeof(large));
+	tmp_write("password", large, large_size);
+	ocre_platform_free(large);
 	TEST_ASSERT_EQUAL_INT(0, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
 	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret)", fake.calls);
 
-	TEST_ASSERT_EQUAL_INT(0, mkfifo(tmp_path("pipe"), 0600));
+	int ends[2];
 
-	const int writer = open(tmp_path("pipe"), O_RDWR);
+	make_pipe(ends);
+	TEST_ASSERT_EQUAL_INT(7, write(ends[1], "secret\n", 7));
+	fake.input = ends[0];
 
-	TEST_ASSERT_EQUAL_INT(7, write(writer, "secret\n", 7));
-	TEST_ASSERT_EQUAL_INT(0, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("pipe")));
+	const int rc = run("login ghcr.io -u me --password-stdin");
+
+	fake.input = STDIN_FILENO;
+	TEST_ASSERT_EQUAL_INT(0, rc);
 	TEST_ASSERT_EQUAL_STRING("login(ghcr.io me secret)", fake.calls);
-	close(writer);
+	close(ends[0]);
+	close(ends[1]);
 
 	tmp_write("password", "sec\0ret\n", 8);
 	TEST_ASSERT_EQUAL_INT(1, run_with_input("login ghcr.io -u me --password-stdin", tmp_path("password")));
@@ -1463,6 +1526,7 @@ static void test_login(void)
 	TEST_ASSERT_EQUAL_STRING("Failed to log out: " FAKE_OCRE_REASON "\n", captured_stderr);
 }
 
+#ifndef __ZEPHYR__
 struct typist {
 	const char *keys;
 	int user; /* The side of the terminal with the keyboard */
@@ -1476,7 +1540,7 @@ static void *type_keys(void *arg)
 	const struct typist *typist = arg;
 
 	while (!tcgetattr(typist->terminal, &settings) && (settings.c_lflag & (ECHO | ICANON | ISIG))) {
-		sched_yield();
+		__real_poll(NULL, 0, 1); /* usleep() is the one of fake_ocre.c */
 	}
 
 	return write(typist->user, typist->keys, strlen(typist->keys)) < 0 ? NULL : arg;
@@ -1504,10 +1568,7 @@ static int log_in_at_terminal(const char *keys)
 	TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, type_keys, &typist));
 
 	fake.calls[0] = '\0';
-	optind = 0;
-	capture_start();
-	rc = ocre_shell(fake_context, &io, 5, (char *[]){"ocre", "login", "-u", "me", "ghcr.io", NULL});
-	capture_stop();
+	rc = run_with(io, 5, (char *[]){"ocre", "login", "-u", "me", "ghcr.io", NULL});
 
 	TEST_ASSERT_EQUAL_INT(0, pthread_join(thread, &typed));
 	TEST_ASSERT_NOT_NULL(typed);
@@ -1538,14 +1599,15 @@ static void test_login_at_terminal(void)
 
 	/* It would be visible */
 
-	optind = 0;
-	capture_start();
-	TEST_ASSERT_EQUAL_INT(1,
-			      ocre_shell(fake_context, &terminal_io, 6,
-					 (char *[]){"ocre", "login", "-u", "me", "--password-stdin", "ghcr.io", NULL}));
-	capture_stop();
+	TEST_ASSERT_EQUAL_INT(
+		1,
+		run_with(terminal_io, 6, (char *[]){"ocre", "login", "-u", "me", "--password-stdin", "ghcr.io", NULL}));
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 }
+#else
+SKIPPED_TEST(test_login_at_terminal,
+	     "Zephyr has no pseudo terminals. The end-to-end test test_login types the same keys in its shell.")
+#endif
 
 /* Warnings do not change the result, and the other output is only the ID */
 static void test_create_needs(void)
@@ -1614,10 +1676,9 @@ static void test_attach(void)
 
 		fake.result = active ? 0 : -1;
 		fake.containers[0].status = status;
-		optind = 0;
-		capture_start();
-		const int result = ocre_shell(fake_context, &terminal_io, 3, (char *[]){"ocre", "attach", "c", NULL});
-		capture_stop();
+
+		const int result = run_with(terminal_io, 3, (char *[]){"ocre", "attach", "c", NULL});
+
 		TEST_ASSERT_EQUAL_INT(active ? 0 : 1, result);
 		TEST_ASSERT_EQUAL_STRING(active ? "Attached to 'c'. To leave it running, type Ctrl-X, then D. "
 						  "Ctrl-C kills it.\n"
@@ -1630,22 +1691,17 @@ static void test_attach(void)
 
 	/* There is no keyboard, for example with MCUmgr */
 
-	const struct ocre_shell_io io = {.in = -1, .cancel = -1, .out = STDOUT_FILENO, .err = STDERR_FILENO};
+	const struct ocre_shell_io io = {.in = -1, .cancel = -1};
 
 	fake.calls[0] = '\0';
-	optind = 0;
-	capture_start();
-	int rc = ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "attach", "c", NULL});
-	capture_stop();
+
+	int rc = run_with(io, 3, (char *[]){"ocre", "attach", "c", NULL});
 
 	TEST_ASSERT_NOT_EQUAL(0, rc);
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
 	TEST_ASSERT_NOT_NULL(strstr(captured_stderr, "not possible to attach"));
 
-	optind = 0;
-	capture_start();
-	rc = ocre_shell(fake_context, &io, 4, (char *[]){"ocre", "logs", "-f", "c", NULL});
-	capture_stop();
+	rc = run_with(io, 4, (char *[]){"ocre", "logs", "-f", "c", NULL});
 
 	TEST_ASSERT_NOT_EQUAL(0, rc);
 	TEST_ASSERT_EQUAL_STRING("", fake.calls);
@@ -1686,7 +1742,7 @@ static void test_separate_shells(void)
 			argv[argc++] = arg;
 		}
 
-		optind = 0;
+		reset_options();
 		capture_start();
 		ocre_shell(fake_context, &io, argc, argv);
 		capture_stop();
@@ -1697,7 +1753,9 @@ static void test_separate_shells(void)
 		TEST_ASSERT_EQUAL_STRING("", captured_stderr);
 
 		for (int j = 0; j < 2; j++) {
-			ssize_t len = pread(fds[j], text[j], sizeof(text[j]) - 1, 0);
+			TEST_ASSERT_EQUAL_INT(0, lseek(fds[j], 0, SEEK_SET));
+
+			ssize_t len = read(fds[j], text[j], sizeof(text[j]) - 1);
 			TEST_ASSERT_GREATER_OR_EQUAL_INT(0, len);
 			text[j][len] = '\0';
 			close(fds[j]);
@@ -1714,7 +1772,7 @@ static void test_separate_shells(void)
 
 	const struct ocre_shell_io io = {.in = -1, .cancel = -1, .out = 7, .err = 8};
 	fake.calls[0] = '\0';
-	optind = 0;
+	reset_options();
 	TEST_ASSERT_EQUAL_INT(0, ocre_shell(fake_context, &io, 3, (char *[]){"ocre", "logs", "c", NULL}));
 	TEST_ASSERT_EQUAL_STRING("logs(c follow=0 cancel=-1 fds=7,8) ", fake.calls);
 }
@@ -1848,6 +1906,7 @@ int main(void)
 	RUN_TEST(test_exit_status);
 	RUN_TEST(test_exit_status_of_failures);
 	RUN_TEST(test_missing_value);
+	RUN_TEST(test_invalid_option_after_another_one);
 	RUN_TEST(test_container_commands_in_each_status);
 	RUN_TEST(test_stop);
 	RUN_TEST(test_cancel);
@@ -1871,6 +1930,7 @@ int main(void)
 	RUN_TEST(test_image_prune);
 	RUN_TEST(test_image_load);
 	RUN_TEST(test_image_save);
+	RUN_TEST(test_image_save_at_the_same_time);
 	RUN_TEST(test_create_needs);
 	RUN_TEST(test_pull);
 	RUN_TEST(test_pull_policy);

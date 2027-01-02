@@ -43,6 +43,7 @@ struct fake_ocre {
 	bool has_registry;	   /* There can be something to download before a container is created */
 	const char *saved_content; /**< What is written to a file with images */
 
+	int input;  /**< The file descriptor of the input of the shell. 0 is the standard input. */
 	int result; /**< Returned by the functions that change something. Zero is success. */
 	bool create_fails;
 	bool list_fails;
