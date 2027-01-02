@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ocre/platform/memory.h>
+
 #include "fake_registry.h"
 #include "http_server.h"
 
@@ -40,7 +42,7 @@ static void respond(const char *status, const char *header, const char *data, si
 		snprintf(head, sizeof(head), "HTTP/1.1 %s\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",
 			 status, header, length);
 
-	answer = malloc(len + size + 1);
+	answer = ocre_platform_malloc(len + size + 1);
 	memcpy(answer, head, len);
 	memcpy(answer + len, data, size);
 	answer_size = len + size;
@@ -211,7 +213,10 @@ static void send_referrers(const struct fake_registry *registry, bool second, co
 	const char *index = second ? find_in(registry->more, registry->more_size, "index.json", &size)
 				   : find(registry, "index.json", &size);
 	const char *entries = memchr(index, '[', size) + 1;
-	char *others = calloc(1, 256 * (size_t)registry->others + 1);
+	const size_t others_size = 256 * (size_t)registry->others + 1;
+	char *others = ocre_platform_malloc(others_size);
+
+	others[0] = '\0';
 
 	for (int i = 0; i < registry->others; i++) {
 		sprintf(others + strlen(others),
@@ -222,9 +227,9 @@ static void send_referrers(const struct fake_registry *registry, bool second, co
 
 	start_size = (size_t)(entries - index);
 
-	char *text = NULL;
-	const int len =
-		asprintf(&text, "%.*s%s%.*s", (int)start_size, index, others, (int)(size - start_size), entries);
+	char *text = ocre_platform_malloc(size + others_size);
+	const int len = snprintf(text, size + others_size, "%.*s%s%.*s", (int)start_size, index, others,
+				 (int)(size - start_size), entries);
 
 	if (registry->more && !second && (!registry->without_more || !strstr(path, registry->without_more))) {
 		snprintf(link, sizeof(link), "Link: %s\r\n",
@@ -232,8 +237,8 @@ static void send_referrers(const struct fake_registry *registry, bool second, co
 	}
 
 	respond("200 OK", link, text, (size_t)len, (size_t)len);
-	free(text);
-	free(others);
+	ocre_platform_free(text);
+	ocre_platform_free(others);
 }
 
 /* Only 4 digits of a digest */
@@ -337,10 +342,11 @@ static char *handle(void *arg, const char *request, size_t *size)
 	} else if (blob) {
 		send_part(registry, blob + strlen("/blobs/sha256:"), true, range, path);
 	} else if (registry->login_size) {
-		char *text = calloc(1, registry->login_size);
+		char *text = ocre_platform_malloc(registry->login_size);
 
+		memset(text, 0, registry->login_size);
 		respond("200 OK", "", text, registry->login_size, registry->login_size);
-		free(text);
+		ocre_platform_free(text);
 	} else {
 		respond("200 OK", "", "{}", 2, 2);
 	}

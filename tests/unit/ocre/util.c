@@ -22,6 +22,8 @@
 #include <unity.h>
 
 #include <ocre/common.h>
+#include <ocre/platform/at.h>
+#include <ocre/platform/lstat.h>
 
 #include "container_directory.h"
 #include "util/directory.h"
@@ -30,18 +32,24 @@
 
 #include "fail_alloc.h"
 #include "files.h"
+#include "skipped.h"
 
 static void reset_wrappers(void);
 
+static bool all_can_be_removed; /* On the boards, the code under test also cleans up after each test */
+
 void setUp(void)
 {
-	reset_wrappers();
+	all_can_be_removed = true;
 	tmp_dir_create();
+	reset_wrappers();
 }
 
 void tearDown(void)
 {
 	fail_alloc_stop();
+	reset_wrappers();
+	all_can_be_removed = true;
 	tmp_dir_remove();
 }
 
@@ -260,7 +268,7 @@ static void swap_directory(void)
 	swap = SWAP_NEVER;
 	snprintf(from, sizeof(from), "%s", tmp_path("tree/a"));
 	TEST_ASSERT_EQUAL_INT(0, rename(from, tmp_path("moved")));
-	TEST_ASSERT_EQUAL_INT(0, symlink("../outside", from));
+	TEST_ASSERT_TRUE(tmp_symlink("../outside", "tree/a"));
 }
 
 int __wrap_rmdir(const char *path)
@@ -273,7 +281,7 @@ int __wrap_rmdir(const char *path)
 		swap = SWAP_NEVER;
 		TEST_ASSERT_EQUAL_INT(ENOTEMPTY, errno);
 		TEST_ASSERT_EQUAL_INT(0, rename(path, tmp_path("moved")));
-		TEST_ASSERT_EQUAL_INT(0, symlink("outside", path));
+		TEST_ASSERT_TRUE(tmp_symlink("outside", "tree"));
 	}
 
 	if (root_comes_back) {
@@ -347,15 +355,23 @@ int __wrap_unlinkat(int dir, const char *name, int flags)
 {
 	struct stat st, opened;
 
+	if (all_can_be_removed) {
+		return __real_unlinkat(dir, name, flags);
+	}
+
 	if (swap == SWAP_WHILE_OPEN && !strcmp(name, "file")) {
 		swap_directory();
 	}
 
 	/* On Linux, a directory can also be removed while it is open. Other systems refuse it. There are more numbers
-	 * here than the test ever opens.
+	 * here than the test ever opens. Zephyr has no inode numbers, so it finds nothing there.
 	 */
 
-	for (int fd = 0; fd < 256 && (flags & AT_REMOVEDIR) && !__real_fstatat(dir, name, &st, 0); fd++) {
+	fail_alloc_pause(true);
+	const bool has_directory = (flags & AT_REMOVEDIR) && !__real_fstatat(dir, name, &st, 0);
+	fail_alloc_pause(false);
+
+	for (int fd = 0; has_directory && fd < 256; fd++) {
 		if (!fstat(fd, &opened) && opened.st_dev == st.st_dev && opened.st_ino == st.st_ino) {
 			removed_while_open++;
 		}
@@ -437,6 +453,7 @@ int __wrap_renameat(int dir, const char *name, int new_dir, const char *new_name
 
 static void reset_wrappers(void)
 {
+	all_can_be_removed = false;
 	removed_while_open = 0;
 	fail_remove = NULL;
 	fail_look = NULL;
@@ -500,7 +517,10 @@ static void test_rm_rf_deep_tree(void)
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
 
-/* The path of the last directory is longer than any path can be. Only openat() and mkdirat() can reach it. */
+#ifndef __ZEPHYR__
+/* The path of the last directory is longer than any path can be. Only openat() and mkdirat() can reach it. On the
+ * boards these two also need the complete path, so the last directory is the one with the longest path.
+ */
 static void test_rm_rf_long_path(void)
 {
 	char name[201] = {0};
@@ -516,7 +536,15 @@ static void test_rm_rf_long_path(void)
 	for (int i = 0; i < 2 * PATH_MAX / 200; i++) {
 		const char *next = i ? name : "0";
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+		if (mkdirat(dir, next, 0755)) {
+			TEST_ASSERT_EQUAL_INT(ENAMETOOLONG, errno);
+			TEST_ASSERT_GREATER_THAN_INT(0, i);
+			break;
+		}
+#else
 		TEST_ASSERT_EQUAL_INT(0, mkdirat(dir, next, 0755));
+#endif
 
 		const int next_dir = openat(dir, next, O_RDONLY | O_DIRECTORY);
 		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, next_dir);
@@ -533,6 +561,35 @@ static void test_rm_rf_long_path(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
+#else
+/* There, the longest path is the one of the system calls that do not use the path of a directory */
+static void test_rm_rf_long_path(void)
+{
+	char path[3 * PATH_MAX];
+
+	tmp_mkdir("tree");
+	snprintf(path, sizeof(path), "%s", tmp_path("tree"));
+
+	while (strlen(path) < 2 * PATH_MAX) {
+		size_t len = strlen(path);
+
+		path[len++] = '/';
+		memset(path + len, 'n', 200);
+		path[len + 200] = '\0';
+		TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+		strcat(path, "/file");
+
+		const int file = open(path, O_WRONLY | O_CREAT, 0644);
+
+		TEST_ASSERT_GREATER_OR_EQUAL_INT(0, file);
+		close(file);
+		path[len + 200] = '\0';
+	}
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
+	TEST_ASSERT_FALSE(tmp_exists("tree"));
+}
+#endif
 
 /* Look for a name in a directory and in the ones below it. count is how many other entries there are. */
 static bool find_name(const char *path, const char *name, int *count)
@@ -554,7 +611,9 @@ static bool find_name(const char *path, const char *name, int *count)
 		*count += strcmp(entry->d_name, name) != 0;
 		TEST_ASSERT_LESS_THAN_INT(sizeof(next), snprintf(next, sizeof(next), "%s/%s", path, entry->d_name));
 
-		if (entry->d_type == DT_DIR) {
+		struct stat st;
+
+		if (!ocre_platform_lstat(next, &st) && S_ISDIR(st.st_mode)) {
 			found = find_name(next, name, count) || found;
 		}
 	}
@@ -617,16 +676,17 @@ static void test_rm_rf_errors(void)
 	TEST_ASSERT_EQUAL_INT(EINVAL, errno);
 }
 
+#ifndef __ZEPHYR__
 /* A container can create links in its filesystem. Never remove what is outside of it. */
 static void test_rm_rf_does_not_follow_links(void)
 {
 	tmp_mkdir("outside");
 	tmp_write("outside/file", "x", 1);
 	tmp_mkdir("tree");
-	TEST_ASSERT_EQUAL_INT(0, symlink("../outside", tmp_path("tree/to-directory")));
-	TEST_ASSERT_EQUAL_INT(0, symlink(tmp_path("outside/file"), tmp_path("tree/to-file")));
-	TEST_ASSERT_EQUAL_INT(0, symlink("missing", tmp_path("tree/dangling")));
-	TEST_ASSERT_EQUAL_INT(0, symlink("outside", tmp_path("link")));
+	TEST_ASSERT_TRUE(tmp_symlink("../outside", "tree/to-directory"));
+	TEST_ASSERT_TRUE(tmp_symlink(tmp_path("outside/file"), "tree/to-file"));
+	TEST_ASSERT_TRUE(tmp_symlink("missing", "tree/dangling"));
+	TEST_ASSERT_TRUE(tmp_symlink("outside", "link"));
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
@@ -636,7 +696,11 @@ static void test_rm_rf_does_not_follow_links(void)
 
 	TEST_ASSERT_TRUE(tmp_exists("outside/file"));
 }
+#else
+SKIPPED_TEST(test_rm_rf_does_not_follow_links, "Zephyr has no symbolic links")
+#endif
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 /* The same if a directory becomes a link after Ocre has looked at it. It does not matter if this is an error. */
 static void test_rm_rf_directory_becomes_link(void)
 {
@@ -672,7 +736,11 @@ static void test_rm_rf_directory_becomes_link(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("outside")));
 	}
 }
+#else
+SKIPPED_TEST(test_rm_rf_directory_becomes_link, "Zephyr has no symbolic links, and this is still open for NuttX")
+#endif
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 /* The same with the directory that has to be removed */
 static void test_rm_rf_root_becomes_link(void)
 {
@@ -686,6 +754,9 @@ static void test_rm_rf_root_becomes_link(void)
 	TEST_ASSERT_TRUE(tmp_exists("outside/file"));
 	TEST_ASSERT_TRUE(tmp_exists("moved/file"));
 }
+#else
+SKIPPED_TEST(test_rm_rf_root_becomes_link, "Zephyr has no symbolic links, and this is still open for NuttX")
+#endif
 
 /* What somebody else has removed is not the reason why something stays */
 static void test_rm_rf_with_somebody_else(void)
@@ -766,14 +837,14 @@ static void test_rm_rf_with_names_that_are_taken(void)
 	TEST_ASSERT_FALSE(tmp_exists("tree"));
 }
 
-/* The limit is for one directory, and not for all of them together */
+/* The limit of 100 is for one directory, and not for all of them together */
 static void test_rm_rf_with_somebody_faster_in_many_directories(void)
 {
 	char path[64];
 
 	tmp_mkdir("tree");
 
-	for (int i = 0; i < 250; i++) {
+	for (int i = 0; i < 120; i++) {
 		snprintf(path, sizeof(path), "tree/%d", i);
 		tmp_mkdir(path);
 		snprintf(path, sizeof(path), "tree/%d/gone", i);
@@ -830,6 +901,7 @@ static void test_rm_rf_without_memory(void)
 	for (int n = 1;; n++) {
 		fail_alloc_start(n);
 		int result = ocre_util_rm_rf(tmp_path("tree"));
+		const int error = errno;
 
 		if (!fail_alloc_stop()) {
 			TEST_ASSERT_EQUAL_INT(0, result);
@@ -842,7 +914,7 @@ static void test_rm_rf_without_memory(void)
 		/* If something else could still be removed, it was tried again */
 
 		if (result) {
-			TEST_ASSERT_EQUAL_INT(ENOMEM, errno);
+			TEST_ASSERT_EQUAL_INT(ENOMEM, error);
 			TEST_ASSERT_TRUE(tmp_exists("tree"));
 			failures++;
 			TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(tmp_path("tree")));

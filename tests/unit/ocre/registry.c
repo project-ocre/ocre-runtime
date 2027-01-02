@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -37,6 +38,8 @@
 #include "oci/store.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
+#include "skipped.h"
+#include "thread_value.h"
 
 #define USER_LOGIN "dXNlcjpwYXNz" /* user:pass */
 
@@ -52,8 +55,7 @@ static struct bytes more; /* Another file of the registry */
 static struct ocre_error error;
 static struct fake_registry registry;
 static char name[128];	  /* Of the image, in the registry */
-static char stored[4096]; /* What the library has told */
-static char old_directory[512];
+static char stored[1024]; /* What the library has told */
 static int pauses;
 
 /* Between two tries. The test does not wait. */
@@ -90,6 +92,11 @@ int __wrap_ocre_platform_download(struct ocre_platform_downloads *downloads,
 static void assert_nothing_left(void)
 {
 	const struct dirent *entry;
+
+	/* This can also be while the allocations of the library fail */
+
+	fail_alloc_pause(true);
+
 	DIR *directory = opendir(tmp_path("images"));
 
 	TEST_ASSERT_NOT_NULL(directory);
@@ -99,6 +106,7 @@ static void assert_nothing_left(void)
 	}
 
 	closedir(directory);
+	fail_alloc_pause(false);
 }
 
 struct ocre_platform_downloads *__real_ocre_platform_downloads_open(struct ocre_error *problem);
@@ -114,7 +122,7 @@ struct ocre_platform_downloads *__wrap_ocre_platform_downloads_open(struct ocre_
 /* Two threads change the logins: the second one comes when the first one is about to write. Then it has to wait, or it
  * is already done.
  */
-static __thread bool is_second;
+static thread_value is_second;
 static bool second_is_waiting;
 static sem_t second_arrived;
 static pthread_t second;
@@ -124,7 +132,7 @@ int __real_pthread_mutex_lock(pthread_mutex_t *mutex);
 
 int __wrap_pthread_mutex_lock(pthread_mutex_t *mutex)
 {
-	if (is_second && !second_is_waiting) {
+	if (thread_value_get(&is_second) && !second_is_waiting) {
 		second_is_waiting = true;
 		sem_post(&second_arrived);
 	}
@@ -152,22 +160,14 @@ static void write_settings(const char *format)
 	char text[512];
 
 	snprintf(text, sizeof(text), format, port, port);
-	tmp_write("registries", text, strlen(text));
-	TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("registries"), CONFIG_OCRE_CONFIG_DIRECTORY "/registries"));
+	tmp_write(CONFIG_FILE("registries"), text, strlen(text));
 }
 
 void setUp(void)
 {
 	ocre_fixture_set_up();
 
-	/* The configuration is in a relative directory in this build */
-
-	TEST_ASSERT_NOT_NULL(getcwd(old_directory, sizeof(old_directory)));
-	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_dir));
-	TEST_ASSERT_EQUAL_INT(0, mkdir("src", 0755));
-	TEST_ASSERT_EQUAL_INT(0, mkdir("src/ocre", 0755));
-	TEST_ASSERT_EQUAL_INT(0, mkdir("src/ocre/etc", 0755));
-	TEST_ASSERT_EQUAL_INT(0, mkdir(CONFIG_OCRE_CONFIG_DIRECTORY, 0755));
+	config_directory_create();
 
 	/* There are no logins of the user who runs the tests */
 
@@ -193,7 +193,6 @@ void tearDown(void)
 	bytes_free(&tar);
 	bytes_free(&more);
 	ocre_error_clear(&error);
-	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
 	ocre_fixture_tear_down();
 }
 
@@ -259,12 +258,19 @@ static void assert_log(const char *expected)
 	registry.log[0] = '\0';
 }
 
+/* On Linux, the signatures are kept for "ocre save". On a board, a question takes longer, so without a key, the
+ * registry is not asked for them.
+ */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define IF_KEPT(line) ""
+#else
+#define IF_KEPT(line) line
+#endif
+
 /* What a public image needs */
 #define ALL_PARTS                                                                                                      \
 	"/v2/user/hello/manifests/1.0\n"                                                                               \
-	"/v2/user/hello/blobs/8ef1\n"                                                                                  \
-	"/v2/user/hello/referrers/3834\n"                                                                              \
-	"/v2/user/hello/blobs/a67f\n"
+	"/v2/user/hello/blobs/8ef1\n" IF_KEPT("/v2/user/hello/referrers/3834\n") "/v2/user/hello/blobs/a67f\n"
 
 static void test_pull(void)
 {
@@ -279,8 +285,7 @@ static void test_pull(void)
 	/* If it is already here, only the tag can be another one */
 
 	ASSERT_PULLED(name);
-	assert_log("/v2/user/hello/manifests/1.0\n"
-		   "/v2/user/hello/referrers/3834\n");
+	assert_log("/v2/user/hello/manifests/1.0\n" IF_KEPT("/v2/user/hello/referrers/3834\n"));
 
 	/* Without the callbacks and the error */
 
@@ -298,11 +303,10 @@ static void test_platforms(void)
 	registry.data = (const char *)tar.data;
 	registry.size = tar.size;
 	ASSERT_PULLED(name);
-	assert_log("/v2/user/hello/manifests/1.0\n"
-		   "/v2/user/hello/manifests/3834\n"
-		   "/v2/user/hello/blobs/8ef1\n"
-		   "/v2/user/hello/referrers/1b63\n"
-		   "/v2/user/hello/blobs/a67f\n");
+	assert_log(
+		"/v2/user/hello/manifests/1.0\n"
+		"/v2/user/hello/manifests/3834\n"
+		"/v2/user/hello/blobs/8ef1\n" IF_KEPT("/v2/user/hello/referrers/1b63\n") "/v2/user/hello/blobs/a67f\n");
 }
 
 static void test_digest(void)
@@ -339,7 +343,7 @@ static void assert_completed(const char *settings, const char *image, const char
 
 	write_settings(settings);
 
-	const int rc = ocre_registry_complete_name(CONFIG_OCRE_CONFIG_DIRECTORY, image, &full_name, &error);
+	const int rc = ocre_registry_complete_name(CONFIG_DIRECTORY, image, &full_name, &error);
 
 	TEST_ASSERT_EQUAL_INT_MESSAGE(expected ? 1 : 0, rc, image);
 
@@ -378,8 +382,7 @@ static void test_two_default_registries(void)
 	char *full_name = NULL;
 
 	write_settings("docker.io=default\nghcr.io=default=user\n");
-	TEST_ASSERT_LESS_THAN_INT(
-		0, ocre_registry_complete_name(CONFIG_OCRE_CONFIG_DIRECTORY, "hello", &full_name, &error));
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_registry_complete_name(CONFIG_DIRECTORY, "hello", &full_name, &error));
 	TEST_ASSERT_NULL(full_name);
 	TEST_ASSERT_EQUAL_STRING("Both 'docker.io' and 'ghcr.io' are the default registry", error.text);
 
@@ -456,8 +459,12 @@ static void test_docker_hub(void)
 	TEST_ASSERT_EQUAL_INT_MESSAGE(0, ocre_context_pull_image(context, "docker.io/user/hello", -1, &plain, &error),
 				      error.text);
 	TEST_ASSERT_EQUAL_STRING("docker.io/user/hello:latest sha256:3834\n", stored);
-	TEST_ASSERT_EQUAL_INT(
-		0, strncmp(registry.log, "http://registry-1.docker.io/v2/user/hello/manifests/latest\n", 59));
+	TEST_ASSERT_EQUAL_STRING_LEN(
+#ifdef __NuttX__
+		"http://registry-1.docker.io:80/v2/user/hello/manifests/latest\n", registry.log, 62);
+#else
+		"http://registry-1.docker.io/v2/user/hello/manifests/latest\n", registry.log, 59);
+#endif
 }
 
 static void test_token(void)
@@ -467,9 +474,9 @@ static void test_token(void)
 	assert_log("/v2/user/hello/manifests/1.0\n"
 		   "/token?service=the%20registry&scope=repository:user/hello:pull\n"
 		   "/v2/user/hello/manifests/1.0 (Bearer good-token)\n"
-		   "/v2/user/hello/blobs/8ef1 (Bearer good-token)\n"
-		   "/v2/user/hello/referrers/3834 (Bearer good-token)\n"
-		   "/v2/user/hello/blobs/a67f (Bearer good-token)\n");
+		   "/v2/user/hello/blobs/8ef1 (Bearer good-token)\n" IF_KEPT(
+			   "/v2/user/hello/referrers/3834 (Bearer good-token)\n") "/v2/user/hello/blobs/a67f (Bearer "
+										  "good-token)\n");
 
 	registry.token = "{\"access_token\":\"good-token\"}";
 	ASSERT_PULLED(name);
@@ -578,10 +585,10 @@ static void test_redirection(void)
 		   "/token?service=the%20registry&scope=repository:user/hello:pull (Basic " USER_LOGIN ")\n"
 		   "/v2/user/hello/manifests/1.0 (Bearer good-token)\n"
 		   "/v2/user/hello/blobs/8ef1 (Bearer good-token)\n"
-		   "localhost/cdn/blobs/8ef1\n"
-		   "/v2/user/hello/referrers/3834 (Bearer good-token)\n"
-		   "/v2/user/hello/blobs/a67f (Bearer good-token)\n"
-		   "localhost/cdn/blobs/a67f\n");
+		   "localhost/cdn/blobs/8ef1\n" IF_KEPT(
+			   "/v2/user/hello/referrers/3834 (Bearer good-token)\n") "/v2/user/hello/blobs/a67f (Bearer "
+										  "good-token)\n"
+										  "localhost/cdn/blobs/a67f\n");
 }
 
 /* The storage can have several servers, and the program must only arrive once */
@@ -686,9 +693,8 @@ static void use_signed_image(const char *key)
 
 		struct bytes text = read_data(key);
 
-		mkdir(CONFIG_OCRE_CONFIG_DIRECTORY "/trust", 0755);
-		tmp_write("key", text.data, text.size);
-		TEST_ASSERT_EQUAL_INT(0, rename(tmp_path("key"), CONFIG_OCRE_CONFIG_DIRECTORY "/trust/key.pem"));
+		mkdir(tmp_path(CONFIG_FILE("trust")), 0755);
+		tmp_write(CONFIG_FILE("trust/key.pem"), text.data, text.size);
 		bytes_free(&text);
 	}
 }
@@ -844,8 +850,16 @@ static void test_huge_layer(void)
  */
 static void test_small_memory(void)
 {
+#ifdef __NuttX__
+	/* Its web client needs 8344 bytes */
+
+	const size_t largest = 8400;
+#else
+	const size_t largest = 8192;
+#endif
+
 	registry.access = FAKE_TOKEN;
-	fail_alloc_above(8192);
+	fail_alloc_above(largest);
 	ASSERT_PULLED(name);
 	TEST_ASSERT_FALSE(fail_alloc_stop());
 }
@@ -945,9 +959,8 @@ static void test_mirror(void)
 	ASSERT_PULLED(image);
 	TEST_ASSERT_EQUAL_STRING("registry.example.com/user/hello:1.0 sha256:3834\n", stored);
 	assert_log("/v2/hub/user/hello/manifests/1.0\n"
-		   "/v2/hub/user/hello/blobs/8ef1\n"
-		   "/v2/hub/user/hello/referrers/3834\n"
-		   "/v2/hub/user/hello/blobs/a67f\n");
+		   "/v2/hub/user/hello/blobs/8ef1\n" IF_KEPT(
+			   "/v2/hub/user/hello/referrers/3834\n") "/v2/hub/user/hello/blobs/a67f\n");
 }
 
 /* The mirror does not have it, or does not answer, or loses the connection. Then the real one is asked. */
@@ -956,14 +969,13 @@ static void test_mirror_fails(void)
 	write_settings("127.0.0.1:%d=mirror=localhost:%d/hub\n");
 	registry.without_path = "/hub/";
 	ASSERT_PULLED(name);
-	assert_log("localhost/v2/hub/user/hello/manifests/1.0\n"
-		   "/v2/user/hello/manifests/1.0\n"
-		   "localhost/v2/hub/user/hello/blobs/8ef1\n"
-		   "/v2/user/hello/blobs/8ef1\n"
-		   "localhost/v2/hub/user/hello/referrers/3834\n"
-		   "localhost/v2/hub/user/hello/manifests/tag-3834\n"
-		   "localhost/v2/hub/user/hello/blobs/a67f\n"
-		   "/v2/user/hello/blobs/a67f\n");
+	assert_log(
+		"localhost/v2/hub/user/hello/manifests/1.0\n"
+		"/v2/user/hello/manifests/1.0\n"
+		"localhost/v2/hub/user/hello/blobs/8ef1\n"
+		"/v2/user/hello/blobs/8ef1\n" IF_KEPT("localhost/v2/hub/user/hello/referrers/3834\n") IF_KEPT(
+			"localhost/v2/hub/user/hello/manifests/tag-3834\n") "localhost/v2/hub/user/hello/blobs/a67f\n"
+									    "/v2/user/hello/blobs/a67f\n");
 
 	write_settings("127.0.0.1:%d=mirror=127.0.0.1:1\n");
 	ASSERT_PULLED(name);
@@ -1338,53 +1350,56 @@ static void test_settings(void)
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		snprintf(text, sizeof(text), "# %%d %%d\n%s\n", invalid[i]);
 		write_settings(text);
-		snprintf(text, sizeof(text),
-			 "Line 2 of '" CONFIG_OCRE_CONFIG_DIRECTORY "/registries' is not valid: '%s'", invalid[i]);
+		snprintf(text, sizeof(text), "Line 2 of '%s/registries' is not valid: '%s'", CONFIG_DIRECTORY,
+			 invalid[i]);
 		ASSERT_REFUSED(text, name);
 	}
 
 	tmp_write("a,b.pem", "first", 5);
 	tmp_write("c.pem", "second", 6);
-	write_settings("x:%d=plain-http,ca=a\\,b.pem,ca=c.pem,mirror=y.z/p\ny:1=ca=missing.pem");
+	snprintf(text, sizeof(text), "x:%%d=plain-http,ca=%s/a\\,b.pem,ca=%s/c.pem,mirror=y.z/p\ny:1=ca=%s/missing.pem",
+		 tmp_dir, tmp_dir, tmp_dir);
+	write_settings(text);
 	snprintf(text, sizeof(text), "x:%d", port);
-	TEST_ASSERT_EQUAL_INT(0, ocre_registry_settings_read(CONFIG_OCRE_CONFIG_DIRECTORY, text, &settings, &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_registry_settings_read(CONFIG_DIRECTORY, text, &settings, &error));
 	TEST_ASSERT_TRUE(settings.plain_http);
 	TEST_ASSERT_EQUAL_STRING("first\nsecond", settings.certificates);
 	TEST_ASSERT_EQUAL_STRING("y.z/p", settings.mirror);
 	ocre_registry_settings_clear(&settings);
 
 	ocre_error_clear(&error);
-	TEST_ASSERT_LESS_THAN_INT(0,
-				  ocre_registry_settings_read(CONFIG_OCRE_CONFIG_DIRECTORY, "y:1", &settings, &error));
-	TEST_ASSERT_EQUAL_STRING("Failed to read the certificates 'missing.pem': No such file or directory",
-				 error.text);
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_registry_settings_read(CONFIG_DIRECTORY, "y:1", &settings, &error));
+	snprintf(text, sizeof(text), "Failed to read the certificates '%s/missing.pem': %s", tmp_dir, strerror(ENOENT));
+	TEST_ASSERT_EQUAL_STRING(text, error.text);
 	ocre_registry_settings_clear(&settings);
 	ocre_error_clear(&error);
 
 	/* It is there, but it is something else */
 
-	TEST_ASSERT_EQUAL_INT(0, unlink(CONFIG_OCRE_CONFIG_DIRECTORY "/registries"));
-	TEST_ASSERT_EQUAL_INT(0, mkdir(CONFIG_OCRE_CONFIG_DIRECTORY "/registries", 0755));
+	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path(CONFIG_FILE("registries"))));
+	TEST_ASSERT_EQUAL_INT(0, mkdir(tmp_path(CONFIG_FILE("registries")), 0755));
 	TEST_ASSERT_LESS_THAN_INT(0, pull(name));
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "Failed to read '"), error.text);
 }
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+#define PODMAN_LOGIN "Yzpk"
+
 /* The files of Docker and Podman are only read */
-static void test_login_files(void)
+static void test_logins_of_others(void)
 {
-	struct stat st;
 	static const char docker[] =
 		"{\"auths\":{\"https://index.docker.io/v1/\":{\"auth\":\"YTpi\"},"
 		"\"both.io\":{\"auth\":\"YTpi\"},\"helper.io\":{},\"bad.io\":{\"auth\":\"a\\nb\"}},"
 		"\"credsStore\":\"x\"}";
-	static const char podman[] =
-		"{\"auths\":{\"both.io\":{\"auth\":\"Yzpk\"},\"quay.io/user\":{\"auth\":\"Yzpk\"}}}";
+	static const char podman[] = "{\"auths\":{\"both.io\":{\"auth\":\"" PODMAN_LOGIN
+				     "\"},\"quay.io/user\":{\"auth\":\"" PODMAN_LOGIN "\"}}}";
 	static const struct {
 		const char *host;
 		const char *login;
 	} expected[] = {
-		{"docker.io", "YTpi"}, {"both.io", "Yzpk"}, {"helper.io", NULL},
-		{"bad.io", NULL},      {"quay.io", NULL},   {"other.io", NULL},
+		{"docker.io", "YTpi"}, {"both.io", PODMAN_LOGIN}, {"helper.io", NULL},
+		{"bad.io", NULL},      {"quay.io", NULL},	  {"other.io", NULL},
 	};
 
 	tmp_mkdir(".docker");
@@ -1406,27 +1421,17 @@ static void test_login_files(void)
 		free(login);
 	}
 
-	/* Ours is the first one, and nobody else can read it */
+	/* Ours is the first one, but if it is damaged, the others can still have a login */
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "both.io", "ZTpm", &error));
-	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "a.io", "ZTpm", &error));
-	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "both.io", "Zzpo", &error));
-	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("auth.json"), &st));
-	TEST_ASSERT_EQUAL_INT(0600, st.st_mode & 0777);
 
 	char *login = ocre_registry_login_find(tmp_dir, "both.io", NULL);
 
-	TEST_ASSERT_EQUAL_STRING("Zzpo", login);
+	TEST_ASSERT_EQUAL_STRING("ZTpm", login);
 	free(login);
-
-	/* A damaged file is not replaced, because somebody could have written it. The others can still have a login. */
-
 	tmp_write("auth.json", "{\"auths\":[]}", 12);
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_registry_login_save(tmp_dir, "a.io", "ZTpm", &error));
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "/auth.json': it is not valid"), error.text);
-	ocre_error_clear(&error);
 	login = ocre_registry_login_find(tmp_dir, "both.io", &error);
-	TEST_ASSERT_EQUAL_STRING("Yzpk", login);
+	TEST_ASSERT_EQUAL_STRING(PODMAN_LOGIN, login);
 	free(login);
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "/auth.json' are not used: it is not valid"), error.text);
 
@@ -1437,6 +1442,38 @@ static void test_login_files(void)
 	setenv("HOME", "/dev/null", 1);
 	TEST_ASSERT_NULL(ocre_registry_login_find(tmp_dir, "other.io", &error));
 	TEST_ASSERT_NULL(error.text);
+}
+#else
+SKIPPED_TEST(test_logins_of_others, "A board has no Docker and no Podman")
+#endif
+
+static void test_login_files(void)
+{
+	struct stat st;
+
+	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "both.io", "ZTpm", &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "a.io", "ZTpm", &error));
+	TEST_ASSERT_EQUAL_INT(0, ocre_registry_login_save(tmp_dir, "both.io", "Zzpo", &error));
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path("auth.json"), &st));
+#ifndef __ZEPHYR__
+	/* Nobody else can read it. The file systems of Zephyr have no permissions. */
+
+	TEST_ASSERT_EQUAL_INT(0600, st.st_mode & 0777);
+#endif
+
+	char *login = ocre_registry_login_find(tmp_dir, "both.io", NULL);
+
+	TEST_ASSERT_EQUAL_STRING("Zzpo", login);
+	free(login);
+
+	/* A damaged file is not replaced, because somebody could have written it */
+
+	tmp_write("auth.json", "{\"auths\":[]}", 12);
+	TEST_ASSERT_LESS_THAN_INT(0, ocre_registry_login_save(tmp_dir, "a.io", "ZTpm", &error));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "/auth.json': it is not valid"), error.text);
+	ocre_error_clear(&error);
+	TEST_ASSERT_NULL(ocre_registry_login_find(tmp_dir, "both.io", &error));
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "/auth.json' are not used: it is not valid"), error.text);
 }
 
 /* Without this, the registry only tells that there is no such image */
@@ -1463,13 +1500,15 @@ static void test_long_answer_to_login(void)
 static void *log_out(void *arg)
 {
 	(void)arg;
-	is_second = true;
+	thread_value_set(&is_second, 1);
 
 	const int rc = ocre_context_login(context, "a.io", NULL, NULL, NULL);
 
 	if (!second_is_waiting) {
 		sem_post(&second_arrived);
 	}
+
+	thread_value_set(&is_second, 0);
 
 	return rc ? (void *)1 : NULL;
 }
@@ -1665,6 +1704,7 @@ int main(void)
 	RUN_TEST(test_signature_not_required);
 	RUN_TEST(test_signature_without_memory);
 	RUN_TEST(test_settings);
+	RUN_TEST(test_logins_of_others);
 	RUN_TEST(test_login_files);
 	RUN_TEST(test_damaged_logins);
 	RUN_TEST(test_long_answer_to_login);

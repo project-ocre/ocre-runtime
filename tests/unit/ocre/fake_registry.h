@@ -66,7 +66,11 @@ struct fake_registry {
 	size_t login_size;  /**< How many bytes the answer has that tells if a login is right. 0 for the usual one */
 
 	/** What was asked for, one in each line, with 4 digits of each digest, and what came with it */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	char log[4096];
+#else
 	char log[8192];
+#endif
 };
 
 /** @brief Start it. Returns the port. */

@@ -7,6 +7,7 @@
 
 /* Containers that survive a reset, with CONFIG_OCRE_KEEP_CONTAINERS */
 
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -20,19 +21,24 @@
 
 #include "container.h"
 #include "container_store.h"
+#include "util/rm_rf.h"
 
 #include "capture.h"
 #include "error_check.h"
 #include "ocre_fixture.h"
+#include "thread_value.h"
 
 #define LIST(...) ((const char *[]){__VA_ARGS__, NULL})
 
 static bool fail_fsync;
+static int syncs;
 
 int __real_fsync(int fd);
 
 int __wrap_fsync(int fd)
 {
+	syncs++;
+
 	if (fail_fsync) {
 		errno = ENOSPC;
 		return -1;
@@ -43,7 +49,7 @@ int __wrap_fsync(int fd)
 
 /* The thread that stops a container only gets the mutex back when this is posted */
 static sem_t wake_up;
-static __thread bool late;
+static thread_value late;
 
 int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
 
@@ -51,8 +57,8 @@ int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 {
 	const int rc = __real_pthread_cond_wait(cond, mutex);
 
-	if (late) {
-		late = false;
+	if (thread_value_get(&late)) {
+		thread_value_set(&late, 0);
 		pthread_mutex_unlock(mutex);
 		sem_wait(&wake_up);
 		pthread_mutex_lock(mutex);
@@ -99,7 +105,7 @@ static void exit_and_wait(struct ocre_container *container, struct fake_containe
 
 static int late_kill_worker(void *container)
 {
-	late = true;
+	thread_value_set(&late, 1);
 
 	return ocre_container_kill(container, NULL);
 }
@@ -120,6 +126,7 @@ void tearDown(void)
 static void reopen(void)
 {
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
+	fake_runtime_reuse();
 	context = ocre_create_context(tmp_dir, NULL);
 	TEST_ASSERT_NOT_NULL(context);
 }
@@ -129,13 +136,17 @@ static void reopen(void)
  */
 static struct ocre_context *lose_power(void)
 {
-	char command[512];
-	static char copy[256];
+	char copy[80];
 
 	snprintf(copy, sizeof(copy), "%s/after", tmp_dir);
-	snprintf(command, sizeof(command), "rm -rf %s && mkdir %s && cp -a %s/images %s/containers %s", copy, copy,
-		 tmp_dir, tmp_dir, copy);
-	TEST_ASSERT_EQUAL_INT(0, system(command));
+
+	if (tmp_exists("after")) {
+		TEST_ASSERT_EQUAL_INT(0, ocre_util_rm_rf(copy));
+	}
+
+	tmp_mkdir("after");
+	tmp_copy("images", "after/images");
+	tmp_copy("containers", "after/containers");
 
 	struct ocre_context *after = ocre_create_context(copy, NULL);
 	TEST_ASSERT_NOT_NULL(after);
@@ -143,19 +154,46 @@ static struct ocre_context *lose_power(void)
 	return after;
 }
 
-/* Everything that changes if somebody writes to the directories of the containers */
+/* Everything that changes if somebody writes to the directories of the containers. Some file systems of the boards do
+ * not know when a file was changed. But what has to survive is also synced.
+ */
+static void add_to_snapshot(char *snapshot, size_t size, const char *name)
+{
+	struct stat st;
+	char path[200];
+	const struct dirent *entry;
+
+	TEST_ASSERT_EQUAL_INT(0, stat(tmp_path(name), &st));
+
+	/* On Zephyr, the size of a directory is a random number */
+
+	snprintf(snapshot + strlen(snapshot), size - strlen(snapshot), "%s %lu %lu %ld.%ld %ld.%ld\n", name,
+		 (unsigned long)st.st_ino, S_ISDIR(st.st_mode) ? 0 : (unsigned long)st.st_size, (long)st.st_mtim.tv_sec,
+		 (long)st.st_mtim.tv_nsec, (long)st.st_ctim.tv_sec, (long)st.st_ctim.tv_nsec);
+	TEST_ASSERT_LESS_THAN_size_t(size - 1, strlen(snapshot));
+
+	if (!S_ISDIR(st.st_mode)) {
+		return;
+	}
+
+	DIR *directory = opendir(tmp_path(name));
+
+	TEST_ASSERT_NOT_NULL(directory);
+
+	while ((entry = readdir(directory))) {
+		if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) {
+			snprintf(path, sizeof(path), "%s/%s", name, entry->d_name);
+			add_to_snapshot(snapshot, size, path);
+		}
+	}
+
+	closedir(directory);
+}
+
 static void take_snapshot(char *snapshot, size_t size)
 {
-	char command[512];
-
-	snprintf(command, sizeof(command), "cd %s && find containers -printf '%%p %%i %%s %%T@ %%C@\\n' | sort",
-		 tmp_dir);
-
-	FILE *f = popen(command, "r");
-	TEST_ASSERT_NOT_NULL(f);
-	snapshot[fread(snapshot, 1, size - 1, f)] = '\0';
-	TEST_ASSERT_EQUAL_INT(0, pclose(f));
-	TEST_ASSERT_NOT_EQUAL(0, snapshot[0]);
+	snprintf(snapshot, size, "%d\n", syncs);
+	add_to_snapshot(snapshot, size, "containers");
 }
 
 static struct ocre_container *create_with_policy(const char *id, const char *policy)
@@ -284,8 +322,8 @@ static void test_automatic_removal_is_not_saved(void)
 	}
 }
 
-/* Which containers start */
-static void test_start_at_boot(void)
+/* Which containers start, for the policies from first to last */
+static void check_start_at_boot(int first, int last)
 {
 	static const char *const policies[] = {NULL, "no", "on-failure", "always", "unless-stopped"};
 	static const char *const states[] = {"created", "running", "stopped", "killed", "finished"};
@@ -295,7 +333,7 @@ static void test_start_at_boot(void)
 	};
 	char id[8];
 
-	for (int p = 0; p < 5; p++) {
+	for (int p = first; p <= last; p++) {
 		for (int s = 0; s < 5; s++) {
 			snprintf(id, sizeof(id), "c%d%d", p, s);
 
@@ -324,12 +362,12 @@ static void test_start_at_boot(void)
 	for (int i = 0; i < 3; i++) {
 		struct ocre_context *now = i ? context : lose_power();
 
-		TEST_ASSERT_EQUAL_INT(25, ocre_context_get_container_count(now));
+		TEST_ASSERT_EQUAL_INT(5 * (last - first + 1), ocre_context_get_container_count(now));
 
 		for (int n = 0; n < 2; n++) {
 			TEST_ASSERT_EQUAL_INT(0, ocre_context_start_at_boot(now));
 
-			for (int p = 0; p < 5; p++) {
+			for (int p = first; p <= last; p++) {
 				for (int s = 0; s < 5; s++) {
 					snprintf(id, sizeof(id), "c%d%d", p, s);
 					TEST_ASSERT_EQUAL_INT_MESSAGE(expected[p][s] ? OCRE_CONTAINER_STATUS_RUNNING
@@ -346,6 +384,28 @@ static void test_start_at_boot(void)
 
 		reopen();
 	}
+
+	for (int p = first; p <= last; p++) {
+		for (int s = 0; s < 5; s++) {
+			snprintf(id, sizeof(id), "c%d%d", p, s);
+			TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, get(context, id), NULL));
+		}
+	}
+
+	reopen();
+}
+
+static void test_start_at_boot(void)
+{
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	/* There is not enough memory for all of them at the same time */
+
+	for (int p = 0; p < 5; p++) {
+		check_start_at_boot(p, p);
+	}
+#else
+	check_start_at_boot(0, 4);
+#endif
 }
 
 /* The last thing that the user wants is what counts */
@@ -385,7 +445,7 @@ static void test_user_changes_it(void)
 /* The flash is only written if the user does something that changes what is saved */
 static void test_writes(void)
 {
-	static char before[4096], after[4096];
+	static char before[1500], after[1500];
 	static const char *const policies[] = {"no", "on-failure", "always", "unless-stopped"};
 
 	for (int i = 0; i < 4; i++) {
@@ -666,6 +726,7 @@ static void test_failed_writes(void)
 
 	TEST_ASSERT_EQUAL_INT(0, unlink(tmp_path("containers/c/restart")));
 	tmp_mkdir("containers/c/restart");
+	tmp_write("containers/c/restart/file", "x", 1); /* On Zephyr, unlink() removes an empty directory */
 	TEST_ASSERT_NOT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 	ASSERT_EXIT_CODE(0, container);
 }
@@ -796,6 +857,7 @@ static void test_no_memory(void)
 			TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
 		}
 
+		fake_runtime_reuse();
 		fail_alloc_start(i);
 		context = ocre_create_context(tmp_dir, NULL);
 		failed = fail_alloc_stop();
@@ -814,7 +876,18 @@ static void test_no_memory(void)
 		const int rc = ocre_context_start_at_boot(context);
 		failed = fail_alloc_stop();
 
+		if (!rc) {
+			ASSERT_STATUS(RUNNING, get(context, "a"));
+			ASSERT_STATUS(RUNNING, get(context, "b"));
+		}
+
+#ifdef CONFIG_OCRE_CONTAINER_LOG_IN_RAM
+		/* A container can also run without its log */
+
+		TEST_ASSERT_TRUE(failed || !rc);
+#else
 		TEST_ASSERT_EQUAL(failed, rc != 0);
+#endif
 		reopen();
 	}
 }
@@ -832,6 +905,7 @@ static void test_no_memory_for_the_settings(void)
 			TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
 		}
 
+		fake_runtime_reuse();
 		fail_alloc_start(i);
 		context = ocre_create_context(tmp_dir, NULL);
 		failed = fail_alloc_stop();
@@ -852,6 +926,7 @@ static void test_no_memory_for_the_marker(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(get(context, "c"), NULL));
 		TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
 
+		fake_runtime_reuse();
 		fail_alloc_start(i);
 		context = ocre_create_context(tmp_dir, NULL);
 		failed = fail_alloc_stop();
