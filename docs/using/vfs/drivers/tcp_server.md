@@ -88,7 +88,7 @@ All the containers and the rest of the system share the connections. So each opt
 
 If there are too many, `accept()` fails with `EMFILE`, and the client continues to wait. `poll()` still says that there is a client. So close a connection first, or do not wait for the server until then.
 
-If nobody can wait anymore, the system of the client tries it again after some time.
+If nobody can wait anymore, the system of the client tries it again after some time.<!-- only: nuttx --> If several clients connect at the same moment, NuttX can also end the connection of a client for which there is no place. This client gets `ECONNRESET`, and has to connect again.<!-- end -->
 
 ## Differences between the systems
 
