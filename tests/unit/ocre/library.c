@@ -8,8 +8,11 @@
 /* Initialization, runtime engines and contexts, as defined in <ocre/library.h> and <ocre/runtime/vtable.h> */
 
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <ocre/platform/config.h>
 #include <ocre/runtime/wamr/wasip1.h>
@@ -27,7 +30,15 @@ int __real_ocre_platform_lock_directory(const char *path, bool shared);
 
 int __wrap_ocre_platform_lock_directory(const char *path, bool shared)
 {
-	return without_file_locks ? open("/dev/null", O_RDONLY) : __real_ocre_platform_lock_directory(path, shared);
+	if (!without_file_locks) {
+		return __real_ocre_platform_lock_directory(path, shared);
+	}
+
+#ifdef __ZEPHYR__
+	return INT_MAX; /* Nobody has this one, so to unlock it does nothing */
+#else
+	return open("/dev/null", O_RDONLY);
+#endif
 }
 
 /* An additional runtime engine that counts the calls. The containers are not used. */
@@ -246,7 +257,7 @@ static void test_initialize_failure_in_a_runtime(void)
 	fake.init_result = 0;
 
 	TEST_ASSERT_NOT_EQUAL(0, rc);
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "<err> ocre: Failed to initialize 'wamr/wasip1'"),
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, CAPTURED_ERROR("Failed to initialize 'wamr/wasip1'")),
 				     captured_stderr);
 
 	/* It can be fixed later */
@@ -290,7 +301,7 @@ static void test_deinitialize_ignores_errors(void)
 	capture_stop();
 	fake.deinit_result = 0;
 
-	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, "<err> ocre: Failed to deinitialize 'wamr/wasip1'"),
+	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(captured_stderr, CAPTURED_ERROR("Failed to deinitialize 'wamr/wasip1'")),
 				     captured_stderr);
 
 	TEST_ASSERT_EQUAL_INT(1, fake.deinit_count);
@@ -337,26 +348,42 @@ static void test_context_creates_directories(void)
 
 static void test_context_default_directory(void)
 {
+	struct stat st;
+	char path[256];
+	char name[] = CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY;
+
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+	/* Here it is relative. On the boards, it is an absolute path. */
+
 	char old_directory[4096];
-	char path[256] = "";
-	char directory[] = CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY;
 
 	TEST_ASSERT_NOT_NULL(getcwd(old_directory, sizeof(old_directory)));
 	TEST_ASSERT_EQUAL_INT(0, chdir(tmp_dir));
+#endif
 
-	for (const char *name = strtok(directory, "/"); name; name = strtok(NULL, "/")) {
-		snprintf(path + strlen(path), sizeof(path) - strlen(path), "%s%s", path[0] ? "/" : "", name);
-		tmp_mkdir(path);
+	/* Some of them can already be there */
+
+	for (char *end = strchr(name + 1, '/'); end; end = strchr(end + 1, '/')) {
+		*end = '\0';
+		(void)mkdir(name, 0755);
+		*end = '/';
 	}
 
+	(void)mkdir(name, 0755);
+
 	const struct ocre_context *other = ocre_create_context(NULL, NULL);
+
+	snprintf(path, sizeof(path), "%s/containers", CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY);
+	const int rc = stat(path, &st);
+
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 	TEST_ASSERT_EQUAL_INT(0, chdir(old_directory));
+#endif
 
 	TEST_ASSERT_NOT_NULL(other);
 	TEST_ASSERT_EQUAL_STRING(CONFIG_OCRE_DEFAULT_WORKING_DIRECTORY, ocre_context_get_working_directory(other));
-
-	strcat(path, "/containers");
-	TEST_ASSERT_TRUE(tmp_exists(path));
+	TEST_ASSERT_EQUAL_INT(0, rc);
+	TEST_ASSERT_TRUE(S_ISDIR(st.st_mode));
 }
 
 /* Containers do not survive a restart, but images do */
@@ -526,11 +553,20 @@ static void test_destroy_context_null_fails(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_destroy_context(context));
 }
 
+/* Each of them needs a stack, and so does its container */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define THREADS 3
+#else
+#define THREADS 4
+#endif
+
 static int context_worker(void *arg)
 {
-	const char *directory = tmp_path(arg);
+	char directory[128]; /* On a board, all the threads share the memory of tmp_path() */
 
-	for (int i = 0; i < 25; i++) {
+	snprintf(directory, sizeof(directory), "%s/%s", tmp_dir, (const char *)arg);
+
+	for (int i = 0; i < CONTAINER_ROUNDS(25 * THREADS) / THREADS; i++) {
 		struct ocre_context *other = ocre_create_context(directory, NULL);
 		if (!other || strcmp(ocre_context_get_working_directory(other), directory)) {
 			return -1;
@@ -550,13 +586,13 @@ static int context_worker(void *arg)
 static void test_contexts_in_threads(void)
 {
 	static const char *const names[] = {"a", "b", "c", "d"};
-	struct worker workers[4];
+	struct worker workers[THREADS];
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < THREADS; i++) {
 		worker_start(&workers[i], context_worker, (void *)names[i]);
 	}
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < THREADS; i++) {
 		TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[i]));
 	}
 }

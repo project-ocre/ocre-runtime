@@ -92,7 +92,9 @@ struct ocre_platform_downloads *__real_ocre_platform_downloads_open(struct ocre_
 /* Before this, a signal ends the process at once, so there must be nothing to clean up */
 struct ocre_platform_downloads *__wrap_ocre_platform_downloads_open(struct ocre_error *problem)
 {
+	fail_alloc_pause(true);
 	assert_nothing_left();
+	fail_alloc_pause(false);
 
 	return __real_ocre_platform_downloads_open(problem);
 }

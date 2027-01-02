@@ -7,10 +7,11 @@
 
 /* Life cycle of a container, as defined in <ocre/container.h> and docs/how-it-works/Design.md */
 
+#define _GNU_SOURCE
+
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <sched.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -23,7 +24,10 @@
 #include <unistd.h>
 
 #include "capture.h"
+#include "make_pipe.h"
 #include "ocre_fixture.h"
+#include "skipped.h"
+#include "thread_value.h"
 
 int __real_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg);
 int __real_pthread_join(pthread_t thread, void **result);
@@ -32,7 +36,7 @@ int __real_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
 static atomic_bool pthread_create_fails = false;
 static int threads = 0;		     /**< Created and not joined yet */
 static atomic_size_t stack_size = 0; /**< Of the last thread that was created with attributes */
-static __thread int spurious_wakeups = 0;
+static thread_value spurious_wakeups;
 
 int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*func)(void *), void *arg)
 {
@@ -63,21 +67,21 @@ int __real_pthread_mutex_unlock(pthread_mutex_t *mutex);
 
 /* A thread that waits only gets the mutex back when this is posted */
 static sem_t wake_up;
-static __thread bool late;
+static thread_value late;
 
 int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 {
 	/* POSIX allows it to return at any time */
 
-	if (spurious_wakeups > 0) {
-		spurious_wakeups--;
+	if (thread_value_get(&spurious_wakeups)) {
+		thread_value_set(&spurious_wakeups, 0);
 		return 0;
 	}
 
 	const int rc = __real_pthread_cond_wait(cond, mutex);
 
-	if (late) {
-		late = false;
+	if (thread_value_get(&late)) {
+		thread_value_set(&late, 0);
 		__real_pthread_mutex_unlock(mutex);
 		sem_wait(&wake_up);
 		pthread_mutex_lock(mutex);
@@ -87,13 +91,13 @@ int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 }
 
 /* The others get the time to do something each time that this thread unlocks a mutex */
-static __thread bool slow_unlock = false;
+static thread_value slow_unlock;
 
 int __wrap_pthread_mutex_unlock(pthread_mutex_t *mutex)
 {
 	int rc = __real_pthread_mutex_unlock(mutex);
 
-	if (slow_unlock) {
+	if (thread_value_get(&slow_unlock)) {
 		usleep(20000);
 	}
 
@@ -103,7 +107,6 @@ int __wrap_pthread_mutex_unlock(pthread_mutex_t *mutex)
 void setUp(void)
 {
 	pthread_create_fails = false;
-	spurious_wakeups = 0;
 	threads = 0;
 	stack_size = 0;
 	ocre_fixture_set_up();
@@ -162,15 +165,23 @@ static void test_start_detached(void)
 	TEST_ASSERT_EQUAL_INT(1, fake_last()->executed);
 }
 
+#ifndef __ZEPHYR__
 /* The runtime engine uses all of the stack, so the default of the system would be a waste */
 static void test_start_limits_the_stack(void)
 {
 	struct ocre_container *container = start_container("c");
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	TEST_ASSERT_EQUAL_UINT64(CONFIG_OCRE_CONTAINER_STACK_SIZE, stack_size);
+#else
 	TEST_ASSERT_EQUAL_UINT64(256 * 1024 + 4 * sysconf(_SC_PAGESIZE), stack_size);
+#endif
 
 	finish_container(container, fake_last());
 }
+#else
+SKIPPED_TEST(test_start_limits_the_stack, "There, one option has the size of all the stacks")
+#endif
 
 static void test_start_foreground_returns_after_exit(void)
 {
@@ -251,7 +262,7 @@ static void test_start_again_without_wait(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 		while (ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING) {
-			sched_yield();
+			usleep(1000);
 		}
 	}
 
@@ -271,7 +282,7 @@ static void test_start_running_fails(void)
 
 	fake_exit(f, 0);
 	while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_EXITED) {
-		sched_yield();
+		usleep(1000);
 	}
 
 	TEST_ASSERT_NOT_EQUAL(0, result);
@@ -433,7 +444,7 @@ static struct ocre_container *create_detached_auto_remove(struct ocre_context *i
 static void wait_until_removed(void)
 {
 	while (ocre_context_get_container_count(context)) {
-		sched_yield();
+		usleep(1000);
 	}
 }
 
@@ -459,7 +470,7 @@ static void test_auto_remove_detached(void)
 /* When they get the exit code, the ID can already be used again */
 static void test_auto_remove_detached_with_waiters(void)
 {
-	for (int i = 0; i < 50; i++) {
+	for (int i = 0; i < CONTAINER_ROUNDS(50); i++) {
 		struct worker workers[4];
 		struct ocre_container *container = create_detached_auto_remove(context);
 
@@ -491,16 +502,16 @@ static void test_auto_remove_detached_that_exits_at_once(void)
 {
 	fake.exit_at_once = true;
 
-	for (int i = 0; i < 100; i++) {
+	for (int i = 0; i < CONTAINER_ROUNDS(100); i++) {
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_start(create_detached_auto_remove(context), NULL));
 		wait_until_removed();
 	}
 
 	struct ocre_container *container = create_detached_auto_remove(context);
 
-	slow_unlock = true;
+	thread_value_set(&slow_unlock, 1);
 	int rc = ocre_container_start(container, NULL);
-	slow_unlock = false;
+	thread_value_set(&slow_unlock, 0);
 
 	TEST_ASSERT_EQUAL_INT(0, rc);
 	wait_until_removed();
@@ -533,7 +544,7 @@ static void test_auto_remove_detached_twice(void)
 /* The container can be about to remove itself. Either it does, or the context does. */
 static void test_auto_remove_detached_while_destroying(void)
 {
-	for (int i = 0; i < 200; i++) {
+	for (int i = 0; i < CONTAINER_ROUNDS(200); i++) {
 		struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 		TEST_ASSERT_NOT_NULL(other);
 		store_image(ocre_context_get_working_directory(other), "image.wasm", NULL);
@@ -578,7 +589,7 @@ static void test_auto_remove_while_destroying(void)
 {
 	const struct ocre_container_args args = {.auto_remove = true};
 
-	for (int i = 0; i < 200; i++) {
+	for (int i = 0; i < CONTAINER_ROUNDS(200); i++) {
 		struct worker start;
 		struct ocre_context *other = ocre_create_context(tmp_path("other"), NULL);
 		TEST_ASSERT_NOT_NULL(other);
@@ -643,8 +654,13 @@ static void test_hold_invalid(void)
 
 /* As several shells do: all of them use the same few IDs, and some of the containers remove themselves */
 
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define STRESS_THREADS 4
+#define STRESS_ROUNDS  (FAKE_CONTAINERS / STRESS_THREADS)
+#else
 #define STRESS_THREADS 6
 #define STRESS_ROUNDS  40
+#endif
 
 static struct ocre_container *find_and_hold(const char *id)
 {
@@ -799,22 +815,29 @@ static void test_wait_before_start_fails(void)
 	ASSERT_STATUS(CREATED, container);
 }
 
+/* Each one needs a stack */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define MANY 4
+#else
+#define MANY 8
+#endif
+
 static void test_wait_many(void)
 {
 	struct ocre_container *container = start_container("c");
-	struct worker workers[8];
+	struct worker workers[MANY];
 
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < MANY; i++) {
 		worker_start(&workers[i], wait_worker, container);
 	}
 
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < MANY; i++) {
 		TEST_ASSERT_TRUE(worker_wait_blocked(&workers[i]));
 	}
 
 	fake_exit(fake_last(), 21);
 
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < MANY; i++) {
 		TEST_ASSERT_EQUAL_INT(21, worker_join(&workers[i]));
 	}
 
@@ -823,7 +846,7 @@ static void test_wait_many(void)
 
 static int late_wait_worker(void *container)
 {
-	late = true;
+	thread_value_set(&late, 1);
 
 	return wait_worker(container);
 }
@@ -852,7 +875,7 @@ static void test_wait_many_and_start_again(void)
 		TEST_ASSERT_EQUAL_INT(0, ocre_container_kill(container, NULL));
 
 		while (ocre_container_get_status(container) != OCRE_CONTAINER_STATUS_STOPPED) {
-			sched_yield();
+			usleep(1000);
 		}
 
 		/* The next run ends in another way. It has ended before the late ones look. */
@@ -876,7 +899,7 @@ static void test_wait_many_and_start_again(void)
 
 static int spurious_wait_worker(void *container)
 {
-	spurious_wakeups = 1;
+	thread_value_set(&spurious_wakeups, 1);
 
 	return wait_worker(container);
 }
@@ -919,7 +942,7 @@ static int cancelled_worker(void *arg)
 
 static void open_cancel(int ends[2])
 {
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	make_short_pipe(ends);
 	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
 }
 
@@ -1321,7 +1344,7 @@ static void test_cancel_stop(void)
 	struct ocre_container *container = start_container("c");
 	struct fake_container *f = fake_last();
 
-	TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+	make_short_pipe(ends);
 	TEST_ASSERT_EQUAL_INT(0, fcntl(ends[0], F_SETFL, O_NONBLOCK));
 	stop_timeout_ms = 60000;
 	stop_cancel_fd = ends[0];
@@ -1539,6 +1562,8 @@ static void test_stop_and_kill_failures_keep_it_paused(void)
 }
 
 /* The library for Linux does not have this. For the variant of the firmware, check container_log.c. */
+/* Here, the program around the library has the log. On the boards, the library itself has it. */
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 static void test_logs_and_attach_are_not_supported(void)
 {
 	const struct ocre_container_args args = {.interactive = true};
@@ -1552,6 +1577,9 @@ static void test_logs_and_attach_are_not_supported(void)
 
 	finish_container(container, fake_last());
 }
+#else
+SKIPPED_TEST(test_logs_and_attach_are_not_supported, "They are supported on the boards. container_log.c tests them.")
+#endif
 
 static void test_null_container(void)
 {

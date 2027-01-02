@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "ocre_fixture.h"
+#include "shared_time.h"
 
 #define KILLED OCRE_W_EXITCODE(0, OCRE_SIGNAL_KILL)
 
@@ -36,7 +37,7 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *ts)
 		return __real_clock_gettime(clock, ts);
 	}
 
-	const int64_t now = __atomic_load_n(&now_ms, __ATOMIC_SEQ_CST);
+	const int64_t now = shared_time_get(&now_ms);
 
 	*ts = (struct timespec){.tv_sec = now / 1000, .tv_nsec = now % 1000 * 1000000};
 
@@ -48,11 +49,11 @@ int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, 
 	struct timespec ts;
 	const int64_t ms = (int64_t)deadline->tv_sec * 1000 + deadline->tv_nsec / 1000000;
 
-	if (__atomic_load_n(&now_ms, __ATOMIC_SEQ_CST) >= ms) {
+	if (shared_time_get(&now_ms) >= ms) {
 		return ETIMEDOUT;
 	}
 
-	__atomic_store_n(&deadline_ms, ms, __ATOMIC_SEQ_CST);
+	shared_time_set(&deadline_ms, ms);
 
 	__real_clock_gettime(CLOCK_MONOTONIC, &ts);
 	ts.tv_nsec += 1000000;
@@ -63,7 +64,7 @@ int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, 
 
 	int rc = __real_pthread_cond_timedwait(cond, mutex, &ts);
 
-	__atomic_store_n(&deadline_ms, 0, __ATOMIC_SEQ_CST);
+	shared_time_set(&deadline_ms, 0);
 
 	/* It has to look at the time of the test again. Until then, it is as if it had returned without a reason, which
 	 * POSIX allows. This also means that a notification at this moment is not lost.
@@ -105,7 +106,7 @@ static void sleep_ms(int ms)
 
 static void advance(int ms)
 {
-	__atomic_add_fetch(&now_ms, ms, __ATOMIC_SEQ_CST);
+	shared_time_add(&now_ms, ms);
 }
 
 /* Wait until the container is waiting. Returns for how long it is going to do it. */
@@ -113,11 +114,11 @@ static int get_delay(void)
 {
 	int64_t deadline;
 
-	while (!(deadline = __atomic_load_n(&deadline_ms, __ATOMIC_SEQ_CST))) {
+	while (!(deadline = shared_time_get(&deadline_ms))) {
 		sleep_ms(1);
 	}
 
-	return deadline - now_ms;
+	return deadline - shared_time_get(&now_ms);
 }
 
 /* A thread needs some time to do something wrong */

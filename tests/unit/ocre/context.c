@@ -10,7 +10,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <sched.h>
 #include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +25,7 @@
 #include "ocre.h"
 
 #include "ocre_fixture.h"
+#include "skipped.h"
 
 int __real_ocre_platform_random(void *buffer, size_t size);
 int __real_pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr);
@@ -147,6 +147,32 @@ static void assert_count(int expected)
 	TEST_ASSERT_EQUAL_INT(expected, ocre_context_get_container_count(context));
 }
 
+/* Where the newest container writes to, if the caller did not choose it */
+static void assert_default_outputs(void)
+{
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	/* Here, this is the log of the container, which also gives it to the other two. Check container_log.c. */
+
+	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, fake_last()->fds[1]);
+	TEST_ASSERT_GREATER_THAN_INT(fake_last()->fds[1], fake_last()->fds[2]);
+#else
+	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, fake_last()->fds[1]);
+	TEST_ASSERT_EQUAL_INT(STDERR_FILENO, fake_last()->fds[2]);
+#endif
+}
+
+/* The input of the program, if it is not for a detached container */
+static void assert_default_input(const struct fake_container *f)
+{
+#ifdef CONFIG_OCRE_CONTAINER_INPUT
+	/* Each container has its own copy, so that ocre_container_set_input() can change it. Check container_log.c. */
+
+	TEST_ASSERT_GREATER_THAN_INT(STDERR_FILENO, f->fds[0]);
+#else
+	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, f->fds[0]);
+#endif
+}
+
 /* Create */
 
 static void test_create_defaults(void)
@@ -161,8 +187,7 @@ static void test_create_defaults(void)
 	TEST_ASSERT_EQUAL_STRING(ocre_context_get_working_directory(context), f->context_workdir);
 	TEST_ASSERT_EQUAL_STRING("", f->capabilities);
 	TEST_ASSERT_EQUAL_STRING("", f->devices);
-	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, f->fds[1]);
-	TEST_ASSERT_EQUAL_INT(STDERR_FILENO, f->fds[2]);
+	assert_default_outputs();
 
 	/* A negative number is the same as 0 */
 
@@ -170,16 +195,15 @@ static void test_create_defaults(void)
 	struct ocre_container *other =
 		ocre_context_create_container(context, "image.wasm", "other", false, &args, NULL);
 	TEST_ASSERT_NOT_NULL(other);
-	TEST_ASSERT_EQUAL_INT(STDOUT_FILENO, fake_last()->fds[1]);
-	TEST_ASSERT_EQUAL_INT(STDERR_FILENO, fake_last()->fds[2]);
+	assert_default_outputs();
 
 	/* They only get their input when they run */
 
 	fake.exit_at_once = true;
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(other, NULL));
-	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, f->fds[0]);
-	TEST_ASSERT_EQUAL_INT(STDIN_FILENO, fake_last()->fds[0]);
+	assert_default_input(f);
+	assert_default_input(fake_last());
 
 	TEST_ASSERT_EQUAL_STRING("my-id", ocre_container_get_id(container));
 	TEST_ASSERT_EQUAL_STRING("image.wasm", ocre_container_get_image(container));
@@ -187,6 +211,7 @@ static void test_create_defaults(void)
 	TEST_ASSERT_FALSE(tmp_exists("containers/my-id"));
 }
 
+#ifndef __ZEPHYR__
 /* The input of the program is not for them. The next test is about a file descriptor of the caller. */
 static void test_input_of_detached_containers(void)
 {
@@ -202,7 +227,17 @@ static void test_input_of_detached_containers(void)
 
 	ssize_t len[2] = {-1, -1};
 
-	for (int i = 0; i < 2; i++) {
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+	/* Somebody can attach to the second one and type, so its input has no end. Check container_log.c. */
+
+	const int count = 1;
+
+	len[1] = 0;
+#else
+	const int count = 2;
+#endif
+
+	for (int i = 0; i < count; i++) {
 		const struct ocre_container_args args = {.interactive = i, .stdin_fd = -i};
 		struct ocre_container *container = create_with_args("c", &args);
 
@@ -228,6 +263,9 @@ static void test_input_of_detached_containers(void)
 	TEST_ASSERT_EQUAL_INT(5, left);
 	TEST_ASSERT_EQUAL_INT(fds, count_open_fds());
 }
+#else
+SKIPPED_TEST(test_input_of_detached_containers, "There is no dup2(), and the input of the program is always at its end")
+#endif
 
 static void test_create_with_everything(void)
 {
@@ -237,7 +275,7 @@ static void test_create_with_everything(void)
 	const char *envp[] = {env, "EMPTY=", NULL};
 	const char *capabilities[] = {"networking", "filesystem", "my:capability", NULL};
 	char expected[512];
-	const char *mounts[] = {"/dev:/dev", "/tmp:/a/b:ro", NULL};
+	const char *mounts[] = {OTHER_HOST_DIRECTORY ":/dev", HOST_DIRECTORY ":/a/b:ro", NULL};
 	const char *devices[] = {"/dev/null=null", "/a=x,y=z", NULL};
 	const struct ocre_container_args args = {
 		.argv = argv,
@@ -270,7 +308,8 @@ static void test_create_with_everything(void)
 	TEST_ASSERT_TRUE(tmp_exists("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING("networking filesystem my:capability", f->capabilities);
 	snprintf(expected, sizeof(expected),
-		 "/=bind,src=%s /dev=bind,src=/dev /a/b=bind,src=/tmp,ro /dev/null=null /a=x,y=z",
+		 "/=bind,src=%s /dev=bind,src=" OTHER_HOST_DIRECTORY " /a/b=bind,src=" HOST_DIRECTORY
+		 ",ro /dev/null=null /a=x,y=z",
 		 tmp_path("containers/id/rootfs"));
 	TEST_ASSERT_EQUAL_STRING(expected, f->devices);
 	TEST_ASSERT_EQUAL_STRING("arg 1", f->argv[0]);
@@ -325,6 +364,7 @@ static void test_create_rejects_invalid_names(void)
 	TEST_ASSERT_EQUAL_INT(0, fake.count);
 }
 
+#ifndef OCRE_TEST_BOARD_DIRECTORY
 /* The message is what the user sees. Nothing else is told by the runtime engine. */
 static void test_create_rejects_unreadable_mounts(void)
 {
@@ -347,9 +387,10 @@ static void test_create_rejects_unreadable_mounts(void)
 	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_path("private"), 0700));
 	TEST_ASSERT_EQUAL_INT(0, chmod(tmp_path("public"), 0755));
 
-	const char *mounts[] = {"/dev:/dev", mount, NULL};
+	const char *mounts[] = {OTHER_HOST_DIRECTORY ":/dev", mount, NULL};
 	const struct ocre_container_args args = {.mounts = mounts};
-	const struct ocre_container_args readable_args = {.mounts = (const char *[]){"/dev:/dev", readable, NULL}};
+	const struct ocre_container_args readable_args = {
+		.mounts = (const char *[]){OTHER_HOST_DIRECTORY ":/dev", readable, NULL}};
 
 	/* The same with a driver */
 
@@ -393,19 +434,46 @@ static void test_create_rejects_unreadable_mounts(void)
 	TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &status, 0));
 	TEST_ASSERT_EQUAL_INT(0, status);
 }
+#else
+SKIPPED_TEST(test_create_rejects_unreadable_mounts, "A board has no users")
+#endif
 
 static void test_create_rejects_invalid_mounts(void)
 {
 	static const char *const mounts[] = {
-		"",	     "/",	 "/tmp",       "./tmp:/tmp",  ":/tmp",	       "/tmp:",
-		"/tmp:tmp",  "/tmp:/",	 "vol",	       "vol:",	      "vol:tmp",       "vol:/",
-		"Vol:/v",    ".v:/v",	 "..:/v",      "a/b:/v",      "a/../b:/v",     "v ol:/v",
-		"/tmp:/:ro", "/tmp:/v:", "/tmp:/v:rw", "/tmp:/v:ro:", "/tmp:/v:ro:ro", "/tmp::ro",
-		"/tmp:/.",   "/tmp://",	 "/tmp:/v/..", "vol:/./",     "/tmp:/.:ro",
+		"",
+		"/",
+		"/tmp",
+		"./tmp:/tmp",
+		":/tmp",
+		HOST_DIRECTORY ":",
+		HOST_DIRECTORY ":tmp",
+		HOST_DIRECTORY ":/",
+		"vol",
+		"vol:",
+		"vol:tmp",
+		"vol:/",
+		"Vol:/v",
+		".v:/v",
+		"..:/v",
+		"a/b:/v",
+		"a/../b:/v",
+		"v ol:/v",
+		HOST_DIRECTORY ":/:ro",
+		HOST_DIRECTORY ":/v:",
+		HOST_DIRECTORY ":/v:rw",
+		HOST_DIRECTORY ":/v:ro:",
+		HOST_DIRECTORY ":/v:ro:ro",
+		HOST_DIRECTORY "::ro",
+		HOST_DIRECTORY ":/.",
+		HOST_DIRECTORY "://",
+		HOST_DIRECTORY ":/v/..",
+		"vol:/./",
+		HOST_DIRECTORY ":/.:ro",
 	};
 
 	for (size_t i = 0; i < sizeof(mounts) / sizeof(mounts[0]); i++) {
-		const char *two[] = {"/dev:/dev", mounts[i], NULL};
+		const char *two[] = {OTHER_HOST_DIRECTORY ":/dev", mounts[i], NULL};
 		const struct ocre_container_args args = {.mounts = two};
 
 		TEST_ASSERT_NULL_MESSAGE(create_with_args("id", &args), mounts[i]);
@@ -441,10 +509,12 @@ static void test_paths_of_devices(void)
 		const char *devices[3];
 		const char *expected;
 	} cases[] = {
-		{{"/tmp:/a/"}, {NULL}, "/a=bind,src=/tmp"},
-		{{"/tmp://a/.//b/../c/."}, {NULL}, "/a/c=bind,src=/tmp"},
-		{{"/tmp:/.a/..b/...:ro"}, {NULL}, "/.a/..b/...=bind,src=/tmp,ro"},
-		{{NULL}, {"//a/./b=null,x=/./", "/a/../=bind,src=/tmp"}, "/a/b=null,x=/./ /=bind,src=/tmp"},
+		{{HOST_DIRECTORY ":/a/"}, {NULL}, "/a=bind,src=" HOST_DIRECTORY},
+		{{HOST_DIRECTORY "://a/.//b/../c/."}, {NULL}, "/a/c=bind,src=" HOST_DIRECTORY},
+		{{HOST_DIRECTORY ":/.a/..b/...:ro"}, {NULL}, "/.a/..b/...=bind,src=" HOST_DIRECTORY ",ro"},
+		{{NULL},
+		 {"//a/./b=null,x=/./", "/a/../=bind,src=" HOST_DIRECTORY},
+		 "/a/b=null,x=/./ /=bind,src=" HOST_DIRECTORY},
 
 		/* The special characters are still the same after this */
 
@@ -452,9 +522,9 @@ static void test_paths_of_devices(void)
 
 		/* These are different paths */
 
-		{{"/tmp:/a", "/tmp:/a/b"},
+		{{HOST_DIRECTORY ":/a", HOST_DIRECTORY ":/a/b"},
 		 {"/a\\=bind=null", "/ab=null"},
-		 "/a=bind,src=/tmp /a/b=bind,src=/tmp /a\\=bind=null /ab=null"},
+		 "/a=bind,src=" HOST_DIRECTORY " /a/b=bind,src=" HOST_DIRECTORY " /a\\=bind=null /ab=null"},
 	};
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -506,10 +576,12 @@ static void test_source_of_devices(void)
 		{{"/missing:/a:ro"}, {NULL}, false},
 		{{NULL}, {"/a=bind,src=/missing"}, false},
 		{{NULL}, {"/a=bind,src=/tmp/a\\,b,ro"}, false},
+#ifndef __ZEPHYR__ /* Its devices are not files */
 		{{"/dev/null:/a:ro"}, {NULL}, true},
-		{{NULL}, {"/a=bind,src=/tmp,ro"}, true},
+#endif
+		{{NULL}, {"/a=bind,src=" HOST_DIRECTORY ",ro"}, true},
 		{{NULL}, {"/a=bind,ro,src=/missing"}, false},
-		{{NULL}, {"/a=bind,ro,src=/tmp"}, true},
+		{{NULL}, {"/a=bind,ro,src=" HOST_DIRECTORY}, true},
 		{{NULL}, {"/a=bind"}, true},
 		{{NULL}, {"/a=other,src=/missing"}, true},
 	};
@@ -548,15 +620,15 @@ static void test_create_rejects_repeated_paths(void)
 		const char *mounts[3];
 		const char *devices[3];
 	} cases[] = {
-		{{"/tmp:/a", "/dev:/a"}, {NULL}},
-		{{"/tmp:/a", "/dev:/a/"}, {NULL}},
-		{{"/tmp:/b", "/dev:/a/../b:ro"}, {NULL}},
-		{{"/tmp:/a"}, {"//a=null"}},
-		{{NULL}, {"/a=null", "/a=bind,src=/tmp"}},
+		{{HOST_DIRECTORY ":/a", OTHER_HOST_DIRECTORY ":/a"}, {NULL}},
+		{{HOST_DIRECTORY ":/a", OTHER_HOST_DIRECTORY ":/a/"}, {NULL}},
+		{{HOST_DIRECTORY ":/b", OTHER_HOST_DIRECTORY ":/a/../b:ro"}, {NULL}},
+		{{HOST_DIRECTORY ":/a"}, {"//a=null"}},
+		{{NULL}, {"/a=null", "/a=bind,src=" HOST_DIRECTORY}},
 		{{NULL}, {"/a\\=b=null", "/a\\=b=null"}},
-		{{NULL}, {"/=bind,src=/tmp"}},
-		{{"/tmp:/a/.."}, {NULL}},
-		{{"/tmp:/../a"}, {NULL}},
+		{{NULL}, {"/=bind,src=" HOST_DIRECTORY}},
+		{{HOST_DIRECTORY ":/a/.."}, {NULL}},
+		{{HOST_DIRECTORY ":/../a"}, {NULL}},
 		{{NULL}, {"/a/../..=null"}},
 	};
 
@@ -575,6 +647,7 @@ static void test_create_rejects_repeated_paths(void)
 	TEST_ASSERT_FALSE(tmp_exists("containers/a"));
 }
 
+#ifndef __ZEPHYR__
 /* The runtime engine needs absolute paths, but the working directory can be relative */
 static void test_devices_in_relative_directory(void)
 {
@@ -604,6 +677,9 @@ static void test_devices_in_relative_directory(void)
 	TEST_ASSERT_EQUAL_INT(0, chdir(cwd));
 	TEST_ASSERT_EQUAL_INT(0, rc);
 }
+#else
+SKIPPED_TEST(test_devices_in_relative_directory, "Zephyr has no current directory, so all the paths are absolute")
+#endif
 
 static int existing; /* How often it was tried to create a directory that is already there */
 
@@ -621,7 +697,7 @@ int __wrap_mkdir(const char *path, mode_t mode)
 static void test_create_with_volumes(void)
 {
 	char expected[512];
-	const char *mounts[] = {"my-vol_1.x:/a", "/dev:/dev", "other:/b:ro", NULL};
+	const char *mounts[] = {"my-vol_1.x:/a", OTHER_HOST_DIRECTORY ":/dev", "other:/b:ro", NULL};
 	const struct ocre_container_args args = {.mounts = mounts};
 
 	TEST_ASSERT_FALSE(tmp_exists("volumes"));
@@ -629,7 +705,7 @@ static void test_create_with_volumes(void)
 	struct ocre_container *container = create_with_args("a", &args);
 	TEST_ASSERT_NOT_NULL(container);
 
-	snprintf(expected, sizeof(expected), "/a=bind,src=%s /dev=bind,src=/dev /b=bind,src=%s,ro",
+	snprintf(expected, sizeof(expected), "/a=bind,src=%s /dev=bind,src=" OTHER_HOST_DIRECTORY " /b=bind,src=%s,ro",
 		 tmp_path("volumes/my-vol_1.x"), tmp_path("volumes/other"));
 	TEST_ASSERT_EQUAL_STRING(expected, fake_last()->devices);
 	TEST_ASSERT_TRUE(tmp_exists("volumes/my-vol_1.x"));
@@ -650,7 +726,7 @@ static void test_create_with_volumes(void)
 static void test_remove_volume(void)
 {
 	static const char *const invalid[] = {"", ".", "..", "../images", "a/b", "data:", "missing", "file"};
-	const char *mounts[] = {"/dev:/dev", "data:/a", NULL};
+	const char *mounts[] = {OTHER_HOST_DIRECTORY ":/dev", "data:/a", NULL};
 	const struct ocre_container_args args = {.mounts = mounts};
 
 	struct ocre_container *a = create_with_args("a", &args);
@@ -770,7 +846,7 @@ static void test_volume_in_directory_with_colon(void)
 static void test_volumes_of_failed_create(void)
 {
 	const char *old[] = {"old:/a", NULL};
-	const char *mounts[] = {"old:/a", "/dev:/dev", "new:/b", NULL};
+	const char *mounts[] = {"old:/a", OTHER_HOST_DIRECTORY ":/dev", "new:/b", NULL};
 	const char *devices[] = {"/b/.=null", NULL};
 
 	TEST_ASSERT_NOT_NULL(create_with_args("a", &(const struct ocre_container_args){.mounts = old}));
@@ -938,7 +1014,7 @@ static void test_context_without_memory(void)
 
 static void test_random_ids(void)
 {
-	for (int i = 0; i < 100; i++) {
+	for (int i = 0; i < CONTAINER_ROUNDS(100); i++) {
 		const struct ocre_container *container = create_with_args(NULL, NULL);
 		TEST_ASSERT_NOT_NULL(container);
 
@@ -948,7 +1024,7 @@ static void test_random_ids(void)
 		TEST_ASSERT_EQUAL_PTR(container, ocre_context_get_container_by_id(context, id, NULL));
 	}
 
-	assert_count(100);
+	assert_count(CONTAINER_ROUNDS(100));
 }
 
 static void test_random_id_already_in_use(void)
@@ -1132,7 +1208,7 @@ static void test_remove_exited(void)
 	TEST_ASSERT_EQUAL_INT(0, ocre_container_start(container, NULL));
 
 	while (ocre_container_get_status(container) == OCRE_CONTAINER_STATUS_RUNNING) {
-		sched_yield();
+		usleep(1000);
 	}
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_context_remove_container(context, container, NULL));
@@ -1363,17 +1439,24 @@ static int create_same_worker(void *arg)
 	return create_with_filesystem("same") != NULL;
 }
 
+/* Each of them needs a stack, and so does its container */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define THREADS 3
+#else
+#define THREADS 8
+#endif
+
 static void test_concurrent_create_same_id(void)
 {
 	for (int round = 0; round < 20; round++) {
-		struct worker workers[8];
+		struct worker workers[THREADS];
 		int created = 0;
 
-		for (int i = 0; i < 8; i++) {
+		for (int i = 0; i < THREADS; i++) {
 			worker_start(&workers[i], create_same_worker, NULL);
 		}
 
-		for (int i = 0; i < 8; i++) {
+		for (int i = 0; i < THREADS; i++) {
 			created += worker_join(&workers[i]);
 		}
 
@@ -1388,7 +1471,7 @@ static void test_concurrent_create_same_id(void)
 
 static int life_cycle_worker(void *arg)
 {
-	for (int i = 0; i < 25; i++) {
+	for (int i = 0; i < CONTAINER_ROUNDS(25 * THREADS) / THREADS; i++) {
 		int exit_code = -1;
 
 		struct ocre_container *container = create_with_filesystem(arg);
@@ -1405,17 +1488,17 @@ static int life_cycle_worker(void *arg)
 
 static void test_concurrent_life_cycles(void)
 {
-	static const char *const ids[] = {"a", "b", "c", "d", "e", "f"};
-	struct worker workers[6];
+	static const char *const ids[] = {"a", "b", "c", "d", "e", "f", "g", "h"};
+	struct worker workers[THREADS];
 
 	fake.exit_at_once = true;
 	fake.exit_code = 8;
 
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < THREADS; i++) {
 		worker_start(&workers[i], life_cycle_worker, (void *)ids[i]);
 	}
 
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < THREADS; i++) {
 		TEST_ASSERT_EQUAL_INT(0, worker_join(&workers[i]));
 	}
 
@@ -1473,13 +1556,13 @@ static void test_load_repeated_mounts(void)
 
 	struct ocre_container_config config = {
 		.image = "image.wasm",
-		.mounts = (char *[]){"/tmp:/a", "/dev:/b", "/usr:/a/", NULL},
+		.mounts = (char *[]){HOST_DIRECTORY ":/a", OTHER_HOST_DIRECTORY ":/b", "/usr:/a/", NULL},
 	};
 
 	TEST_ASSERT_NULL(load_config(context, "a", &config, false));
 	TEST_ASSERT_NULL(load_config(context, "a", &config, true));
 
-	config.mounts = (char *[]){"/tmp:/a", NULL};
+	config.mounts = (char *[]){HOST_DIRECTORY ":/a", NULL};
 	config.devices = (char *[]){"/a=null", NULL};
 	TEST_ASSERT_NULL(load_config(context, "a", &config, true));
 }
@@ -1610,9 +1693,11 @@ static void test_external_shared_heap(void)
 
 int main(void)
 {
+#ifndef __ZEPHYR__ /* Files have no permissions there */
 	/* A test needs files that another user can read */
 
 	umask(022);
+#endif
 	UNITY_BEGIN();
 	RUN_TEST(test_create_defaults);
 	RUN_TEST(test_input_of_detached_containers);

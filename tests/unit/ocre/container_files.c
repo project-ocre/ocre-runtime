@@ -29,6 +29,7 @@
 #include "files.h"
 #include "oci_fixture.h"
 #include "ocre_fixture.h"
+#include "skipped.h"
 
 #define LIST(...)  ((char *[]){__VA_ARGS__, NULL})
 
@@ -197,11 +198,8 @@ static void remove_it(void)
 static void assert_file(const char *path, const char *text)
 {
 	char buffer[64] = "";
-	FILE *f = fopen(tmp_path(path), "rb");
 
-	TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
-	buffer[fread(buffer, 1, sizeof(buffer) - 1, f)] = '\0';
-	fclose(f);
+	tmp_read(path, buffer, sizeof(buffer) - 1);
 	TEST_ASSERT_EQUAL_STRING(text, buffer);
 }
 
@@ -305,7 +303,8 @@ static void test_read_only_inside(void)
 	tmp_mkdir("host/conf");
 	tmp_mkdir("host2");
 	tmp_write("host/conf/a=b", "a", 1);
-	TEST_ASSERT_EQUAL_INT(0, symlink("host/conf", tmp_path("link")));
+	const bool has_links = tmp_symlink("host/conf", "link");
+
 	snprintf(all, sizeof(all), "%s:/all", tmp_path("host"));
 	snprintf(part, sizeof(part), "%s:/part:ro", tmp_path("host/conf"));
 	snprintf(single, sizeof(single), "%s:/file:ro", tmp_path("host/conf/a=b"));
@@ -316,13 +315,22 @@ static void test_read_only_inside(void)
 	snprintf(other, sizeof(other), "%s:/other:ro", tmp_path("host2"));
 	snprintf(read_only, sizeof(read_only), "%s:/all:ro", tmp_path("host"));
 
-	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part, all, other, single, linked), NULL, NULL), error.text);
+	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part, all, other, single), NULL, NULL), error.text);
 	TEST_ASSERT_EQUAL_STRING(
 		"The container can change '/part', because it is also inside of '/all', which is not read-only\n"
-		"The container can change '/file', because it is also inside of '/all', which is not read-only\n"
-		"The container can change '/linked', because it is also inside of '/all', which is not read-only\n",
+		"The container can change '/file', because it is also inside of '/all', which is not read-only\n",
 		warnings);
 	remove_it();
+
+	/* Not every file system has links */
+
+	if (has_links) {
+		TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(all, linked), NULL, NULL), error.text);
+		TEST_ASSERT_EQUAL_STRING("The container can change '/linked', because it is also inside of '/all', "
+					 "which is not read-only\n",
+					 warnings);
+		remove_it();
+	}
 
 	TEST_ASSERT_NOT_NULL_MESSAGE(create(LIST(part, read_only, other), NULL, LIST("filesystem")), error.text);
 	TEST_ASSERT_EQUAL_STRING("", warnings);
@@ -533,6 +541,23 @@ static void count_volume(void *arg, const char *name)
 	(*(int *)arg)++;
 }
 
+/* How many times somebody gets something from an empty directory: "." and "..", but not with every file system */
+static int count_first_entries(const char *name)
+{
+	int count = 0;
+	DIR *directory = opendir(tmp_path(name));
+
+	TEST_ASSERT_NOT_NULL(directory);
+
+	while (__real_readdir(directory)) {
+		count++;
+	}
+
+	closedir(directory);
+
+	return count;
+}
+
 /* The end of a directory that cannot be read is not its end */
 static void test_read_error(void)
 {
@@ -540,6 +565,8 @@ static void test_read_error(void)
 	int count = 0;
 
 	tmp_mkdir("volumes");
+
+	const int first = count_first_entries("volumes");
 
 	for (int i = 0; failed; i++) {
 		ocre_util_rm_rf(tmp_path("volumes/v"));
@@ -558,7 +585,7 @@ static void test_read_error(void)
 		TEST_ASSERT_TRUE(rc || (tmp_exists("volumes/v/one") && tmp_exists("volumes/v/two")));
 		TEST_ASSERT_TRUE(tmp_exists("volumes/v/one") != tmp_exists("volumes/.=v/one"));
 		TEST_ASSERT_TRUE(tmp_exists("volumes/v/two") != tmp_exists("volumes/.=v/two"));
-		TEST_ASSERT_TRUE(!i || i > 3 || rc);
+		TEST_ASSERT_TRUE(!i || i > first + 1 || rc);
 		ocre_error_clear(&error);
 
 		/* The next one moves the rest */
@@ -586,7 +613,7 @@ static void test_read_error(void)
 	tmp_mkdir("volumes/v");
 	TEST_ASSERT_TRUE(ocre_volume_is_empty(tmp_dir, "v"));
 
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i <= first; i++) {
 		entries_before_error = i;
 
 		const bool empty = ocre_volume_is_empty(tmp_dir, "v");
@@ -595,14 +622,14 @@ static void test_read_error(void)
 		TEST_ASSERT_FALSE(empty);
 	}
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i <= first + 1; i++) {
 		entries_before_error = i;
 
 		const int rc = ocre_volume_list(tmp_dir, count_volume, &count, &error);
 
 		entries_before_error = -1;
 		TEST_ASSERT_EQUAL_INT(-1, rc);
-		TEST_ASSERT_EQUAL_STRING("Failed to read the volumes: Input/output error", error.text);
+		TEST_ASSERT_EQUAL_STRING(with_reason("Failed to read the volumes", EIO), error.text);
 		ocre_error_clear(&error);
 	}
 
@@ -912,8 +939,22 @@ static void test_leftovers(void)
 		const int rc = ocre_volume_create(tmp_dir, "w", files, "/missing", "d", &reason);
 
 		failed = fail_alloc_stop();
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+		/* There, functions such as unlinkat() and lstat() need memory too, and ocre_util_rm_rf() calls them
+		 * again */
+
+		TEST_ASSERT_TRUE(rc == 1 || (rc == -1 && failed));
+		TEST_ASSERT_EQUAL_INT(rc == 1, tmp_exists("volumes/w"));
+
+		if (failed && rc == 1) {
+			TEST_ASSERT_EQUAL_INT(0, ocre_volume_remove(tmp_dir, "w", NULL));
+			tmp_mkdir("volumes/.d");
+			tmp_write("volumes/.d/settings", "half", 4);
+		}
+#else
 		TEST_ASSERT_EQUAL_INT(failed ? -1 : 1, rc);
 		TEST_ASSERT_EQUAL_INT(!failed, tmp_exists("volumes/w"));
+#endif
 		ocre_error_clear(&reason);
 	}
 
@@ -999,15 +1040,11 @@ static void test_copy_fails(void)
 
 	TEST_ASSERT_NOT_NULL_MESSAGE(files, error.text);
 
-	/* There is no such directory, or there is already a file */
+	/* There is no such directory */
 
 	TEST_ASSERT_EQUAL_INT(-1, ocre_container_files_copy(files, "/data", tmp_path("no"), &error));
 	TEST_ASSERT_NOT_NULL_MESSAGE(strstr(error.text, "Failed to copy '/data' of the image: "), error.text);
 	ocre_error_clear(&error);
-	tmp_mkdir("target");
-	tmp_write("target/a", "mine", 4);
-	TEST_ASSERT_EQUAL_INT(-1, ocre_container_files_copy(files, "/data", tmp_path("target"), NULL));
-	assert_file("target/a", "mine");
 
 	/* The layer has become shorter, or it is not there */
 
@@ -1023,6 +1060,28 @@ static void test_copy_fails(void)
 	ocre_container_files_close(files);
 	bytes_free(&tar);
 }
+
+#ifndef __ZEPHYR__
+static void test_copy_does_not_overwrite(void)
+{
+	struct bytes tar = {0};
+
+	tar_add(&tar, '0', "data/a", "abc");
+	tar_end(&tar);
+
+	struct ocre_image_files *files = open_files(&tar);
+
+	TEST_ASSERT_NOT_NULL_MESSAGE(files, error.text);
+	tmp_mkdir("target");
+	tmp_write("target/a", "mine", 4);
+	TEST_ASSERT_EQUAL_INT(-1, ocre_container_files_copy(files, "/data", tmp_path("target"), NULL));
+	assert_file("target/a", "mine");
+	ocre_container_files_close(files);
+	bytes_free(&tar);
+}
+#else
+SKIPPED_TEST(test_copy_does_not_overwrite, "Zephyr ignores O_EXCL")
+#endif
 
 static void test_damaged_image(void)
 {
@@ -1205,6 +1264,7 @@ int main(void)
 	RUN_TEST(test_failed_create);
 	RUN_TEST(test_circle);
 	RUN_TEST(test_copy_fails);
+	RUN_TEST(test_copy_does_not_overwrite);
 	RUN_TEST(test_damaged_image);
 	RUN_TEST(test_driver);
 	RUN_TEST(test_entrypoint);
