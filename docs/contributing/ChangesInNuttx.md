@@ -61,6 +61,7 @@ They are in `nuttx/patches` of this repository. For [your own system](../buildin
 | `apps-dropbear-restart.patch` ([4518](https://github.com/apache/nuttx-apps/pull/4518)) | If the SSH server is stopped and started again without a restart of the device, NuttX can crash at the next login |
 | `nuttx-sim-udp-reuse.patch` | In the simulator, two programs can have the same port for UDP |
 | `nuttx-sim-family.patch` ([24217](https://github.com/apache/nuttx/pull/24217)) | In the simulator, a container cannot be a server with the [virtual files](../using/vfs/drivers/tcp_server.md) for the network |
+| `nuttx-sim-usrsock-readable.patch` ([24334](https://github.com/apache/nuttx/pull/24334)) | In the simulator, a server sometimes believes that a client waits although there is none |
 | `nuttx-usrsock-cancel.patch` ([24264](https://github.com/apache/nuttx/pull/24264)) | In the simulator, NuttX stops if a program ends while it waits for the network |
 | `nuttx-usrsock-connect.patch` ([24316](https://github.com/apache/nuttx/pull/24316)) | In the simulator, a container believes that it is connected while the server has not answered yet |
 
