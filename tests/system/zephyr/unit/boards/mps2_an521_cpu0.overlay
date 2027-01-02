@@ -7,6 +7,11 @@
 
 /* The images are in a simulated flash, in the PSRAM. QEMU loads them there. */
 
+/* As much as the real board with the least RAM, which is the Pico Plus 2 W. So tests that do not fit there fail here. */
+&ssram2_3 {
+	reg = <0x38000000 DT_SIZE_K(520)>;
+};
+
 &psram {
 	compatible = "zephyr,memory-region", "mmio-sram";
 	zephyr,memory-region = "PSRAM";

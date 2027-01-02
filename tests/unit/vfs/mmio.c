@@ -14,14 +14,22 @@
 
 #include <unity.h>
 
+#include <ocre/platform/config.h>
+
 #include "fail_alloc.h"
 #include "mounted.h"
 
-#include "../../../src/vfs/drivers.h"
+/* The only addresses that are allowed. In a firmware, these are constants. Here, they are only known when the test
+ * runs. */
 
-/* The only addresses that are allowed. Check CMakeLists.txt and the linker option there. */
+static uintptr_t mmio_start, mmio_end;
 
-uintptr_t mmio_start, mmio_end;
+#undef CONFIG_OCRE_VFS_MMIO_START
+#undef CONFIG_OCRE_VFS_MMIO_END
+#define CONFIG_OCRE_VFS_MMIO_START mmio_start
+#define CONFIG_OCRE_VFS_MMIO_END   mmio_end
+
+#include "../../../src/vfs/drivers/mmio.c"
 
 static uint32_t registers[4 + 2];
 

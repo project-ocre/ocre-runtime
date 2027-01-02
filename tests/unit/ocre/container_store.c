@@ -238,7 +238,7 @@ static void test_invalid_config(void)
 /* Zephyr does not know when a file was changed. So there, all of them have the same time. */
 static void set_time(const char *path, const struct timespec times[2])
 {
-#ifndef __ZEPHYR__
+#ifndef __ZEPHYR__ /* It cannot change the times of a file, and littlefs has none */
 	TEST_ASSERT_EQUAL_INT(0, utimensat(AT_FDCWD, tmp_path(path), times, 0));
 #endif
 }

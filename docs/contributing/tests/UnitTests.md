@@ -9,7 +9,7 @@ This page is for everybody who changes Ocre. It shows how to build and run the u
 
 Unit tests check one component of Ocre at a time. The components around it are replaced by small fakes, so it is easy to test what happens when something fails. They do not need a runtime engine or any image, so they are quick to build and run.
 
-All of them run on Linux, also [with 32 bits](#32-bits). Many of them also run [on NuttX and Zephyr](#nuttx-and-zephyr). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr`, with fakes of the functions of Zephyr. For `src/platform/nuttx`, there is only one, for the random numbers. The [system tests](SystemTests.md#nuttx) test the rest. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
+All of them run on Linux, also [with 32 bits](#32-bits), and [on NuttX and Zephyr](#nuttx-and-zephyr), except for the ones with [a reason](#exceptions). Some of them test code for these two: what both have in common, and a part of `src/platform/zephyr` and `src/platform/nuttx`. On Linux, they have fakes of the functions of these systems. The [system tests](SystemTests.md#nuttx) test the rest of these directories. On Linux, they are built with the address and undefined behavior sanitizers. To look for [data races](README.md#sanitizers) instead, add `-DSANITIZER=thread` to the `cmake` command.
 
 To test Ocre as a whole, check the [System tests](SystemTests.md).
 
@@ -44,7 +44,7 @@ Use another build directory than for the normal tests. Without `-O1`, it also wo
 
 ## NuttX and Zephyr
 
-The list of the tests is `tests/unit/boards.inc`. It says which ones also run on the boards, and why the others do not. The ones for the boards are together in one program, `tests/system/unit.c`, which is the suite `unit` of the [system tests](SystemTests.md). Build it and run it as the other suites there, from the root of the repository:
+Every test runs on these two systems, unless it has [a reason](#exceptions) not to. There, all of them are together in one program, `tests/system/unit.c`, which is the suite `unit` of the [system tests](SystemTests.md). Build it and run it as the other suites there, from the root of the repository:
 
 ```sh
 # NuttX
@@ -56,11 +56,62 @@ tests/system/zephyr/run_suites.sh native_sim/native/64 unit
 tests/system/zephyr/run_suites.sh mps2/an521/cpu0 unit
 ```
 
+With the complete list, the build and the run take some minutes. To work on a few tests, put their names into the variable `OCRE_UNIT_TESTS`, separated by spaces, and use another build directory. A name that is not in the list is an error. CI and the scripts never set it:
+
+```sh
+OCRE_UNIT_TESTS="store vfs_net" tests/system/nuttx/build.sh sim unit build/few
+```
+
 They use the same Ocre Library as the rest of the firmware, with the configuration and the C library of the board. So they find what is different there: 32 bits, the alignment, the size of the stack, or a limit.
 
-- The compiler includes `tests/unit/common/board_test.h` before each test. It gives other names to `main()`, `setUp()` and `tearDown()`, so the tests do not change.
+- Each test is one object, where only `main()`, `setUp()`, `tearDown()` and the functions that it replaces are visible, with the name of the test before them. So the tests do not change, and they can have a file of the library again with other options.
 - The firmware has the files that the tests read, such as the ones in `data`.
-- The linker replaces `malloc()`, the runtime engine, and the functions of `UNIT_TEST_WRAP()` in the whole firmware.
+- The linker replaces `malloc()`, the runtime engine, and the functions in `replaces` in the whole firmware.
+
+`tests/unit/boards.py` does this. It reads the list of the tests, `tests/unit/unit_tests.py`, for the builds of all three systems.
+
+### Exceptions
+
+To see what does not run on all the systems, and why:
+
+```sh
+tests/unit/boards.py exceptions
+```
+
+There are two kinds, and both need a reason.
+
+A complete test, in the list. `only` has the systems where it runs, and one of these is the reason:
+
+- `code` is the file under test, if the other systems do not build it. This is checked: when somebody adds this file to the firmware of NuttX or Zephyr, the next build of their tests fails, and asks for the unit test.
+- `why` is a text, for everything else.
+
+```python
+Test("store", "programs/store.c", only=(LINUX,), code="src/programs/common/store.c"),
+Test("system_socket", "posix-ipc/system_socket.c", only=(LINUX,), why="A board has no users"),
+```
+
+One case of a test, in its file. `SKIPPED_TEST()` of `common/skipped.h` takes the place of the case. It is in the results of the board as ignored, with the reason:
+
+```c
+#ifndef __ZEPHYR__
+static void test_call_ended_by_a_signal(void)
+{
+	...
+}
+#else
+SKIPPED_TEST(test_call_ended_by_a_signal, "Zephyr has no signals")
+#endif
+```
+
+It is only for what the system cannot do. This can also be an error of the system that we accept and do not want to correct: for example, Zephyr ignores `O_EXCL`. For an error that we still want to correct, use [`KNOWN_BUG()`](#known-bugs). That a test fails on a board is not a reason: find out why. Many features of NuttX and Zephyr are only disabled by default, and can be enabled in `tests/system/nuttx/configs/unit.conf` and `tests/system/zephyr/unit/prj.conf`.
+
+CI checks all of this without a build, and so does each build. To do it alone:
+
+```sh
+tests/unit/boards.py check
+```
+
+It fails if a test is not in the list, if an exception has no reason, or if there is an `#if` around `RUN_TEST()` or around a `return` in `main()`, because nobody would see such an exception. Only an `#if` with the `options` of the test is allowed, because they are the same on all the systems.
 
 ## Details
 
@@ -69,7 +120,7 @@ They use the same Ocre Library as the rest of the firmware, with the configurati
 | `tests/unit/ocre` | Ocre Library: life cycle of the library, contexts and containers | The runtime engine |
 | `tests/unit/ocre/oci` | OCI images: names, needs, and the format, also with files that are wrong on purpose: a path with `..`, a size that is not right, the same key twice, a small file that becomes very large. Also the storage: load, save, list and remove. The images in `data` were made by `data/make_images.sh`, and the signatures by `data/make_signatures.py`. More than 1000 other signatures, right and wrong ones, are from [Project Wycheproof](https://github.com/C2SP/wycheproof). They are in `tests/signatures`, because the [system tests](SystemTests.md#details) check them with the libraries of NuttX and Zephyr | |
 | `tests/unit/shell` | Command line: options and commands | The Ocre Library |
-| `tests/unit/platform` | POSIX platform. All the implementations of `ocre_platform_load_file()` run the same tests. Also the download of images, for Linux and for Zephyr, but not for NuttX | The HTTP client and TLS of Zephyr |
+| `tests/unit/platform` | The functions of each platform. All the implementations of `ocre_platform_load_file()` run the same tests. Also the download of images, for Linux and for Zephyr, but not for NuttX | The HTTP client and TLS of Zephyr |
 | `tests/unit/posix-ipc` | Messages and sockets between the client and the daemon, the server of a control socket, and the PID file | |
 | `tests/unit/programs` | Parts of the programs. For Linux: what is kept on the disk for each container, its process, and the default working directory of daemonless. For NuttX and Zephyr: how the server executes the requests. For all of them: the errors in the client library | |
 | `tests/unit/vfs` | The [parts of the virtual files](../../how-it-works/VirtualFiles.md#the-parts): the core and each driver, also the ones that are only for NuttX and Zephyr, where the pins are the ones of Zephyr | The container, and the functions of Zephyr |
@@ -79,25 +130,48 @@ The fake runtime engine is in `tests/unit/ocre/fake_runtime.c`. It runs no code:
 
 ### Adding a test
 
-Test what the headers and the documentation define, and not how it is implemented. Use `ocre_add_unit_test()` to add a new test program in the `CMakeLists.txt` of the component.
+Test what the headers and the documentation define, and not how it is implemented.
 
-Then add a line to `tests/unit/boards.inc`. Without it, CMake fails.
+Write the file in the directory of the component, with a `main()` as the others. Then add one line to `tests/unit/unit_tests.py`:
 
-- Does the test only need C, files, memory, threads or the fake runtime engine? Then use `UNIT_TEST()`, with its name and its file. The next build for NuttX and Zephyr has it.
-- If it needs another source file, for example a helper, this file is not in the list. Add it to `target_sources()` in `tests/system/zephyr/unit/CMakeLists.txt`, and to `CSRCS` in `tests/system/nuttx/apps/testing/ocre/Makefile`.
-- If only one of the two systems can run it, use `UNIT_TEST_NUTTX()` or `UNIT_TEST_ZEPHYR()`, with the reason.
-- If it reads a file of the repository, use `read_repository_file()`, and also add a line with `UNIT_TEST_DATA()`.
-- Only if it cannot run on a board, use `UNIT_TEST_ONLY_LINUX()`, below the reason that it has. That it fails there is no reason: find out why.
+```python
+Test("detach_keys", "ocre/detach_keys.c"),
+```
+
+Now it runs on Linux, NuttX and Zephyr. The `CMakeLists.txt` of the directory takes the line too, and the libraries there are for all its tests.
+
+The line can also have:
+
+| Name | What it is for |
+|------|----------------|
+| `sources` | Other files that only belong to this test, such as a fake, or a file of `src` that is built again with other options |
+| `options` | Options of the compiler for all of these files, such as `"CONFIG_OCRE_KEEP_CONTAINERS"` |
+| `replaces` | Functions that the test replaces for all the code. The test defines `__wrap_function()`, and can call `__real_function()` |
+| `linux_sources`, `board_sources` | As `sources`, but only for Linux or only for the boards |
+| `only`, with `code` or `why` | For [an exception](#exceptions) |
+
+If a test reads a file of the repository, use `read_repository_file()`, and add the file to `DATA` in the same list. A helper for several tests is in `HELPERS`.
+
+The test has to work on a small board too:
+
 - For temporary files, use the functions of `common/files.h`, and not `/tmp`. A board has another directory, and no symbolic links. On Zephyr, `fopen()` also does not work for a file.
-- For a variable of a thread, use `OCRE_TEST_THREAD_LOCAL`, and not `__thread`. On the boards, only one thread runs the tests.
+- For a pipe, use `make_pipe()` of `common/make_pipe.h`, or `make_short_pipe()` if the test closes one end to see what the other one does. For a connection, use `make_connection()`. Zephyr has no `pipe()` and no `dup()`. To use up the file descriptors, take `take_fd()` of `common/take_fd.h`.
+- If a test has to know how much fits into the pipe, use `make_pipe_with_space()`.
+- There is no `ioctl()` in the firmware of Zephyr, so a test cannot ask how much is still in a pipe. Replace `read()` and `write()`, and count it. Check `ocre/paste.h`.
+- For a variable of a thread, use `OCRE_TEST_THREAD_LOCAL`, and not `__thread`. On the boards, only one thread runs the tests. If each thread needs its own value, use `common/thread_value.h`.
+- To read what was printed, use `common/capture.h`.
 - A test with threads can use less data and fewer threads on a board, with `#ifdef OCRE_TEST_BOARD_DIRECTORY`. Each thread needs a stack, and some boards only have 230 KB for all of them.
-- Use `malloc()` for a large buffer, and not `static`. All the tests are in one firmware, so their static variables are in the RAM of the board at the same time.
+- Use `malloc()` for a large buffer, and not `static`. All the tests are in one firmware, so their static variables are in the RAM of the board at the same time. To find out if they still fit, the suite has only 520 KB of RAM on `mps2/an521/cpu0` with Zephyr, as the Raspberry Pi Pico 2.
+- The ESP32-S3 has even less internal RAM, but a lot of external RAM. With Zephyr, `malloc()` gets only about 110 KB of the internal one. So use `ocre_platform_malloc()` for more than 4 KB: it takes the external RAM.
+- For a time in nanoseconds that several threads use, take `common/shared_time.h`. A processor with 32 bits cannot read or write it at once, and Zephyr has no atomic functions for 64 bits.
 
 These helpers are for all the tests:
 
-- To test the lack of memory, use `fail_alloc_start()`.
-- To replace a function of the C library, add it to `WRAP` and define `__wrap_function()` in the test. On the boards, `UNIT_TEST_WRAP()` in `boards.inc` does this, or `UNIT_TEST_WRAP_CALL()` for a system call. Several tests can replace the same function: `common/board_wrap.c` calls the one of the test that runs, or the real one. A function that no other test replaces also needs a line there and in `common/board_test.h`.
-- To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked. Never use `sleep()` for this. It also works on the boards: each system has its own file that looks at the state of the threads, such as `worker_zephyr.c`.
+- To test the lack of memory, use `fail_alloc_start()`. On a board, the functions of the system use the same `malloc()`. If one of them is not a part of the test, put it between `fail_alloc_pause(true)` and `fail_alloc_pause(false)`.
+- To replace a function, also one of the C library, add it to `replaces` and define `__wrap_function()` in the test. Several tests can replace the same one. On a board, `common/board_wrap.c` calls the one of the test that runs, or the real one. It needs one line for each function, and the check of the list tells you if it is missing.
+- If a loop has to wait for another thread or for the network, call `usleep()` in it. In the simulator of Zephyr, the time stands still while the program computes, and on NuttX a thread with a lower priority would never run.
+- For a directory of the system that is not the one of the test, use `HOST_DIRECTORY` and `OTHER_HOST_DIRECTORY` of `common/files.h`. Zephyr has no `/tmp` and no `/dev`.
+- To test a function that blocks, call it in a `struct worker`. `worker_wait_blocked()` waits until it is really blocked, and `worker_count_threads()` tells how many threads there are. Never use `sleep()` for this. It also works on the boards: each system has its own file that looks at the state of the threads, such as `worker_zephyr.c`.
 
 ### Random data
 

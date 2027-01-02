@@ -24,7 +24,7 @@
 #include <ocre/ipc/protocol.h>
 
 #include "files.h"
-#include "server.h"
+#include "../../../src/programs/daemon/ocred/server.h"
 
 #define MAX_CLIENTS 8
 

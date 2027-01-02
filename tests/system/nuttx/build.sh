@@ -94,10 +94,10 @@ else
     # The unit tests replace some functions. The makefiles of NuttX only give this variable to the linker.
     if [ "$SUITE" = unit ]; then
         IMAGES=
+        HTTPS="-c $HERE/../../../src/samples/firmware/nuttx/remote.conf -c $HERE/configs/unit.conf"
+        [ ! -f "$HERE/configs/unit-$BOARD.conf" ] || HTTPS="$HTTPS -c $HERE/configs/unit-$BOARD.conf"
         OCRE_TEST_ROOT="$(cd "$HERE/../../.." && pwd)"
-        EXTRA_LIBS="$(sed -n -e 's/^UNIT_TEST_WRAP\(_ALL\)*(\(.*, \)*\(.*\))$/--wrap=\3/p' \
-            -e 's/^UNIT_TEST_WRAP_CALL(.*, \(.*\))$/--wrap=__wrap_\1/p' "$HERE/../../unit/boards.inc" |
-            sort -u | tr '\n' ' ')"
+        EXTRA_LIBS="$("$HERE/../../unit/boards.py" linker-options nuttx)"
         # A thread that waits for a virtual file looks again by itself after this time. With one hour, a test does not end
         # if nothing wakes it up. Without this, it would only be slower.
         EXTRAFLAGS="-DOCRE_VFS_MAX_WAIT=3600000000000"

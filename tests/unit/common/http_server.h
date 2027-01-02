@@ -38,8 +38,9 @@ int http_server_start(const void *data, size_t size);
  *
  * It is called in the thread of the server.
  *
- * @param handler Gets the complete head of the request. Returns the complete answer, which is freed after it was sent,
- * and stores its size. If it returns NULL, the connection is closed without an answer. NULL for the paths above.
+ * @param handler Gets the complete head of the request. Returns the complete answer, which is freed with
+ * ocre_platform_free() after it was sent, and stores its size. If it returns NULL, the connection is closed without an
+ * answer. NULL for the paths above.
  * @param arg For the handler
  */
 void http_server_set_handler(char *(*handler)(void *arg, const char *request, size_t *size), void *arg);

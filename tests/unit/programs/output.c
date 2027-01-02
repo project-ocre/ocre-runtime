@@ -55,15 +55,6 @@ int __wrap_rename(const char *old_path, const char *new_path);
 ssize_t __real_pread(int fd, void *data, size_t size, off_t offset);
 ssize_t __wrap_pread(int fd, void *data, size_t size, off_t offset);
 
-static void tmp_append(const char *name, const void *data, size_t size)
-{
-	const int fd = open(tmp_path(name), O_WRONLY | O_APPEND | O_CLOEXEC);
-
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
-	TEST_ASSERT_EQUAL_INT(size, write(fd, data, size));
-	close(fd);
-}
-
 ssize_t __wrap_pread(int fd, void *data, size_t size, off_t offset)
 {
 	const struct late *more = atomic_exchange(&late, NULL);

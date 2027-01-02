@@ -10,6 +10,8 @@
 
 #include <ocre/platform/sha256.h>
 
+#include <ocre/platform/memory.h>
+
 #include "oci/layer.h"
 
 #include "files.h"
@@ -23,7 +25,7 @@ void bytes_add(struct bytes *bytes, const void *data, size_t size)
 		return;
 	}
 
-	bytes->data = realloc(bytes->data, bytes->size + size);
+	bytes->data = ocre_platform_realloc(bytes->data, bytes->size + size);
 	TEST_ASSERT_NOT_NULL(bytes->data);
 
 	if (data) {
@@ -42,19 +44,30 @@ void bytes_add_text(struct bytes *bytes, const char *text)
 
 void bytes_free(struct bytes *bytes)
 {
-	free(bytes->data);
+	ocre_platform_free(bytes->data);
 	*bytes = (struct bytes){0};
+}
+
+struct bytes bytes_take(char *data, size_t size)
+{
+	struct bytes bytes = {0};
+
+	bytes_add(&bytes, data, size);
+	free(data);
+
+	return bytes;
 }
 
 struct bytes read_data(const char *name)
 {
-	struct bytes bytes;
 	char path[128];
+	size_t size;
 
 	snprintf(path, sizeof(path), "tests/unit/ocre/oci/data/%s", name);
-	bytes.data = (uint8_t *)read_repository_file(path, &bytes.size);
 
-	return bytes;
+	char *data = read_repository_file(path, &size);
+
+	return bytes_take(data, size);
 }
 
 void tar_checksum(uint8_t *header)

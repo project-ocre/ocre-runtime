@@ -100,7 +100,7 @@ target_compile_definitions(test_vfs PRIVATE
     OCRE_TEST_FAIL_ALLOC
 )
 
-foreach(function malloc calloc realloc strdup eventfd sem_post)
+foreach(function malloc calloc realloc aligned_alloc strdup eventfd sem_post)
     target_link_options(test_vfs PRIVATE -Wl,--wrap=${function})
 endforeach()
 

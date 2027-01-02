@@ -50,6 +50,22 @@ bool worker_others_sleep(void)
 	return all_sleep && space > 0;
 }
 
+static void count_one(struct tcb_s *tcb, void *arg)
+{
+	int *count = arg;
+
+	(*count)++;
+}
+
+int worker_count_threads(void)
+{
+	int count = 0;
+
+	nxsched_foreach(count_one, &count);
+
+	return count;
+}
+
 void worker_compute(void)
 {
 }

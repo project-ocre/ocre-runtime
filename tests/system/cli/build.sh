@@ -60,4 +60,7 @@ set -- "-DEXTRA_ZEPHYR_MODULES=$CLI/zephyr" "$@"
 
 [ -z "$OCRE_TEST_COVERAGE" ] || set -- "$@" -DCONFIG_COVERAGE=y
 
-exec west build -p always -d build -b "$BOARD" "$ROOT/src/samples/firmware/zephyr" -- "$@"
+west build -p always -d build -b "$BOARD" "$ROOT/src/samples/firmware/zephyr" -- "$@"
+
+# If this firmware has code that only the unit tests for Linux know, they have to run here too
+exec "$ROOT/tests/unit/boards.py" check-build zephyr build

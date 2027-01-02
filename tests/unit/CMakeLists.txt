@@ -58,40 +58,46 @@ target_compile_definitions(OcreTestCommon PRIVATE
     OCRE_TEST_ROOT="${CMAKE_CURRENT_LIST_DIR}/../.."
 )
 
-target_link_libraries(OcreTestCommon PUBLIC
+target_link_libraries(OcreTestCommon
+    PUBLIC
     Unity
     Threads::Threads
+    PRIVATE
+    OcrePlatform
 )
 
-# Which tests also run on the boards, and why the others do not
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS boards.inc)
-file(STRINGS boards.inc OCRE_UNIT_TESTS_LISTED REGEX "^UNIT_TEST(_NUTTX|_ZEPHYR|_ONLY_LINUX)?\\(")
-list(TRANSFORM OCRE_UNIT_TESTS_LISTED REPLACE "^[A-Z_]+\\(([a-z0-9_]+).*" "\\1")
+# The list of all the tests, with the files and the options that each one needs on all the systems
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS unit_tests.py boards.py)
+execute_process(
+    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/boards.py generate linux ${CMAKE_CURRENT_BINARY_DIR}/generated
+    RESULT_VARIABLE OCRE_UNIT_TESTS_RESULT
+)
+if(NOT OCRE_UNIT_TESTS_RESULT EQUAL 0)
+    message(FATAL_ERROR "There is a mistake in the unit tests. The messages above say where.")
+endif()
+include(${CMAKE_CURRENT_BINARY_DIR}/generated/unit_tests.cmake)
 
-# Add a test program, and run it as a part of run-unittests
-#
-# ocre_add_unit_test(NAME SOURCES source... [LIBRARIES library...] [WRAP function...])
-#
-# WRAP replaces functions of the C library by __wrap_function(), including in the code under test
+# Build a test of the list as a program, and run it as a part of run-unittests. The functions that it replaces are also
+# replaced in the code under test.
 function(ocre_add_unit_test name)
-    cmake_parse_arguments(TEST "" "" "SOURCES;LIBRARIES;WRAP" ${ARGN})
-
-    if(NOT name IN_LIST OCRE_UNIT_TESTS_LISTED)
-        message(FATAL_ERROR "Add the unit test '${name}' to tests/unit/boards.inc, so that it also runs on the boards")
-    endif()
-
     add_executable(test_${name}
-        ${TEST_SOURCES}
+        ${OCRE_UNIT_TEST_${name}_SOURCES}
         ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/common/fail_alloc.c
     )
 
+    target_compile_definitions(test_${name} PRIVATE ${OCRE_UNIT_TEST_${name}_OPTIONS})
+    target_include_directories(test_${name} PRIVATE
+        ${OCRE_UNIT_TEST_INCLUDES}
+        ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../src/platform/posix/include
+    )
+
     target_link_libraries(test_${name}
-        ${TEST_LIBRARIES}
+        ${ARGN}
         OcreTestCommon
         Threads::Threads
     )
 
-    foreach(function malloc calloc realloc strdup ${TEST_WRAP})
+    foreach(function malloc calloc realloc aligned_alloc strdup ${OCRE_UNIT_TEST_${name}_REPLACES})
         target_link_options(test_${name} PRIVATE -Wl,--wrap=${function})
     endforeach()
 
@@ -109,7 +115,18 @@ function(ocre_add_unit_test name)
         DEPENDS test_${name}.testpass
     )
 
-    set_property(GLOBAL APPEND PROPERTY OCRE_UNIT_TESTS run-test_${name})
+    set_property(GLOBAL APPEND PROPERTY OCRE_UNIT_TEST_TARGETS run-test_${name})
+endfunction()
+
+# Add all the tests of the list whose file is in this directory: ocre_add_unit_tests(DIRECTORY LIBRARY...)
+#
+# The linker only takes what a test needs from the libraries. So they can be the same for all of them.
+function(ocre_add_unit_tests directory)
+    foreach(name ${OCRE_UNIT_TESTS})
+        if("${OCRE_UNIT_TEST_${name}_DIRECTORY}" STREQUAL directory)
+            ocre_add_unit_test(${name} ${ARGN})
+        endif()
+    endforeach()
 endfunction()
 
 # Code under test. None of these needs the WebAssembly runtime.
@@ -120,9 +137,7 @@ add_subdirectory(../../src/platform/posix OcrePlatform)
 add_subdirectory(../../src/runtime OcreRuntime)
 add_subdirectory(../../src/shell OcreShell)
 
-ocre_add_unit_test(worker
-    SOURCES common/worker_test.c
-)
+ocre_add_unit_tests(common)
 
 add_subdirectory(ocre)
 add_subdirectory(shell)
@@ -131,9 +146,15 @@ add_subdirectory(posix-ipc)
 add_subdirectory(programs)
 add_subdirectory(vfs)
 
-get_property(OCRE_UNIT_TESTS GLOBAL PROPERTY OCRE_UNIT_TESTS)
+foreach(name ${OCRE_UNIT_TESTS})
+    if(NOT TARGET test_${name})
+        message(FATAL_ERROR "Nobody builds the unit test '${name}'. Use ocre_add_unit_tests(${OCRE_UNIT_TEST_${name}_DIRECTORY}).")
+    endif()
+endforeach()
+
+get_property(OCRE_UNIT_TEST_TARGETS GLOBAL PROPERTY OCRE_UNIT_TEST_TARGETS)
 
 add_custom_target(run-unittests
     COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../Unity/auto/unity_test_summary.py ${CMAKE_CURRENT_BINARY_DIR}/ ""
-    DEPENDS ${OCRE_UNIT_TESTS}
+    DEPENDS ${OCRE_UNIT_TEST_TARGETS}
 )

@@ -61,49 +61,52 @@ VPATH += $(OCRE_TEST_EXAMPLES)
 CFLAGS += ${INCDIR_PREFIX}$(OCRE_TEST_EXAMPLES)
 endif
 
-# Only for the unit tests: the ones in the list, and what they need
+# Only for the unit tests. boards.py makes unit_tests.mk from the list of the tests. Without an exception there, a test runs
+# here too. Each test is one object, where only its main(), setUp(), tearDown() and the functions that it replaces are
+# visible, with the name of the test. So it can have files of the library again, with other options, and the other tests and
+# the library do not see them.
 
 ifeq ($(OCRE_TEST_SOURCE),unit.c)
 UNIT = $(OCRE)/tests/unit
 
-# Lines such as: UNIT_TEST(restart, "ocre/restart.c")
-UNIT_TESTS := $(shell sed -n 's/^UNIT_TEST\(_NUTTX\)*(\(.*\), "\(.*\)")$$/\2=\3/p' $(UNIT)/boards.inc)
-unit_name = $(word 1,$(subst =, ,$1))
-unit_file = $(UNIT)/$(word 2,$(subst =, ,$1))
+ifneq ($(shell python3 $(UNIT)/boards.py generate nuttx generated; echo $$?),0)
+$(error There is a mistake in the unit tests. The messages above say where)
+endif
 
-CSRCS += $(foreach test,$(UNIT_TESTS),$(call unit_file,$(test)))
-$(foreach test,$(UNIT_TESTS),$(eval $(call unit_file,$(test))_CFLAGS = -include board_test.h -DBOARD_TEST=$(call unit_name,$(test))))
+UNIT_CFLAGS = -include board_test.h -MMD -MP -MF $@.d
+include generated/unit_tests.mk
 
-CSRCS += $(UNIT)/common/fail_alloc.c $(UNIT)/common/files.c $(UNIT)/ocre/oci/oci_fixture.c $(UNIT)/vfs/mounted.c
-CSRCS += $(UNIT)/ocre/fake_runtime.c $(UNIT)/ocre/ocre_fixture.c
-CSRCS += $(UNIT)/common/worker.c $(UNIT)/common/worker_nuttx.c $(UNIT)/common/board_wrap.c
+CSRCS += $(UNIT_HELPERS)
+EXTOBJS = $(UNIT_OBJS)
 
 # The keys that the test oci_firmware_keys has, as with OCRE_TRUST_FILES
 
-$(UNIT)/ocre/oci/firmware_keys.c_CFLAGS += -DOCRE_HAS_FIRMWARE_KEYS ${INCDIR_PREFIX}generated
 KEY_FILES = $(UNIT)/ocre/oci/data/trusted.pem $(UNIT)/ocre/oci/data/other.pem
 
-generated/trusted_keys.inc: $(OCRE)/src/ocre/oci/trusted_keys.py $(KEY_FILES)
-	$(Q) mkdir -p generated
+generated/keys/trusted_keys.inc: $(OCRE)/src/ocre/oci/trusted_keys.py $(KEY_FILES)
+	$(Q) mkdir -p $(@D)
 	$(Q) python3 $< $@ "P-384 P-521" $(KEY_FILES)
 
-# The firmware has no remote control, so it also does not have these
+$(filter unit/oci_firmware_keys/%,$(UNIT_PARTS)): generated/keys/trusted_keys.inc
+$(filter unit/oci_firmware_keys/%,$(UNIT_PARTS)): CFLAGS += ${INCDIR_PREFIX}generated/keys
 
-CSRCS += $(OCRE)/src/ipc/channel.c $(OCRE)/src/ipc/key.c $(OCRE)/src/platform/common/tls_none.c
-
-CFLAGS += $(foreach dir,src/ocre src/ipc/include src/vfs/include src/runtime/wamr-wasip1/include tests/unit/ocre tests/unit/ocre/oci tests/unit/vfs,${INCDIR_PREFIX}$(OCRE)/$(dir))
-CFLAGS += -DOCRE_IPC_REQUEST_MAX=4096 -DOCRE_TEST_BOARD_DIRECTORY='"/tmp/unit"'
+CFLAGS += ${INCDIR_PREFIX}generated $(foreach dir,$(UNIT_INCLUDES),${INCDIR_PREFIX}$(dir))
+# The same sizes as in the firmware: check system/ocre/Makefile
+CFLAGS += -DOCRE_IPC_REQUEST_MAX=4096 -DOCRE_IPC_STREAM_WINDOW=2048 -DOCRE_IPC_STREAM_CHUNK=1024
+CFLAGS += -DOCRE_TEST_BOARD_DIRECTORY='"/tmp/unit"'
 CFLAGS += -DOCRE_TEST_ROOT='"$(OCRE_TEST_ROOT)"'
 endif
 endif
 
 include $(APPDIR)/Application.mk
 
-# After the names of the objects are known
-
 ifeq ($(OCRE_TEST_SOURCE),unit.c)
-context:: generated/trusted_keys.inc
-$(filter $(UNIT)/ocre/oci/firmware_keys.c%,$(COBJS)): generated/trusted_keys.inc
+# NuttX does not find out what the files in other directories include
+
+$(COBJS) $(MAINCOBJ): generated/unit_tests.h $(wildcard $(UNIT)/*/*.h)
+
+clean::
+	$(call DELDIR, unit)
 endif
 
 distclean::

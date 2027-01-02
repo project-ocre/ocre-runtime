@@ -49,6 +49,9 @@ bool worker_wait_blocked(struct worker *worker);
  */
 bool worker_others_sleep(void);
 
+/** @brief How many threads there are. On the boards, also the ones of the system. Each system has its own one. */
+int worker_count_threads(void);
+
 /**
  * @brief Use the processor for a moment, without sleeping
  *

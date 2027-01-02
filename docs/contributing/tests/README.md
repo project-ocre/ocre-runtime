@@ -27,7 +27,7 @@ The system tests of the daemon and of daemonless are between the last two: they 
 
 | Tests | Directory | What they test | More information |
 |-------|-----------|----------------|------------------|
-| Unit | `tests/unit` | One component at a time, with fakes around it. On Linux, and [some of them also on NuttX and Zephyr](UnitTests.md#nuttx-and-zephyr) | [Unit tests](UnitTests.md) |
+| Unit | `tests/unit` | One component at a time, with fakes around it. On Linux, [NuttX and Zephyr](UnitTests.md#nuttx-and-zephyr) | [Unit tests](UnitTests.md) |
 | System, Linux | `tests/system/posix` | The Ocre Library with real containers | [System tests](SystemTests.md#linux) |
 | System, daemon | `tests/system/posix-ipc` | The daemon, its client library and command line | [System tests](SystemTests.md#daemon-and-client) |
 | System, daemonless | `tests/system/posix-daemonless` | The command line that runs the containers without a daemon | [System tests](SystemTests.md#daemonless) |

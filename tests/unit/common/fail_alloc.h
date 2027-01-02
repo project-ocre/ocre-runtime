@@ -29,6 +29,9 @@
  */
 void fail_alloc_start(int n);
 
+/** @brief The same, but all the allocations after this one fail too, until fail_alloc_stop() */
+void fail_alloc_from(int n);
+
 /**
  * @brief Make all the allocations fail that are larger than this, until fail_alloc_stop()
  *
@@ -37,9 +40,16 @@ void fail_alloc_start(int n);
 void fail_alloc_above(size_t size);
 
 /**
+ * @brief Do not count what comes now, until this is called with false
+ *
+ * For a function of the test that is called by the code under test, and needs memory itself.
+ */
+void fail_alloc_pause(bool paused);
+
+/**
  * @brief Do not fail any more allocations
  *
- * @return true if an allocation failed since fail_alloc_start() or fail_alloc_above()
+ * @return true if an allocation failed since fail_alloc_start(), fail_alloc_from() or fail_alloc_above()
  */
 bool fail_alloc_stop(void);
 

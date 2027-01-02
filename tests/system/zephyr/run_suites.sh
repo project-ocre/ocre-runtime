@@ -30,6 +30,8 @@ for suite in "$@"; do
     if ! west build -p always -d "build/$suite" -b "$BOARD" "$DIRECTORY/$suite" \
         ${OCRE_TEST_COVERAGE:+-- -DCONFIG_COVERAGE=y}; then
         result="FAILED to build"
+    elif ! "$DIRECTORY/../../unit/boards.py" check-build zephyr "build/$suite"; then
+        result="FAILED: a unit test is missing"
     else
         # The file with the tests of the suite, to be sure that this is the program that ran
         source="$suite.c"

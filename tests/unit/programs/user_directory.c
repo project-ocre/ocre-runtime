@@ -19,7 +19,7 @@
 
 #include "capture.h"
 #include "files.h"
-#include "user_directory.h"
+#include "../../../src/programs/daemonless/user_directory.h"
 
 #define OTHER_USER 65001
 

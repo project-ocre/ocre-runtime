@@ -19,49 +19,22 @@ target_link_libraries(OcreTestOci PUBLIC
     OcreTestLibrary
 )
 
-ocre_add_unit_test(oci_names
-    SOURCES names.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_image_names
-    SOURCES image_names.c
-    LIBRARIES OcreTestOci
-    WRAP write
-)
-
-ocre_add_unit_test(oci_info
-    SOURCES info.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_signatures
-    SOURCES signatures.c
-    LIBRARIES OcreTestOci
-    WRAP ocre_platform_ecdsa_check_key ocre_platform_ecdsa_hash ocre_platform_ecdsa_verify
-)
+ocre_add_unit_tests(ocre/oci OcreTestOci)
 
 find_package(OpenSSL REQUIRED)
+target_link_libraries(test_oci_ecdsa_errors OpenSSL::Crypto)
 
-ocre_add_unit_test(oci_ecdsa
-    SOURCES ecdsa.c
-    LIBRARIES OcreTestOci OpenSSL::Crypto
+# The keys that the test oci_firmware_keys has, as with OCRE_TRUST_FILES
+add_custom_command(OUTPUT trusted_keys.inc
+    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../../../src/ocre/oci/trusted_keys.py
+        ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc "P-384 P-521" ${CMAKE_CURRENT_LIST_DIR}/data/trusted.pem
+        ${CMAKE_CURRENT_LIST_DIR}/data/other.pem
+    DEPENDS ../../../../src/ocre/oci/trusted_keys.py data/trusted.pem data/other.pem
+    VERBATIM
 )
 
-# A firmware can have only one type of keys
-foreach(type 384 521)
-    ocre_add_unit_test(oci_only_p${type}
-        SOURCES one_type_of_keys.c
-        LIBRARIES OcreTestOci
-    )
-
-    target_compile_definitions(test_oci_only_p${type} PRIVATE ONLY_P${type})
-endforeach()
-
-ocre_add_unit_test(oci_without_signatures
-    SOURCES without_signatures.c
-    LIBRARIES OcreTestOci
-)
+target_sources(test_oci_firmware_keys PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc)
+target_include_directories(test_oci_firmware_keys PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 get_filename_component(OCRE_TEST_SOURCES ../../../../src ABSOLUTE)
 
@@ -78,96 +51,6 @@ foreach(option "" -DCONFIG_OCRE_ONLY_SIGNED_IMAGES)
 
     unset(IS_COMPILED CACHE)
 endforeach()
-
-add_custom_command(OUTPUT trusted_keys.inc
-    COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../../../../src/ocre/oci/trusted_keys.py
-        ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc "P-384 P-521" ${CMAKE_CURRENT_LIST_DIR}/data/trusted.pem
-        ${CMAKE_CURRENT_LIST_DIR}/data/other.pem
-    DEPENDS ../../../../src/ocre/oci/trusted_keys.py data/trusted.pem data/other.pem
-    VERBATIM
-)
-
-ocre_add_unit_test(oci_firmware_keys
-    SOURCES firmware_keys.c ${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc
-    LIBRARIES OcreTestOci
-)
-
-target_include_directories(test_oci_firmware_keys PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_definitions(test_oci_firmware_keys PRIVATE OCRE_HAS_FIRMWARE_KEYS)
-
-ocre_add_unit_test(oci_only_signed_images
-    SOURCES only_signed_images.c
-    LIBRARIES OcreTestOci
-)
-
-target_compile_definitions(test_oci_only_signed_images PRIVATE
-    OCRE_ROOT="${CMAKE_CURRENT_LIST_DIR}/../../../.."
-)
-
-ocre_add_unit_test(oci_settings
-    SOURCES settings.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_requirements
-    SOURCES requirements.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_json
-    SOURCES json.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_documents
-    SOURCES documents.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_files
-    SOURCES files.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_tar
-    SOURCES tar.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_layers
-    SOURCES layers.c
-    LIBRARIES OcreTestOci
-    WRAP ocre_platform_sha256_create ocre_platform_sha256_update ocre_platform_sha256_finish
-)
-
-ocre_add_unit_test(oci_without_gzip
-    SOURCES without_gzip.c
-    LIBRARIES OcreTestOci
-)
-
-ocre_add_unit_test(oci_load
-    SOURCES load.c
-    LIBRARIES OcreTestOci
-    WRAP write fsync rename ocre_platform_get_free_space ocre_platform_malloc ocre_platform_reserve_space
-        ocre_platform_ecdsa_verify
-)
-
-ocre_add_unit_test(oci_save
-    SOURCES save.c
-    LIBRARIES OcreTestOci
-    WRAP write
-)
-
-ocre_add_unit_test(oci_store
-    SOURCES store.c
-    LIBRARIES OcreTestOci
-    WRAP readdir
-)
-
-ocre_add_unit_test(oci_images
-    SOURCES images.c
-    LIBRARIES OcreTestOci
-)
 
 # Random data for the reader. It is not a part of run-unittests, because it runs until somebody stops it. It needs clang.
 if(CMAKE_C_COMPILER_ID MATCHES Clang)

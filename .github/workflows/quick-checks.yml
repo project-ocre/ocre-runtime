@@ -78,6 +78,12 @@ jobs:
       - name: Test the script for several tests at the same time
         run: python3 tests/test_parallel.py
 
+      - name: Check the list of the unit tests
+        run: python3 tests/unit/boards.py check
+
+      - name: Test the script for the list of the unit tests
+        run: python3 tests/unit/test_boards.py
+
       - name: Test the script for the trusted certificates
         run: python3 tests/unit/platform/test_ca_certificates.py
 

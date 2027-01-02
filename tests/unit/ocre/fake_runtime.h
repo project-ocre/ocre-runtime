@@ -105,6 +105,13 @@ void fake_runtime_reset(void);
 /** @brief From now on, each container can end. A test that failed can leave it so that this is not possible. */
 void fake_runtime_let_end(void);
 
+/**
+ * @brief Use the place of the containers again, after all of them were destroyed
+ *
+ * For tests that need many, but not at the same time. What fake_last() returned before is not valid anymore.
+ */
+void fake_runtime_reuse(void);
+
 /** @brief Free the containers. The boards do not have the memory to keep them for the other tests. */
 void fake_runtime_free(void);
 

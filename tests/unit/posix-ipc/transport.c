@@ -5,7 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Sockets of the IPC, as defined in <ocre/ipc/transport.h> */
+/* The requests of a client, as defined in <ocre/ipc/transport.h>, and the local connections that it uses. Check local.c
+ * for what is special in the ones of Linux and NuttX.
+ */
 
 #define _GNU_SOURCE
 
@@ -17,7 +19,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -27,57 +28,72 @@
 
 #include <ocre/ipc/transport.h>
 #include <ocre/platform/local.h>
-#include <ocre/platform/local_address.h>
 
 #include "files.h"
+#include "make_pipe.h"
+#include "skipped.h"
 #include "worker.h"
 
-/* The kernel can be interrupted by a signal, or handle less than what we asked for */
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0 /* Zephyr has no signals */
+#endif
 
-ssize_t __real_sendmsg(int s, const struct msghdr *msg, int flags);
-ssize_t __real_recvmsg(int s, struct msghdr *msg, int flags);
+/* Zephyr has no path, only the one server */
+#ifdef __ZEPHYR__
+#define NO_SERVER ECONNREFUSED
+#else
+#define NO_SERVER ENOENT
+#endif
 
-static int interrupts = 0;
-static size_t max_chunk = 0;
-static int sendmsg_with_control = 0;
+/* A list with many containers */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+#define LARGE_COUNT 300
+#else
+#define LARGE_COUNT 3000
+#endif
 
-static struct iovec limit(const struct iovec *iov)
+#ifndef OCRE_TEST_BOARD_DIRECTORY
+#include <ocre/platform/local_address.h>
+#endif
+
+/* The server. The daemon on Linux has its own one, which checks more. */
+
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+static int listen_at(const char *path)
 {
-	struct iovec ret = *iov;
+	const int s = ocre_platform_local_listen(path);
 
-	if (max_chunk && ret.iov_len > max_chunk) {
-		ret.iov_len = max_chunk;
-	}
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
 
-	return ret;
+	return s;
 }
 
-ssize_t __wrap_sendmsg(int s, const struct msghdr *msg, int flags)
+static int accept_client(int listener)
 {
-	if (interrupts) {
-		interrupts--;
-		errno = EINTR;
-		return -1;
-	}
+	struct pollfd pfd = {.fd = listener, .events = POLLIN};
 
-	struct msghdr copy = *msg;
-	struct iovec iov = limit(msg->msg_iov);
-	copy.msg_iov = &iov;
-	sendmsg_with_control += msg->msg_controllen > 0;
+	return poll(&pfd, 1, -1) == 1 ? ocre_platform_local_accept(listener) : -1;
+}
+#else
+static int listen_at(const char *path)
+{
+	struct sockaddr_un address;
 
-	return __real_sendmsg(s, &copy, flags);
+	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address(path, &address));
+
+	int s = socket(AF_UNIX, SOCK_STREAM, 0);
+	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+	TEST_ASSERT_EQUAL_INT(0, bind(s, (struct sockaddr *)&address, sizeof(address)));
+	TEST_ASSERT_EQUAL_INT(0, listen(s, 8));
+
+	return s;
 }
 
-ssize_t __wrap_recvmsg(int s, struct msghdr *msg, int flags)
+static int accept_client(int listener)
 {
-	if (interrupts) {
-		interrupts--;
-		errno = EINTR;
-		return -1;
-	}
-
-	return __real_recvmsg(s, msg, flags);
+	return accept(listener, NULL, NULL);
 }
+#endif
 
 static int sockets[2];
 static int fds_before;
@@ -92,12 +108,9 @@ static void close_socket(int i)
 
 void setUp(void)
 {
-	interrupts = 0;
-	max_chunk = 0;
-	sendmsg_with_control = 0;
 	fds_before = count_open_fds();
 	tmp_dir_create();
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sockets));
+	make_connection(sockets);
 }
 
 void tearDown(void)
@@ -108,16 +121,13 @@ void tearDown(void)
 	TEST_ASSERT_EQUAL_INT_MESSAGE(fds_before, count_open_fds(), "File descriptors were leaked");
 }
 
-/* Check that both descriptors are the same open file, and close the received one */
-static void check_and_close_fd(int sent, int received)
+/* Check that the received one is the file with this number of open_files(), and close it */
+static void check_and_close_fd(int i, int received)
 {
-	struct stat st_sent, st_received;
+	char c;
 
-	TEST_ASSERT_NOT_EQUAL(sent, received);
-	TEST_ASSERT_EQUAL_INT(0, fstat(sent, &st_sent));
-	TEST_ASSERT_EQUAL_INT(0, fstat(received, &st_received));
-	TEST_ASSERT_TRUE(st_sent.st_ino == st_received.st_ino && st_sent.st_dev == st_received.st_dev);
-	TEST_ASSERT_TRUE(fcntl(received, F_GETFD) & FD_CLOEXEC);
+	TEST_ASSERT_EQUAL_INT(1, read(received, &c, 1));
+	TEST_ASSERT_EQUAL_INT('a' + i, c);
 	close(received);
 }
 
@@ -156,7 +166,7 @@ static void test_send_and_receive(void)
 static void test_receive_in_parts(void)
 {
 	uint8_t buffer[16];
-	int fds[OCRE_IPC_STDIO_COUNT];
+	int fds[OCRE_PLATFORM_LOCAL_FILES];
 	size_t fd_count = 0;
 
 	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
@@ -169,30 +179,6 @@ static void test_receive_in_parts(void)
 	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
 }
 
-static void test_send_fds(void)
-{
-	int sent[OCRE_IPC_STDIO_COUNT];
-
-	open_files(sent, OCRE_IPC_STDIO_COUNT);
-
-	for (size_t count = 0; count <= OCRE_IPC_STDIO_COUNT; count++) {
-		uint8_t buffer[4];
-		int received[OCRE_IPC_STDIO_COUNT];
-		size_t fd_count = 0;
-
-		TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, sent, count));
-		TEST_ASSERT_EQUAL_INT(
-			1, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
-		TEST_ASSERT_EQUAL_size_t(count, fd_count);
-
-		for (size_t i = 0; i < count; i++) {
-			check_and_close_fd(sent[i], received[i]);
-		}
-	}
-
-	close_files(sent, OCRE_IPC_STDIO_COUNT);
-}
-
 static void test_send_too_many_fds_fails(void)
 {
 	const int fds[OCRE_IPC_STDIO_COUNT + 1] = {0, 1, 2, 2};
@@ -203,170 +189,6 @@ static void test_send_too_many_fds_fails(void)
 		0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, fds, OCRE_IPC_STDIO_COUNT + 1));
 	TEST_ASSERT_NOT_EQUAL(0, errno);
 	TEST_ASSERT_EQUAL_INT(-1, recv(sockets[1], buffer, sizeof(buffer), MSG_DONTWAIT));
-}
-
-/* The peer can send more than one message with descriptors */
-static void test_receive_too_many_fds(void)
-{
-	int sent[OCRE_IPC_STDIO_COUNT];
-	int received[OCRE_IPC_STDIO_COUNT];
-	size_t fd_count = 0;
-	uint8_t buffer[4];
-
-	open_files(sent, OCRE_IPC_STDIO_COUNT);
-
-	/* 2, then 3 more. Only 1 of these fits. */
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, sent, 2));
-	TEST_ASSERT_EQUAL_INT(1, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
-	TEST_ASSERT_EQUAL_size_t(2, fd_count);
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"y", 1, sent, 3));
-	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0,
-				  ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count));
-	TEST_ASSERT_EQUAL_INT(EPROTO, errno);
-
-	/* The caller has to close the ones that it got */
-
-	TEST_ASSERT_EQUAL_size_t(OCRE_IPC_STDIO_COUNT, fd_count);
-
-	check_and_close_fd(sent[0], received[0]);
-	check_and_close_fd(sent[1], received[1]);
-	check_and_close_fd(sent[0], received[2]);
-	close_files(sent, OCRE_IPC_STDIO_COUNT);
-
-	/* tearDown() checks that the others were closed */
-}
-
-/* This process cannot open more files. This is not an error of the peer. */
-static void test_receive_without_free_fds(void)
-{
-	int sent[OCRE_IPC_STDIO_COUNT];
-	int received[OCRE_IPC_STDIO_COUNT];
-	uint8_t buffer[4];
-	struct rlimit old, limit;
-
-	open_files(sent, OCRE_IPC_STDIO_COUNT);
-	TEST_ASSERT_EQUAL_INT(0, getrlimit(RLIMIT_NOFILE, &old));
-
-	const int next = dup(sent[0]);
-
-	TEST_ASSERT_EQUAL_INT(0, close(next));
-
-	for (int free_count = 0; free_count <= OCRE_IPC_STDIO_COUNT; free_count++) {
-		size_t fd_count = 0;
-
-		TEST_ASSERT_EQUAL_INT(
-			0, ocre_platform_local_send(sockets[0], (const uint8_t *)"x", 1, sent, OCRE_IPC_STDIO_COUNT));
-		limit = old;
-		limit.rlim_cur = next + free_count;
-		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &limit));
-		errno = 0;
-
-		const ssize_t n = ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), received, &fd_count);
-		const int error = errno;
-
-		TEST_ASSERT_EQUAL_INT(0, setrlimit(RLIMIT_NOFILE, &old));
-		TEST_ASSERT_EQUAL_INT(free_count == OCRE_IPC_STDIO_COUNT ? 1 : -1, n);
-		TEST_ASSERT_EQUAL_INT(free_count == OCRE_IPC_STDIO_COUNT ? 0 : EMFILE, error);
-		TEST_ASSERT_EQUAL_size_t(free_count, fd_count);
-
-		for (size_t i = 0; i < fd_count; i++) {
-			check_and_close_fd(sent[i], received[i]);
-		}
-	}
-
-	close_files(sent, OCRE_IPC_STDIO_COUNT);
-}
-
-struct transfer {
-	int fd;
-	const uint8_t *data;
-	size_t len;
-	const int *fds;
-	size_t fd_count;
-};
-
-static int send_worker(void *arg)
-{
-	const struct transfer *t = arg;
-
-	return ocre_platform_local_send(t->fd, t->data, t->len, t->fds, t->fd_count);
-}
-
-/* It does not fit in the buffer of the socket, so it has to block and continue later */
-static void check_large_send(size_t size)
-{
-	uint8_t *data = malloc(size);
-	uint8_t *received = malloc(size);
-	int sent_fd, received_fds[OCRE_IPC_STDIO_COUNT];
-	size_t fd_count = 0;
-	size_t total = 0;
-
-	TEST_ASSERT_NOT_NULL(data);
-	TEST_ASSERT_NOT_NULL(received);
-
-	for (size_t i = 0; i < size; i++) {
-		data[i] = (uint8_t)(i * 7 + i / 253);
-	}
-
-	open_files(&sent_fd, 1);
-
-	struct transfer t = {.fd = sockets[0], .data = data, .len = size, .fds = &sent_fd, .fd_count = 1};
-	struct worker sender;
-	worker_start(&sender, send_worker, &t);
-
-	while (total < size) {
-		ssize_t n = ocre_platform_local_receive(sockets[1], received + total, size - total, received_fds,
-							&fd_count);
-		if (n <= 0) {
-			break;
-		}
-		total += n;
-	}
-
-	close_socket(1);
-	TEST_ASSERT_EQUAL_INT(0, worker_join(&sender));
-	TEST_ASSERT_EQUAL_size_t(size, total);
-	TEST_ASSERT_EQUAL_INT(0, memcmp(data, received, size));
-
-	/* Only along with the first byte */
-
-	TEST_ASSERT_EQUAL_size_t(1, fd_count);
-	TEST_ASSERT_EQUAL_INT(1, sendmsg_with_control);
-	check_and_close_fd(sent_fd, received_fds[0]);
-
-	close(sent_fd);
-	free(data);
-	free(received);
-}
-
-static void test_send_more_than_the_socket_buffer(void)
-{
-	check_large_send(3 * 1024 * 1024);
-}
-
-static void test_send_in_small_parts(void)
-{
-	max_chunk = 3;
-	check_large_send(1000);
-}
-
-static void test_interrupted_by_signals(void)
-{
-	uint8_t buffer[16];
-	int fds[OCRE_IPC_STDIO_COUNT];
-	size_t fd_count = 0;
-
-	interrupts = 3;
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_send(sockets[0], (const uint8_t *)"hello", 5, NULL, 0));
-	TEST_ASSERT_EQUAL_INT(0, interrupts);
-
-	interrupts = 3;
-	TEST_ASSERT_EQUAL_INT(5, ocre_platform_local_receive(sockets[1], buffer, sizeof(buffer), fds, &fd_count));
-	TEST_ASSERT_EQUAL_INT(0, interrupts);
-	TEST_ASSERT_EQUAL_MEMORY("hello", buffer, 5);
 }
 
 static void test_closed_by_the_peer(void)
@@ -401,67 +223,6 @@ static void test_receive_error(void)
 	TEST_ASSERT_EQUAL_size_t(0, fd_count);
 }
 
-/* Address and connection */
-
-static void test_address(void)
-{
-	struct sockaddr_un address;
-	char longest[sizeof(address.sun_path)];
-	char too_long[sizeof(address.sun_path) + 1];
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address("/tmp/x.sock", &address));
-	TEST_ASSERT_EQUAL_INT(AF_UNIX, address.sun_family);
-	TEST_ASSERT_EQUAL_STRING("/tmp/x.sock", address.sun_path);
-
-	memset(longest, 'a', sizeof(longest));
-	longest[sizeof(longest) - 1] = '\0';
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address(longest, &address));
-	TEST_ASSERT_EQUAL_STRING(longest, address.sun_path);
-
-	memset(too_long, 'a', sizeof(too_long));
-	too_long[sizeof(too_long) - 1] = '\0';
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_address(too_long, &address));
-
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_address("", &address));
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_address(NULL, &address));
-}
-
-static int listen_at(const char *path)
-{
-	struct sockaddr_un address;
-
-	TEST_ASSERT_EQUAL_INT(0, ocre_platform_local_address(path, &address));
-
-	int s = socket(AF_UNIX, SOCK_STREAM, 0);
-	TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
-	TEST_ASSERT_EQUAL_INT(0, bind(s, (struct sockaddr *)&address, sizeof(address)));
-	TEST_ASSERT_EQUAL_INT(0, listen(s, 1));
-
-	return s;
-}
-
-static void test_connect_errors(void)
-{
-	char too_long[200];
-
-	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_connect(tmp_path("missing")));
-	TEST_ASSERT_EQUAL_INT(ENOENT, errno);
-
-	/* The daemon crashed, and the socket is still there */
-
-	close(listen_at(tmp_path("socket")));
-	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_connect(tmp_path("socket")));
-	TEST_ASSERT_EQUAL_INT(ECONNREFUSED, errno);
-
-	memset(too_long, 'a', sizeof(too_long));
-	too_long[sizeof(too_long) - 1] = '\0';
-	errno = 0;
-	TEST_ASSERT_LESS_THAN_INT(0, ocre_platform_local_connect(too_long));
-	TEST_ASSERT_NOT_EQUAL(0, errno);
-}
-
 /* Complete call. This is a daemon that serves only one request. */
 
 struct daemon {
@@ -474,19 +235,17 @@ struct daemon {
 	size_t fd_count;
 };
 
-static int daemon_worker(void *arg)
+static int serve(struct daemon *d, char *buffer)
 {
-	struct daemon *d = arg;
-	static char buffer[OCRE_IPC_REQUEST_MAX];
 	size_t received = 0;
 
-	int s = accept(d->listener, NULL, NULL);
+	int s = accept_client(d->listener);
 	if (s < 0) {
 		return -1;
 	}
 
 	while (!ocre_ipc_find_end(buffer, received)) {
-		ssize_t n = ocre_platform_local_receive(s, buffer + received, sizeof(buffer) - received, d->fds,
+		ssize_t n = ocre_platform_local_receive(s, buffer + received, OCRE_IPC_REQUEST_MAX - received, d->fds,
 							&d->fd_count);
 		if (n <= 0) {
 			close(s);
@@ -508,6 +267,16 @@ static int daemon_worker(void *arg)
 	close(s);
 
 	return 0;
+}
+
+static int daemon_worker(void *arg)
+{
+	char *buffer = calloc(1, OCRE_IPC_REQUEST_MAX);
+	const int result = buffer ? serve(arg, buffer) : -1;
+
+	free(buffer);
+
+	return result;
 }
 
 #define ASSERT_ERROR(expected, error)                                                                                  \
@@ -562,7 +331,17 @@ static void test_call(void)
 	TEST_ASSERT_EQUAL_size_t(OCRE_IPC_STDIO_COUNT, d.fd_count);
 
 	for (int i = 0; i < OCRE_IPC_STDIO_COUNT; i++) {
-		check_and_close_fd(sent[i], d.fds[i]);
+#ifdef __ZEPHYR__
+		/* There, they are the ones of the client itself, so they end with the connection */
+
+		char c;
+
+		TEST_ASSERT_EQUAL_INT(-1, read(d.fds[i], &c, 1));
+		TEST_ASSERT_EQUAL_INT(ECONNRESET, errno);
+		close(d.fds[i]);
+#else
+		check_and_close_fd(i, d.fds[i]);
+#endif
 	}
 
 	close_files(sent, OCRE_IPC_STDIO_COUNT);
@@ -571,7 +350,7 @@ static void test_call(void)
 /* A list has no limit, and the client does not know how long it is */
 static void test_call_receives_a_large_answer(void)
 {
-	const int count = 3000;
+	const int count = LARGE_COUNT;
 	struct ocre_ipc_message answer;
 	struct daemon d;
 	int found = 0;
@@ -654,7 +433,7 @@ static void test_exchange_disconnected(void)
 		struct ocre_ipc_message answer;
 		pthread_t thread;
 
-		TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+		make_connection(pair);
 
 		if (i == 0) {
 			close(pair[1]);
@@ -687,7 +466,7 @@ static void test_exchange_answer_without_reading(void)
 	struct ocre_ipc_message answer;
 	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+	make_connection(pair);
 	TEST_ASSERT_EQUAL_INT(strlen(text), write(pair[1], text, strlen(text)));
 	close(pair[1]);
 
@@ -704,7 +483,7 @@ static void test_exchange_client_gone(void)
 	struct ocre_ipc_message answer;
 	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+	make_connection(pair);
 	close_socket(1);
 
 	struct ocre_error error = {0};
@@ -716,6 +495,7 @@ static void test_exchange_client_gone(void)
 	close(pair[1]);
 }
 
+#ifndef __ZEPHYR__
 static void handle_alarm(int signum)
 {
 	(void)signum;
@@ -762,6 +542,9 @@ static void test_call_ended_by_a_signal(void)
 	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
 	close(listener);
 }
+#else
+SKIPPED_TEST(test_call_ended_by_a_signal, "Zephyr has no signals")
+#endif
 
 struct slow_daemon {
 	int listener;
@@ -775,7 +558,7 @@ static void *slow_daemon(void *arg)
 	char c;
 	const struct slow_daemon *d = arg;
 	static const char answer[] = "ocre 1 ok\n\n";
-	const int s = accept(d->listener, NULL, NULL);
+	const int s = accept_client(d->listener);
 
 	TEST_ASSERT_EQUAL_INT(1, recv(s, &c, 1, 0));
 
@@ -801,6 +584,7 @@ static void *slow_daemon(void *arg)
 	return NULL;
 }
 
+#ifndef __ZEPHYR__
 /* The daemon stops in the middle of its answer. The user can still leave. */
 static void test_half_an_answer_and_a_signal(void)
 {
@@ -832,6 +616,9 @@ static void test_half_an_answer_and_a_signal(void)
 	pthread_sigmask(SIG_SETMASK, &wait_mask, NULL);
 	close(listener);
 }
+#else
+SKIPPED_TEST(test_half_an_answer_and_a_signal, "Zephyr has no signals")
+#endif
 
 static void test_call_cancelled(void)
 {
@@ -851,7 +638,7 @@ static void test_call_cancelled(void)
 		pthread_t thread;
 		struct ocre_ipc_message answer;
 
-		TEST_ASSERT_EQUAL_INT(0, pipe(ends));
+		make_pipe(ends);
 
 		struct ocre_ipc_wait wait = {.cancel_fd = ends[0]};
 		struct slow_daemon daemon = {
@@ -907,7 +694,7 @@ static int long_daemon(void *arg)
 	const char *const *answer = d->answers;
 
 	for (int i = 0; *answer; i++, answer++) {
-		const int s = accept(d->listener, NULL, NULL);
+		const int s = accept_client(d->listener);
 
 		for (; *answer; answer++) {
 			char buffer[1000];
@@ -1072,6 +859,7 @@ static void test_lost_after_a_request(void)
 	}
 }
 
+#ifndef __ZEPHYR__
 /* Another process can have a copy of the connection. The daemon has to know that we do not wait anymore. */
 static void test_cancelled_with_a_copy(void)
 {
@@ -1082,8 +870,8 @@ static void test_cancelled_with_a_copy(void)
 	struct ocre_ipc_message answer;
 	const struct ocre_ipc_message request = {.request = OCRE_IPC_INFO};
 
-	TEST_ASSERT_EQUAL_INT(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ends));
-	TEST_ASSERT_EQUAL_INT(0, pipe(cancel));
+	make_connection(ends);
+	make_pipe(cancel);
 	close(cancel[1]);
 
 	int idle = ends[0];
@@ -1099,6 +887,9 @@ static void test_cancelled_with_a_copy(void)
 	close(ends[1]);
 	close(cancel[0]);
 }
+#else
+SKIPPED_TEST(test_cancelled_with_a_copy, "Zephyr has only one process, and no dup()")
+#endif
 
 /* After these, the daemon closes the connection */
 static void test_last_answers(void)
@@ -1136,26 +927,28 @@ static void test_call_cannot_be_sent(void)
 {
 	struct ocre_ipc_message request = {.request = OCRE_IPC_KILL};
 	struct ocre_ipc_message answer;
-	static char large[OCRE_IPC_REQUEST_MAX + 1];
+	char *large = calloc(1, OCRE_IPC_REQUEST_MAX + 1);
 	struct ocre_error error = {0};
 	char expected[256];
+
+	TEST_ASSERT_NOT_NULL(large);
 
 	/* Nobody is listening */
 
 	ocre_ipc_add(&request, "id", "my-id");
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("missing"), NULL, &request, NULL, NULL, &answer, &error));
-	snprintf(expected, sizeof(expected),
-		 "Failed to connect to the daemon at '%s': No such file or directory. Is it running?",
-		 tmp_path("missing"));
+	snprintf(expected, sizeof(expected), "Failed to connect to the daemon at '%s': %s. Is it running?",
+		 tmp_path("missing"), strerror(NO_SERVER));
 	ASSERT_ERROR(expected, &error);
 	ocre_ipc_clear(&answer);
 	ocre_ipc_clear(&request);
 
 	/* Too large */
 
-	memset(large, 'a', sizeof(large) - 1);
+	memset(large, 'a', OCRE_IPC_REQUEST_MAX);
 	request.request = OCRE_IPC_KILL;
 	ocre_ipc_add(&request, "id", large);
+	free(large);
 
 	int listener = listen_at(tmp_path("socket"));
 	TEST_ASSERT_LESS_THAN_INT(0, ocre_ipc_call(tmp_path("socket"), NULL, &request, NULL, NULL, &answer, &error));
@@ -1171,17 +964,9 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_send_and_receive);
 	RUN_TEST(test_receive_in_parts);
-	RUN_TEST(test_send_fds);
 	RUN_TEST(test_send_too_many_fds_fails);
-	RUN_TEST(test_receive_too_many_fds);
-	RUN_TEST(test_receive_without_free_fds);
-	RUN_TEST(test_send_more_than_the_socket_buffer);
-	RUN_TEST(test_send_in_small_parts);
-	RUN_TEST(test_interrupted_by_signals);
 	RUN_TEST(test_closed_by_the_peer);
 	RUN_TEST(test_receive_error);
-	RUN_TEST(test_address);
-	RUN_TEST(test_connect_errors);
 	RUN_TEST(test_call);
 	RUN_TEST(test_call_receives_a_large_answer);
 	RUN_TEST(test_call_invalid_answers);

@@ -405,8 +405,9 @@ static void test_no_memory(void)
 		const int rc = ocre_oci_store_remove(tmp_dir, digest, NULL);
 
 		failed = fail_alloc_stop();
-#ifdef __ZEPHYR__
-		/* There, functions such as unlinkat() need memory too, and ocre_util_rm_rf() calls them again */
+#ifdef OCRE_TEST_BOARD_DIRECTORY
+		/* There, functions such as unlinkat() and lstat() need memory too, and ocre_util_rm_rf() calls them
+		 * again */
 
 		TEST_ASSERT_TRUE(!rc || (rc == -1 && failed));
 		TEST_ASSERT_TRUE(rc || !tmp_exists("sha256-" HEX_A));

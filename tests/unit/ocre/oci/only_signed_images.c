@@ -16,19 +16,10 @@
 #define CONFIG_OCRE_ONLY_SIGNED_IMAGES 1
 #endif
 
-/* The firmware of the boards already has these, without the option */
-
-#define ocre_oci_keys_read	   only_signed_keys_read
-#define ocre_oci_keys_require	   only_signed_keys_require
-#define ocre_oci_keys_are_required only_signed_keys_are_required
-#define ocre_oci_keys_warn	   only_signed_keys_warn
-#define ocre_oci_keys_free	   only_signed_keys_free
-
-/* And on Zephyr, the name of the messages is a global variable */
-
-#define oci_keys		   only_signed_keys
-
 #include "oci/keys.c"
+
+#include "files.h"
+#include "skipped.h"
 
 static struct ocre_oci_keys keys;
 
@@ -59,40 +50,33 @@ static void test_no_directory(void)
 #ifndef OCRE_TEST_BOARD_DIRECTORY
 
 /* The code only sees an option if it has the same name as in the configuration of the system. With another one, a
- * firmware would accept everything. This only looks at two files of the repository, so it is not for the boards.
+ * firmware would accept everything.
  */
 static void test_name_of_option(void)
 {
-	static const char *const files[] = {OCRE_ROOT "/nuttx/ocre/Kconfig", OCRE_ROOT "/zephyr/Kconfig"};
-	static const char *const names[] = {"config OCRE_ONLY_SIGNED_IMAGES\n", "config OCRE_SIGNATURE_P384\n",
-					    "config OCRE_SIGNATURE_P521\n"};
+	static const char *const files[] = {"nuttx/ocre/Kconfig", "zephyr/Kconfig"};
+	static const char *const names[] = {"\nconfig OCRE_ONLY_SIGNED_IMAGES\n", "\nconfig OCRE_SIGNATURE_P384\n",
+					    "\nconfig OCRE_SIGNATURE_P521\n"};
 
 	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-		char line[256];
-		unsigned int found = 0;
-		FILE *file = fopen(files[i], "r");
+		char *text = read_repository_file(files[i], NULL);
 
-		TEST_ASSERT_NOT_NULL_MESSAGE(file, files[i]);
-
-		while (fgets(line, sizeof(line), file)) {
-			for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
-				found |= !strcmp(line, names[k]) << k;
-			}
+		for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+			TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, names[k]), files[i]);
 		}
 
-		fclose(file);
-		TEST_ASSERT_EQUAL_UINT_MESSAGE(7, found, files[i]);
+		free(text);
 	}
 }
 
+#else
+SKIPPED_TEST(test_name_of_option, "It only reads two files of the repository, which are the same for all the systems")
 #endif
 
 int main(void)
 {
 	UNITY_BEGIN();
 	RUN_TEST(test_no_directory);
-#ifndef OCRE_TEST_BOARD_DIRECTORY
 	RUN_TEST(test_name_of_option);
-#endif
 	return UNITY_END();
 }

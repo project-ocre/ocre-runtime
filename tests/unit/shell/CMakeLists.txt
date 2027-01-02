@@ -3,20 +3,5 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-ocre_add_unit_test(shell
-    SOURCES
-        shell.c
-        fake_ocre.c
-    LIBRARIES
-        OcreShell
-        OcrePlatform
-        OcreRuntime
-        OcreCommon
-    WRAP
-        poll
-)
-
 # Only the headers of the Ocre Library. The functions are in fake_ocre.c.
-target_include_directories(test_shell PRIVATE
-    ../../../src/ocre/include
-)
+ocre_add_unit_tests(shell OcreShell OcrePlatform OcreRuntime OcreCommon)

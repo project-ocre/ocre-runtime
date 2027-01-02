@@ -89,6 +89,23 @@ static bool look(unsigned long *sum)
 	return ret;
 }
 
+int worker_count_threads(void)
+{
+	int count = 0;
+	char line[128];
+	FILE *status = fopen("/proc/self/status", "r");
+
+	TEST_ASSERT_NOT_NULL(status);
+
+	while (fgets(line, sizeof(line), status)) {
+		sscanf(line, "Threads: %d", &count);
+	}
+
+	fclose(status);
+
+	return count;
+}
+
 bool worker_others_sleep(void)
 {
 	unsigned long before = 0, after = 0;

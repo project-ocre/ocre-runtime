@@ -6,8 +6,9 @@
  */
 
 /*
- * ocre_platform_random_try() of NuttX, which only depends on the options of the build. SECURE_FLAGS is the device that
- * has numbers for keys with these options. If it is not defined, there is none.
+ * ocre_platform_random_try() of NuttX, which only depends on the options of the build. So there is one test for each
+ * case, and the options of the firmware do not count. SECURE_FLAGS is the device that has numbers for keys with these
+ * options. If it is not defined, there is none.
  */
 
 #include <errno.h>
@@ -17,7 +18,38 @@
 
 #include <unity.h>
 
+#include <ocre/platform/config.h>
 #include <ocre/platform/random.h>
+
+#undef CONFIG_DEV_RANDOM
+#undef CONFIG_DEV_URANDOM_ARCH
+#undef CONFIG_DEV_URANDOM_RANDOM_POOL
+#undef CONFIG_DEV_URANDOM_XORSHIFT128
+#undef CONFIG_BOARD_INITRNGSEED
+#undef CONFIG_OCRE_VFS_RANDOM_TEST
+
+#if defined(CASE_RANDOM)
+#define CONFIG_DEV_RANDOM	       1
+#define CONFIG_DEV_URANDOM_XORSHIFT128 1
+#define SECURE_FLAGS		       GRND_RANDOM
+#elif defined(CASE_ARCH)
+#define CONFIG_DEV_URANDOM_ARCH 1
+#define SECURE_FLAGS		0
+#elif defined(CASE_SEED)
+#define CONFIG_DEV_URANDOM_RANDOM_POOL 1
+#define CONFIG_BOARD_INITRNGSEED       1
+#define SECURE_FLAGS		       0
+#elif defined(CASE_POOL)
+#define CONFIG_DEV_URANDOM_RANDOM_POOL 1
+#elif defined(CASE_CALCULATED)
+#define CONFIG_DEV_URANDOM_XORSHIFT128 1
+#elif defined(CASE_TEST)
+#define CONFIG_DEV_URANDOM_XORSHIFT128 1
+#define CONFIG_OCRE_VFS_RANDOM_TEST    1
+#define SECURE_FLAGS		       0
+#endif
+
+#include "../../../src/platform/nuttx/random_try.c"
 
 /* Which device fails, and how: with this error, or 0 for the end of the file */
 
